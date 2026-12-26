@@ -1,5 +1,7 @@
 # `window.__TAURITAVERN__.api.extension.store` — API 参考
 
+**简体中文** · [English](Extension.en.md)
+
 扩展的全局数据可随用户数据一起迁移。用 JSON 保存设置，用 Blob 保存文件。
 
 ## 0. 快速上手

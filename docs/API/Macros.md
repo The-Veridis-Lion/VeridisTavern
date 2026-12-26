@@ -1,5 +1,7 @@
 # 宏求值
 
+**简体中文** · [English](Macros.en.md)
+
 `SillyTavern.getContext().macros` 提供宏注册、引擎和独立求值接口。
 
 普通 `substituteParams()` 读取当前聊天、角色和变量，本文称之为 live 环境。需要按一份固定输入求值时，可以先用 `captureContext()` 保存输入，再调用 `evaluateWithContext()`。这些方法都同步执行，求值时不会切换当前聊天或预设。

@@ -110,4 +110,4 @@
 
 ---
 
-[开发插件](docs/ExtensionDEV.md) · [从源码构建](BUILD.md#zh) · [致谢与许可](docs/NOTICE.md) · [AGPL-3.0](LICENSE)
+[API 文档](docs/API/README.md) · [开发插件](docs/ExtensionDEV.md) · [从源码构建](BUILD.md#zh) · [致谢与许可](docs/NOTICE.md) · [AGPL-3.0](LICENSE)

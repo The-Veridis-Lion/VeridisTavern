@@ -110,4 +110,4 @@ Version 1.0.3 restores the **Append reply** option for eligible drafts that prev
 
 ---
 
-[Build an extension](docs/ExtensionDEV.md) · [Build from source](BUILD.md#en) · [Credits](docs/NOTICE.md) · [AGPL-3.0](LICENSE)
+[API Reference](docs/API/README.en.md) · [Build an extension](docs/ExtensionDEV.en.md) · [Build from source](BUILD.md#en) · [Credits](docs/NOTICE.md) · [AGPL-3.0](LICENSE)

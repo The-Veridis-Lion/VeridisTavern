@@ -1,5 +1,7 @@
 # Database API
 
+**简体中文** · [English](Database.en.md)
+
 `window.__TAURITAVERN__.api.db` 提供基于 TriviumDB 0.8.8 的本地向量、JSON、图关系、文本索引和 TQL。
 
 ```js

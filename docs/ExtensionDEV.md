@@ -1,5 +1,7 @@
 # VeridisTavern 扩展开发指南
 
+**简体中文** · [English](ExtensionDEV.en.md)
+
 已有 SillyTavern 前端扩展的作者可以从[迁移示例](API/Migration.md)开始。
 
 ## 安装与加载
