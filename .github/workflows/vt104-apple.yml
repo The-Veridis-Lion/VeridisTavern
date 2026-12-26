@@ -1,0 +1,301 @@
+name: VeridisTavern 1.0.4 Apple Retest
+on:
+  push:
+    branches: ['test/vt-104-release-1226']
+    paths: ['.github/workflows/vt104-apple.yml']
+permissions:
+  contents: read
+env:
+  VT_SOURCE_TREE: '320c91680e66bd35813e4c065d78343dce140207'
+  TAURITAVERN_BUILD_BRANCH: main
+  TAURITAVERN_BUILD_REVISION: v1.0.4
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  RUSTUP_TOOLCHAIN: stable
+defaults:
+  run:
+    shell: bash
+jobs:
+  ios:
+    if: github.repository == 'The-Veridis-Lion/VeridisTavern' && github.actor == 'The-Veridis-Lion' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [simulator]
+    runs-on: xcode-27
+    timeout-minutes: 115
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Match the approved source tree
+        run: |
+          set -euo pipefail
+          export GIT_INDEX_FILE="$RUNNER_TEMP/source-index"
+          git read-tree HEAD
+          git rm -r --cached -q -- .github
+          test "$(git write-tree)" = "$VT_SOURCE_TREE"
+          echo "Verified 1.0.4 source $VT_SOURCE_TREE"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Select build tools and validate defaults
+        run: |
+          set -euo pipefail
+          node scripts/ci/verify-release-version.mjs v1.0.4
+          node -e 'const s = require("./default/content/settings.json"); if (s.power_user.theme !== "Veridis Lantern" || s.background.name !== "Veridis Valley.png") throw Error("Unexpected defaults")'
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustc --version
+          npm install --global pnpm@11.22.0 --no-fund --no-audit
+      - name: Select Xcode with an iOS 27 SDK
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          for xcode in /Applications/Xcode_27.2.app /Applications/Xcode_27*.app /Applications/Xcode.app; do
+            test -d "$xcode/Contents/Developer" || continue
+            export DEVELOPER_DIR="$xcode/Contents/Developer"
+            sdk=$(xcrun --sdk iphoneos --show-sdk-version) || continue
+            [[ "$sdk" == 27.* ]] || continue
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+            xcodebuild -version
+            exit 0
+          done
+          echo "::error::Missing Xcode with iOS 27"
+          exit 1
+      - name: Build and inspect the iOS app
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          bash scripts/platforms/ios-build.sh "$MODE" "$RUNNER_TEMP/out" 2>&1 | awk '/^Xcode |^Verified |^Finished |^[ ]+Finished |^error|^ *-->|: error:|^ *Error |^fatal:|FAILED|^Missing |^Expected / {print "  " substr($0,1,300); fflush()}'
+          cd "$RUNNER_TEMP/out"
+          if [[ "$MODE" == device ]]; then
+            shasum -a 256 -c VeridisTavern-1.0.4-iPhone.ipa.sha256
+          else
+            shasum -a 256 -c VeridisTavern-1.0.4-Simulator.zip.sha256
+            ditto -x -k VeridisTavern-1.0.4-Simulator.zip "$RUNNER_TEMP/client"
+          fi
+      - name: Launch and reopen in a new iPhone simulator
+        if: matrix.mode == 'simulator'
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/client/VeridisTavern.app"
+          python3 scripts/platforms/apple-verify.py "$app" iPhoneSimulator
+          python3 - "$app" <<'PY'
+          import json, sys
+          from pathlib import Path
+          def defaults(profile):
+              assert (profile / 'content.log').stat().st_size > 0, 'No default content'
+              assert (profile / 'themes/Veridis Lantern.json').is_file(), 'Missing theme'
+              assert (profile / 'backgrounds/Veridis Valley.png').is_file(), 'Missing background'
+              file = profile / 'settings/appearance.json'
+              assert file.is_file(), 'Missing persisted appearance settings'
+              s = json.loads(file.read_bytes())
+              assert s['power_user']['theme'] == 'Veridis Lantern', 'Unexpected theme'
+              assert s['background']['name'] == 'Veridis Valley.png', 'Unexpected background'
+
+          import re, subprocess, time
+
+          def sim(*args):
+              return subprocess.check_output(['xcrun', 'simctl', *args], text=True, timeout=240).strip()
+
+          def create():
+              preferred = 'com.apple.CoreSimulator.SimDeviceType.iPhone-17'
+              runtimes = json.loads(sim('list', 'runtimes', '-j'))['runtimes']
+              runtimes = [r for r in runtimes if r['isAvailable'] and '.iOS-' in r['identifier']
+                          and int(r['version'].split('.')[0]) >= 26]
+              phones = [t['identifier'] for t in json.loads(sim('list', 'devicetypes', '-j'))['devicetypes']
+                        if re.search(r'\.iPhone-1[5-9]', t['identifier'])]
+              def order(r):
+                  return (not bool(re.search(r'\.iOS-[0-9-]+$', r['identifier'])),
+                          -int(r['version'].split('.')[0]), r['identifier'] != 'com.apple.CoreSimulator.SimRuntime.iOS-27-2')
+              for r in sorted(runtimes, key=order):
+                  supported = [d['identifier'] if isinstance(d, dict) else d for d in r.get('supportedDeviceTypes') or []]
+                  for device in dict.fromkeys([preferred, *phones]):
+                      if supported and device not in supported:
+                          continue
+                      try:
+                          uid = sim('create', 'VT-104', device, r['identifier'])
+                      except subprocess.CalledProcessError:
+                          continue
+                      assert re.fullmatch('[0-9A-Fa-f-]{36}', uid)
+                      print('iPhone launch test', device, r['identifier'], flush=True)
+                      return uid
+              raise SystemExit('No compatible iPhone simulator runtime.')
+
+          uid = create()
+          bundle = 'com.veridistavern.client'
+          try:
+              sim('boot', uid)
+              sim('bootstatus', uid, '-b')
+              sim('install', uid, sys.argv[1])
+              data = Path(sim('get_app_container', uid, bundle, 'data')).resolve(strict=True)
+              for phase in ['launch', 'reopen']:
+                  print(phase, flush=True)
+                  started = sim('launch', uid, bundle)
+                  assert re.search(r':\s*\d+$', started), 'No simulator process'
+                  end = time.monotonic() + 120
+                  while True:
+                      logs = list(data.glob('**/data/default-user/content.log'))
+                      if len(logs) == 1 and logs[0].stat().st_size > 0:
+                          break
+                      if time.monotonic() > end:
+                          raise SystemExit('Default content did not load.')
+                      time.sleep(2)
+                  time.sleep(30)
+                  sim('terminate', uid, bundle)
+                  defaults(logs[0].parent)
+                  print('Simulator process, content and shutdown verified.')
+          finally:
+              try:
+                  sim('shutdown', uid)
+              finally:
+                  sim('delete', uid)
+          PY
+
+  installed:
+    if: github.repository == 'The-Veridis-Lion/VeridisTavern' && github.actor == 'The-Veridis-Lion' && github.event.repository.private == false
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-15 }
+          - { arch: x86_64, runner: macos-26-intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Match the approved source tree
+        run: |
+          set -euo pipefail
+          export GIT_INDEX_FILE="$RUNNER_TEMP/source-index"
+          git read-tree HEAD
+          git rm -r --cached -q -- .github
+          test "$(git write-tree)" = "$VT_SOURCE_TREE"
+          echo "Verified 1.0.4 source $VT_SOURCE_TREE"
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: '17939435514'
+          github-token: ${{ github.token }}
+          repository: The-Veridis-Lion/VeridisTavern
+          run-id: '52012397749'
+          path: ${{ runner.temp }}/input
+      - name: Verify, install and reopen the actual universal DMG
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$ARCH"
+          test "$(sysctl -in sysctl.proc_translated)" != 1
+          cd "$RUNNER_TEMP/input"
+          image=VeridisTavern-1.0.4-macOS-Universal.dmg
+          shasum -a 256 -c "$image.sha256"
+          printf "%s  %s\n" "ecf85c2709161a2c4a2c4b93a0ca3360747b2c34ae80dce744786d5d0443bc18" "$image" | shasum -a 256 -c -
+          hdiutil verify "$image"
+          profile="$HOME/Library/Application Support/com.veridistavern.client"
+          test ! -e "$profile"
+          test ! -e "$HOME/Library/WebKit/com.veridistavern.client"
+          mkdir -p "$HOME/Applications"
+          work=$(mktemp -d "$HOME/Applications/VT104.XXXXXXXX")
+          app="$work/VeridisTavern.app"
+          mount="$work/volume"
+          mkdir "$mount"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$image"
+          trap 'hdiutil detach "$mount"' EXIT
+          test -d "$mount/VeridisTavern.app"
+          test ! -L "$mount/VeridisTavern.app"
+          ditto "$mount/VeridisTavern.app" "$app"
+          hdiutil detach "$mount"
+          trap - EXIT
+          cd "$GITHUB_WORKSPACE"
+          python3 scripts/platforms/apple-verify.py "$app" macOS
+          cat > "$RUNNER_TEMP/launch.swift" <<'SWIFT'
+          import AppKit
+          import CoreGraphics
+          import Darwin
+
+          func fail(_ message: String) -> Never {
+              print(message)
+              exit(1)
+          }
+          func wait(_ seconds: TimeInterval, _ ready: () -> Bool) -> Bool {
+              let end = Date().addingTimeInterval(seconds)
+              repeat {
+                  if ready() { return true }
+                  RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+              } while Date() < end
+              return false
+          }
+          func visible(_ pid: pid_t) -> Bool {
+              guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                             kCGNullWindowID) as? [[String: Any]] else { return false }
+              return windows.contains { row in
+                  guard (row[kCGWindowOwnerPID as String] as? Int) == Int(pid),
+                        (row[kCGWindowLayer as String] as? Int) == 0,
+                        let box = row[kCGWindowBounds as String] as? [String: Any],
+                        let w = box["Width"] as? NSNumber, let h = box["Height"] as? NSNumber else { return false }
+                  return w.intValue >= 400 && h.intValue >= 300
+              }
+          }
+
+          let args = CommandLine.arguments
+          let path = URL(fileURLWithPath: args[1]).resolvingSymlinksInPath().path
+          let user = URL(fileURLWithPath: args[3]).appendingPathComponent("data/default-user/content.log")
+          var candidate: NSRunningApplication?
+          guard wait(60, {
+              candidate = NSRunningApplication.runningApplications(withBundleIdentifier: "com.veridistavern.client")
+                  .first { $0.bundleURL?.resolvingSymlinksInPath().path == path }
+              return candidate?.isFinishedLaunching == true
+          }), let app = candidate else { fail("The installed copy did not start.") }
+          let targets = [Int(CPU_TYPE_ARM64): "arm64", Int(CPU_TYPE_X86_64): "x86_64"]
+          guard targets[app.executableArchitecture] == args[2] else { fail("Unexpected process architecture.") }
+          guard wait(90, {
+              if app.isTerminated { fail("Application closed during launch.") }
+              return visible(app.processIdentifier) && (try? Data(contentsOf: user).isEmpty) == false
+          }) else { fail("Missing window or default content.") }
+          RunLoop.current.run(until: Date().addingTimeInterval(30))
+          guard !app.isTerminated, visible(app.processIdentifier) else { fail("Window did not stay open.") }
+          let listener = Process()
+          listener.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
+          listener.arguments = ["-nP", "-a", "-p", String(app.processIdentifier), "-iTCP:8443", "-sTCP:LISTEN"]
+          listener.standardOutput = FileHandle.nullDevice
+          try listener.run()
+          listener.waitUntilExit()
+          guard listener.terminationStatus == 1 else { fail("Unexpected default web listener.") }
+          for _ in 0..<3 {
+              if app.isTerminated { break }
+              _ = app.terminate()
+              if wait(10, { app.isTerminated }) { break }
+          }
+          guard app.isTerminated && wait(5, { !visible(app.processIdentifier) }) else { fail("App did not quit.") }
+          print("Native window, content and normal quit verified.")
+          SWIFT
+          for phase in launch reopen; do
+            echo "$phase ($ARCH)"
+            open -n "$app"
+            xcrun swift -swift-version 5 "$RUNNER_TEMP/launch.swift" "$app" "$ARCH" "$profile"
+            test ! -e "$profile/lan-web-certificates"
+            python3 - "$profile/data/default-user" <<'PY'
+          import json, sys
+          from pathlib import Path
+          def defaults(profile):
+              assert (profile / 'content.log').stat().st_size > 0, 'No default content'
+              assert (profile / 'themes/Veridis Lantern.json').is_file(), 'Missing theme'
+              assert (profile / 'backgrounds/Veridis Valley.png').is_file(), 'Missing background'
+              file = profile / 'settings/appearance.json'
+              assert file.is_file(), 'Missing persisted appearance settings'
+              s = json.loads(file.read_bytes())
+              assert s['power_user']['theme'] == 'Veridis Lantern', 'Unexpected theme'
+              assert s['background']['name'] == 'Veridis Valley.png', 'Unexpected background'
+
+          defaults(Path(sys.argv[1]))
+          PY
+          done
