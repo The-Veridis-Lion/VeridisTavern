@@ -10,6 +10,9 @@ export async function installTauriTavernSettingsPanel() {
 
     // Receive host events now; importing application UI must wait for its initialization.
     await appReady;
+    void import('./lan-web.js')
+        .then(({ initLanWeb }) => initLanWeb())
+        .catch(error => console.error('LAN web settings unavailable:', error));
     const { runOrPopup } = await import('./setting-panel/popup-utils.js');
     void import('./extension-menu-shortcuts.js')
         .then(({ renderExtensionMenuShortcuts }) => renderExtensionMenuShortcuts())

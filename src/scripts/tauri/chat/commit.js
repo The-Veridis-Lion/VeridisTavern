@@ -7,6 +7,12 @@ import { coldSourceForPayload } from './cold-swipes.js';
 
 const INTEGRITY = 'integrity';
 
+// Captured once for every chunk and the final write, including metadata.
+let activeWriter = null;
+export function setChatWriter(writer) {
+    activeWriter = writer;
+}
+
 /**
  * Host commands reject with serde-tagged `CommandError` values: `{ Variant: payload }` plain objects
  * without `message` or `stack`. Every rejection leaves this module as an Error carrying the original
@@ -65,15 +71,18 @@ export async function commitChatPayload({ target, payload, force, commitReason }
 
 // Callers capture all payload values as JSON text before this first await.
 async function commitChatFragments({ target, operation, fragments, commitReason }) {
+    const writer = activeWriter;
+    const options = writer ? { headers: { 'x-vt-writer': writer } } : undefined;
     await commitBytes({
-        begin: () => invokeChatCommit('begin_chat_commit', { target, operation }),
+        begin: () => invokeChatCommit('begin_chat_commit', { target, operation }, options),
         frames: maxChunkBytes => textFragmentsToByteChunks(fragments, maxChunkBytes),
-        append: (body, options) => invokeChatCommit('append_chat_commit_chunk', body, options),
+        append: (body, frame) => invokeChatCommit('append_chat_commit_chunk', body,
+            writer ? { headers: { ...frame.headers, ...options.headers } } : frame),
         finish: (sessionId, expectedSize) => invokeChatCommit('finish_chat_commit', {
             sessionId,
             expectedSize,
             commitReason,
-        }),
+        }, options),
         abort: sessionId => invokeChatCommit('abort_chat_commit', { sessionId }),
     });
 }

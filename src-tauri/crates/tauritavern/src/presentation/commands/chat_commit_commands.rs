@@ -10,6 +10,25 @@ use tt_application::dto::chat_history_dto::{ChatHistoryLocator, CurrentCommitRea
 use tt_contracts::byte_commit::CommitBegin;
 use tt_ports::repositories::chat_commit_repository::ChatCommitOperation;
 
+#[cfg(desktop)]
+fn admit<R: Runtime>(
+    view: &Webview<R>,
+    request: &tauri::ipc::Request<'_>,
+) -> Result<Option<super::lan_web_commands::WriteGuard>, CommandError> {
+    use tauri::Manager;
+    let Some(host) = view.try_state::<Arc<super::lan_web_commands::LanWeb>>() else {
+        return Ok(None);
+    };
+    let writer = request
+        .headers()
+        .get("x-vt-writer")
+        .map(|v| v.to_str().unwrap_or(""));
+    host.inner()
+        .begin_write(writer)
+        .map(Some)
+        .map_err(CommandError::BadRequest)
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ChatCommitOperationDto {
@@ -26,11 +45,16 @@ pub enum ChatCommitOperationDto {
 
 #[tauri::command]
 pub async fn begin_chat_commit<R: Runtime>(
+    request: tauri::ipc::Request<'_>,
     target: ChatHistoryLocator,
     operation: ChatCommitOperationDto,
     webview: Webview<R>,
     app_state: State<'_, Arc<AppState>>,
 ) -> Result<CommitBegin, CommandError> {
+    #[cfg(desktop)]
+    let _guard = admit(&webview, &request)?;
+    #[cfg(mobile)]
+    let _ = (&webview, &request);
     let operation = match operation {
         ChatCommitOperationDto::Payload {
             force,
@@ -55,10 +79,15 @@ pub async fn begin_chat_commit<R: Runtime>(
 }
 
 #[tauri::command]
-pub async fn append_chat_commit_chunk(
+pub async fn append_chat_commit_chunk<R: Runtime>(
+    webview: Webview<R>,
     request: tauri::ipc::Request<'_>,
     app_state: State<'_, Arc<AppState>>,
 ) -> Result<u64, CommandError> {
+    #[cfg(desktop)]
+    let _guard = admit(&webview, &request)?;
+    #[cfg(mobile)]
+    let _ = (&webview, &request);
     let (session_id, offset) = commit_headers(&request)?;
     let bytes = chunk_bytes_from_request(&request)?;
 
@@ -71,12 +100,18 @@ pub async fn append_chat_commit_chunk(
 }
 
 #[tauri::command]
-pub async fn finish_chat_commit(
+pub async fn finish_chat_commit<R: Runtime>(
+    webview: Webview<R>,
+    request: tauri::ipc::Request<'_>,
     session_id: String,
     expected_size: u64,
     commit_reason: CurrentCommitReason,
     app_state: State<'_, Arc<AppState>>,
 ) -> Result<(), CommandError> {
+    #[cfg(desktop)]
+    let _guard = admit(&webview, &request)?;
+    #[cfg(mobile)]
+    let _ = (&webview, &request);
     app_state
         .services
         .chat_commit_service

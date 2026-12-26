@@ -28,6 +28,8 @@ import { createSettingsController, type SettingsController } from './SettingsCon
 import { SettingsSystemSection } from './SettingsSystemSection';
 import { translateOptions, zstdCompressionHint } from './SettingsText';
 
+export { mountLanWeb } from './LanWeb';
+
 const PANEL_RUNTIME_OPTIONS = [
     { value: 'compat', labelKey: 'Compact (Recommended)' },
     { value: 'aggressive', labelKey: 'Aggressive (More DOM Parking)' },
@@ -399,6 +401,14 @@ function SettingsApp({
                     <ActionButton label={tr('LLM API Logs')} icon="fa-file-lines" onClick={() => void actions.openLlmApiLogs()} />
                 </div>
             </SettingsSection>
+
+            {actions.openLanWeb && (
+                <SettingsSection title={tr('LAN web access')} icon="fa-mobile-screen-button">
+                    <div className="tt-settings-action-grid">
+                        <ActionButton label={tr('Manage phone access')} icon="fa-wifi" onClick={() => void actions.openLanWeb?.()} />
+                    </div>
+                </SettingsSection>
+            )}
 
             {capabilities.lanSyncAllowed && (
                 <SettingsSection title={tr('Sync')} icon="fa-rotate">

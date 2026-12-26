@@ -82,6 +82,8 @@ impl AppLifecycle {
 }
 
 pub(crate) struct AppServices {
+    #[cfg(desktop)]
+    pub(crate) local_mutation_gate: Arc<tokio::sync::Semaphore>,
     pub(crate) character_service: Arc<CharacterService>,
     pub(crate) chat_service: Arc<ChatService>,
     pub(crate) group_chat_service: Arc<GroupChatService>,

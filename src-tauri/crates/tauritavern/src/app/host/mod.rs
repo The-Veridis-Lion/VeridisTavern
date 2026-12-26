@@ -49,6 +49,12 @@ pub(crate) fn run() {
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 if webview.label() == "main" {
+                    #[cfg(desktop)]
+                    webview
+                        .state::<Arc<crate::presentation::commands::lan_web_commands::LanWeb>>()
+                        .reset_page();
+                    #[cfg(windows)]
+                    crate::presentation::windows_tray::show_web_status(webview.app_handle(), false);
                     webview.state::<Arc<PageGeneration>>().advance();
                     webview
                         .state::<Arc<AgentExtensionTools>>()

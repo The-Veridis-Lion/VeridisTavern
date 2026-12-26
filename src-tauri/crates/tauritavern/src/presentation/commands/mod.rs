@@ -38,6 +38,8 @@ pub mod image_metadata_commands;
 mod import_source;
 mod keys_exposure;
 pub mod lan_sync_commands;
+#[cfg(desktop)]
+pub(crate) mod lan_web_commands;
 pub mod llm_connection_commands;
 pub mod mcp_commands;
 pub mod preset_commands;

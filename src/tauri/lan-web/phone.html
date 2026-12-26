@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+    <meta name="theme-color" content="#fff9f0">
+    <meta name="referrer" content="no-referrer">
+    <title>VeridisTavern</title>
+    <link rel="stylesheet" href="/phone.css">
+    <script src="/phone.js" defer></script>
+</head>
+<body>
+    <header>
+        <div id="brand">
+            <svg viewBox="0 0 40 44" aria-hidden="true">
+                <path fill="currentColor" d="M1 42V21a19 19 0 0 1 38 0v21h-6V21a13 13 0 0 0-26 0v21zm10 0c3-9 17-9 9-15 12 5-9 9 4 15z"/>
+                <path fill="#d76019" d="M20 10q1 8 8 8-7 1-8 9-1-8-8-9 7-1 8-8"/>
+            </svg>
+            VeridisTavern
+        </div>
+        <button id="choose" aria-haspopup="dialog" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h12M4 18h16"/></svg>
+            <span id="title" dir="auto"></span>
+        </button>
+        <button id="language" lang="en">English</button>
+        <button id="leave" aria-haspopup="dialog" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h6m5-13 5 5-5 5m5-5H9"/></svg>
+        </button>
+    </header>
+    <main id="welcome">
+        <div id="invitation">
+            <svg class="cat" viewBox="0 0 270 182" aria-hidden="true">
+                <path fill="#f9e5c7" d="M49 155v-47a86 86 0 1 1 172 0v47z"/>
+                <g fill="#d46328">
+                    <path d="M48 22q1 14 13 14-12 1-13 14-1-13-13-14 12 0 13-14m175 34q1 9 10 10-9 1-10 10-1-9-10-10 9-1 10-10"/>
+                    <circle cx="67" cy="17" r="2.5"/><circle cx="241" cy="51" r="3"/>
+                </g>
+                <g stroke="#532c37" stroke-width="3.3" stroke-linejoin="round" stroke-linecap="round">
+                    <path fill="#fff9ed" d="M36 98c-25-4-21 35 5 39 24 4 41-20 47-5l4 22C13 187-9 72 36 80c12 2 11 19 0 18z"/>
+                    <path fill="#fff9ed" d="M61 143C50 111 66 82 90 76l4-25q17 1 32 15 12-2 22 0 10-11 28-15l4 27c33 8 38 46 27 65z"/>
+                    <path fill="#532c37" d="M90 76l4-25q17 1 32 15l-7 4q-8 15-20 16zM152 64q10-10 24-13l4 27c12 4 20 11 24 17q-28 0-38-20z"/>
+                    <path fill="none" d="M107 90q6 7 12 0m32 0q6 7 12 0M128 100q5 6 7 0 3 6 8 0M135 99v-3m-2 0h4M82 96l11 3m-10 8 11-2m95-9-11 3m10 8-11-2"/>
+                    <rect x="50" y="113" width="170" height="45" rx="7" fill="#812346"/>
+                    <path d="M41 153h188q-1 11-12 11H53q-11 0-12-11z" fill="#b14e56"/>
+                    <path d="M80 114q1-9 13-9t12 11q0 11-12 11-15 0-13-13zm85 0q1-9 13-9t12 11q0 11-12 11-15 0-13-13z" fill="#fff9ed"/>
+                    <path d="M90 126v-5m7 5v-5m78 5v-5m7 5v-5m-161 43h228" fill="none"/>
+                </g>
+                <path fill="#fff1cb" d="M135 121q1 11 12 12-11 1-12 12-1-11-12-12 11-1 12-12"/>
+                <g fill="#e88d74"><ellipse cx="108" cy="100" rx="6" ry="3"/><ellipse cx="162" cy="100" rx="6" ry="3"/></g>
+            </svg>
+            <h1 id="heading">正在连接电脑</h1>
+            <p id="intro"></p>
+            <output id="code" hidden></output>
+            <button id="connect" class="primary" hidden></button>
+        </div>
+        <p id="privacy" class="muted"></p>
+    </main>
+    <main id="room" hidden>
+        <div id="status" role="status"></div>
+        <div id="timeline" tabindex="0">
+            <div id="history"></div>
+            <p id="empty" hidden></p>
+        </div>
+        <button id="latest" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-7-7 7 7 7-7"/></svg>
+        </button>
+        <form id="composer">
+            <div id="editing" hidden>
+                <span id="editTitle"></span>
+                <button type="button" id="cancelEdit"></button>
+            </div>
+            <div class="field">
+                <textarea id="input" rows="1" dir="auto"></textarea>
+                <button type="submit" id="send" class="primary">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+                </button>
+                <button type="submit" id="save" class="primary" hidden></button>
+                <button type="button" id="stop" class="primary" hidden>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg>
+                </button>
+            </div>
+        </form>
+    </main>
+    <aside id="notice" role="alert" hidden>
+        <span id="noticeText"></span>
+        <button id="retry"></button>
+    </aside>
+    <dialog id="picker" aria-labelledby="pickTitle">
+        <div class="row">
+            <h2 id="pickTitle"></h2>
+            <button id="closePicker" class="close">×</button>
+        </div>
+        <div id="tabs">
+            <button id="characters"></button>
+            <button id="chats"></button>
+        </div>
+        <input id="search" type="search" autocomplete="off">
+        <div id="choices"></div>
+    </dialog>
+    <dialog id="confirm" aria-labelledby="confirmTitle">
+        <h2 id="confirmTitle"></h2>
+        <p id="warning"></p>
+        <div class="row">
+            <button id="cancelEnd"></button>
+            <button id="end" class="primary"></button>
+        </div>
+    </dialog>
+    <template id="pencil">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 4-1L20 7l-3-3L5 16zm10-13 3 3"/></svg>
+    </template>
+</body>
+</html>

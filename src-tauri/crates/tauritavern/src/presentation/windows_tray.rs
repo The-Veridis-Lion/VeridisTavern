@@ -10,6 +10,22 @@ use crate::presentation::main_window_presenter::present_main_window;
 
 const TRAY_ID: &str = "tauritavern-tray";
 const MENU_SHOW_ID: &str = "tauritavern-tray:show";
+const MENU_STOP_WEB: &str = "veridis:stop-lan-web";
+struct WebStopItem(tauri::menu::MenuItem<tauri::Wry>);
+
+pub(crate) fn show_web_status(app: &AppHandle, running: bool) {
+    if let Some(item) = app.try_state::<WebStopItem>() {
+        let _ = item.0.set_enabled(running);
+    }
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_tooltip(Some(if running {
+            "VeridisTavern · 网页访问中 / LAN web active"
+        } else {
+            "VeridisTavern"
+        }));
+    }
+}
+
 const MENU_EXIT_ID: &str = "tauritavern-tray:exit";
 
 pub struct WindowsTrayState {
@@ -44,7 +60,11 @@ pub fn install_windows_tray(
     let exit_item = MenuItemBuilder::with_id(MENU_EXIT_ID, "Exit").build(app_handle)?;
     let separator = PredefinedMenuItem::separator(app_handle)?;
 
-    let menu = Menu::with_items(app_handle, &[&show_item, &separator, &exit_item])?;
+    let stop_web = MenuItemBuilder::with_id(MENU_STOP_WEB, "关闭网页访问 / Stop LAN web")
+        .enabled(false)
+        .build(app_handle)?;
+    let menu = Menu::with_items(app_handle, &[&show_item, &stop_web, &separator, &exit_item])?;
+    app_handle.manage(WebStopItem(stop_web));
 
     let icon = app_handle
         .default_window_icon()
@@ -59,11 +79,17 @@ pub fn install_windows_tray(
         .icon(icon)
         .tooltip("VeridisTavern")
         .menu(&menu)
-        .on_menu_event(move |_app, event| match event.id().as_ref() {
+        .on_menu_event(move |app, event| match event.id().as_ref() {
             MENU_SHOW_ID => {
                 if let Err(error) = present_main_window(&main_window_for_menu) {
                     tracing::warn!("Failed to show main window from tray menu: {}", error);
                 }
+            }
+            MENU_STOP_WEB => {
+                use super::commands::lan_web_commands::LanWeb;
+                app.state::<Arc<LanWeb>>().shutdown();
+                show_web_status(app, false);
+                let _ = present_main_window(&main_window_for_menu);
             }
             MENU_EXIT_ID => {
                 if let Err(error) = request_frontend_shutdown(&main_window_for_menu) {

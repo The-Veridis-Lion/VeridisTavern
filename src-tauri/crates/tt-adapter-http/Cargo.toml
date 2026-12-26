@@ -5,20 +5,40 @@ edition = "2024"
 rust-version.workspace = true
 publish = false
 
+[features]
+lan-web = [
+    "dep:axum-server", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:if-addrs", "dep:x509-parser",
+    "dep:rcgen", "dep:sha2", "dep:time", "dep:winapi-util",
+    "tokio/fs", "tokio/io-util", "tokio/macros", "tokio/rt", "tokio/sync", "tokio/time",
+]
+
 [dependencies]
+axum-server = { version = "0.8", optional = true, features = ["tls-rustls"] }
 bytes = "1"
+http-body-util = { version = "0.1", optional = true }
+hyper = { version = "1", optional = true, features = ["http1", "server"] }
+hyper-util = { version = "0.1", optional = true, features = ["tokio"] }
+if-addrs = { version = "0.15", optional = true }
+rcgen = { version = "0.14", optional = true }
 reqwest = { workspace = true, features = ["blocking", "http2", "rustls", "socks"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true, optional = true }
+time = { version = "0.3", optional = true }
 tokio = { version = "1", default-features = false, features = ["net"] }
 tracing = "0.1"
 tt-domain = { path = "../tt-domain" }
 tt-ports = { path = "../tt-ports" }
+x509-parser = { version = "0.18", optional = true, features = ["verify"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 webpki-roots = "1"
 
+[target.'cfg(windows)'.dependencies]
+winapi-util = { version = "0.1", optional = true }
+
 [dev-dependencies]
 rcgen = "0.14"
+tempfile = { workspace = true }
 tokio = { version = "1", default-features = false, features = ["macros", "rt"] }

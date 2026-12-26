@@ -15,12 +15,12 @@
 <p align="center"><sub>With thanks to　<a href="https://github.com/SillyTavern/SillyTavern">SillyTavern</a> · <a href="https://github.com/Darkatse/TauriTavern">TauriTavern</a> · <a href="https://tauri.app/">Tauri</a></sub></p>
 
 <p align="center">
-  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.2/VeridisTavern-1.0.2-Windows-x64-Setup.exe"><img width="154" src="docs/images/veridis/windows.svg" alt="Download Windows"></a>
-  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.2/VeridisTavern-1.0.2-macOS-Universal.dmg"><img width="154" src="docs/images/veridis/macos.svg" alt="Download macOS"></a>
-  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.2/VeridisTavern-1.0.2-Android-arm64-v8a.apk"><img width="154" src="docs/images/veridis/android.svg" alt="Download Android"></a>
-  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.2/VeridisTavern-1.0.2-iPhone.ipa"><img width="154" src="docs/images/veridis/iphone.svg" alt="Download iPhone"></a>
+  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.3/VeridisTavern-1.0.3-Windows-x64-Setup.exe"><img width="154" src="docs/images/veridis/windows.svg" alt="Download Windows"></a>
+  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.3/VeridisTavern-1.0.3-macOS-Universal.dmg"><img width="154" src="docs/images/veridis/macos.svg" alt="Download macOS"></a>
+  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.3/VeridisTavern-1.0.3-Android-arm64-v8a.apk"><img width="154" src="docs/images/veridis/android.svg" alt="Download Android"></a>
+  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.3/VeridisTavern-1.0.3-iPhone.ipa"><img width="154" src="docs/images/veridis/iphone.svg" alt="Download iPhone"></a>
 </p>
-<p align="center"><sub>Choose your platform to download · <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/tag/v1.0.2">Version 1.0.2</a></sub></p>
+<p align="center"><sub>Choose your platform to download · <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/tag/v1.0.3">Release notes for 1.0.3</a></sub></p>
 
 **Before installing**　The Windows installer is unsigned. The Mac app supports Apple silicon and Intel. It has not been notarized by Apple, so macOS may block it. Android requires an ARM64 phone. The iPhone app requires signing with your Apple Account.
 
@@ -47,9 +47,23 @@ Each device keeps its own data. Back up before updating or switching devices.
 
 </details>
 
+## Continue a desktop chat on your phone
+
+Keep VeridisTavern running on Windows or macOS and connect your phone to the same home Wi-Fi. **Chat in your phone’s browser without installing the app.** Your computer saves the conversation. Web access is off by default. On your first visit, you’ll need to trust a certificate on your phone.
+
+<details>
+<summary><strong>How do I connect for the first time?</strong></summary>
+
+1. On your computer, open **VeridisTavern Settings → LAN web access → Manage phone access**. Choose **Prepare certificate**, then **Export public certificate**. Transfer the `.cer` file privately to your own phone.
+2. Open the certificate details on your phone. Compare the entire SHA-256 fingerprint with the one on your computer. Trust the certificate in your phone’s system settings only if they match. **Stop if the fingerprints differ, verification is unavailable or your browser shows a certificate warning.**
+3. Start web access on your computer and confirm the address. On your phone, scan the QR code or open the full address. Tap **Request access**. Your computer detects the phone’s IP address automatically.
+4. Check that both screens show the same six digits. On your computer, select **Allow and hand over control**. Only one device can edit at a time. When you’re done, wait for **Saved on computer**, then tap **End session**.
+
+</details>
+
 ## See the conversation about 13 seconds sooner
 
-We opened the same character card with five interactive panels and the same 11 extensions enabled. After picking the character, the text appeared in **0.96 seconds, down from 14.10 seconds**.
+We compared SillyTavern 1.20.1 and **VeridisTavern 1.0.2** using the same character card with five interactive panels and the same 11 extensions. After picking the character, the text appeared in **0.96 seconds, down from 14.10 seconds**.
 
 <p align="center">
   <picture>
@@ -62,7 +76,7 @@ We opened the same character card with five interactive panels and the same 11 e
 
 ## Get an interrupted reply back
 
-Reopen the conversation after an unexpected exit. If a draft is available, choose **Append reply** to restore the saved text. Drafts last **7 days**. For continuations, alternate replies or edited messages, you can copy the draft instead.
+Version 1.0.3 restores the **Append reply** option for eligible drafts that previously appeared as copy-only after a restart. Reopen the original chat and choose **Append reply** to restore the saved text. Drafts last **7 days**. For continuations, alternate replies or edited messages, you can copy the draft instead.
 
 <p align="center">
   <a href="docs/images/veridis/story.png"><img src="docs/images/veridis/story.png" width="42%" alt="Example conversation with a custom theme"></a>

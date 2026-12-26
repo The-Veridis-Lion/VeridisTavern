@@ -8,10 +8,10 @@
 
 安装 Git、Node.js 24、pnpm 11.22.0 和 Rust stable（通过 rustup）。在仓库根目录运行对应平台的命令。首次构建需要联网下载依赖。
 
-**可选**　构建 1.0.2 时，可在同一 Bash 终端先核对版本号并设置四端通用的 Rust 编译参数。跳过这一步会使用项目默认值。
+**可选**　构建 1.0.3 时，可在同一 Bash 终端先核对版本号并设置四端通用的 Rust 编译参数。跳过这一步会使用项目默认值。
 
 ```bash
-node scripts/ci/verify-release-version.mjs v1.0.2
+node scripts/ci/verify-release-version.mjs v1.0.3
 export CARGO_PROFILE_RELEASE_LTO=false
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 export CARGO_INCREMENTAL=0
@@ -65,10 +65,10 @@ bash scripts/platforms/ios-build.sh device ../vt-build
 
 Install Git, Node.js 24, pnpm 11.22.0 and stable Rust through rustup. Run the commands for your platform from the repository root. The first build downloads dependencies.
 
-**Optional**　For 1.0.2, run these commands in the same Bash session to check version numbers and set Rust build options for all four platforms. Skip this step to use the project defaults.
+**Optional**　For 1.0.3, run these commands in the same Bash session to check version numbers and set Rust build options for all four platforms. Skip this step to use the project defaults.
 
 ```bash
-node scripts/ci/verify-release-version.mjs v1.0.2
+node scripts/ci/verify-release-version.mjs v1.0.3
 export CARGO_PROFILE_RELEASE_LTO=false
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 export CARGO_INCREMENTAL=0

@@ -8605,7 +8605,7 @@ dependencies = [
 
 [[package]]
 name = "tauritavern"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -9277,17 +9277,27 @@ dependencies = [
 name = "tt-adapter-http"
 version = "0.1.0"
 dependencies = [
+ "axum-server",
  "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "if-addrs",
  "rcgen 0.14.10",
  "reqwest",
  "rustls",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "time",
  "tokio",
  "tracing",
  "tt-domain",
  "tt-ports",
  "webpki-roots",
+ "winapi-util",
+ "x509-parser",
 ]
 
 [[package]]

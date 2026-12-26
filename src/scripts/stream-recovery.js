@@ -238,13 +238,16 @@ export async function initReplyRecovery() {
             }
         }
         function schedule() {
-            setTimeout(check, 0);
+            const current = captureChatNavigation();
+            setTimeout(() => { if (current()) void check(); }, 0);
         }
         eventSource.on(event_types.CHAT_CHANGED, schedule);
         if (![...pendingDrafts.values()].some(d => sameChat(d, owner()))) {
             toastr.info(t`An interrupted reply is available. Open the original chat to review it.`);
         }
-        await check();
+        // Startup can see the selected file before its header and messages arrive.
+        // CHAT_CHANGED checks the completed load even if it still has no integrity.
+        if (chat_metadata.integrity || chat.length) await check();
     } catch {
         warnOnce();
     }

@@ -1,8 +1,8 @@
-# VeridisTavern 1.0.2
+# VeridisTavern 1.0.3
 
 VeridisTavern is an independent derivative of [TauriTavern](https://github.com/Darkatse/TauriTavern/tree/039a278448df37ac18f23d7015c06213bc6fcb36). It builds on [SillyTavern](https://github.com/SillyTavern/SillyTavern) and [Tauri](https://tauri.app/). All credit for the original work belongs to the respective authors.
 
-As of 2026-12-26, the VeridisTavern changes include long chat history handling, saving and recovery, switching between conversations, extension loading, application identity, and packaging and tests for Windows, macOS, Android and iPhone.
+As of 2026-12-26, the VeridisTavern changes include long chat history handling, saving and recovery, LAN web access, switching between conversations, extension loading, application identity, and packaging and tests for Windows, macOS, Android and iPhone.
 
 The application retains the [GNU Affero General Public License, version 3](../LICENSE). The upstream component notices and licenses remain in place.
 

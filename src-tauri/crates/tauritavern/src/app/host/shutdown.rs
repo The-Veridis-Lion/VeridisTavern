@@ -73,6 +73,16 @@ pub(super) fn handle_run_event(app_handle: &tauri::AppHandle, event: tauri::RunE
         });
     }
 
+    #[cfg(desktop)]
+    if matches!(
+        event,
+        tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+    ) && let Some(host) =
+        app_handle.try_state::<Arc<crate::presentation::commands::lan_web_commands::LanWeb>>()
+    {
+        host.shutdown();
+    }
+
     // AppState may not exist if startup failed or the user exits during async
     // initialization, so this must remain `try_state` rather than `state`.
     if matches!(

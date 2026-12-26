@@ -202,6 +202,7 @@ export type SettingsActions = {
     openBackendLogs: () => Promise<unknown>;
     openLlmApiLogs: () => Promise<unknown>;
     openSync: () => Promise<unknown>;
+    openLanWeb?: () => Promise<unknown>;
 };
 
 export type SettingsMountOptions = {

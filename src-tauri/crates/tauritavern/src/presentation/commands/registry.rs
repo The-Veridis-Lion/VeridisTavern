@@ -1,5 +1,33 @@
 pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+    let handler = registered_commands();
+    wrap_handler(handler)
+}
+
+fn registered_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static
+{
     tauri::generate_handler![
+        #[cfg(desktop)]
+        super::lan_web_commands::lan_web_status,
+        #[cfg(desktop)]
+        super::lan_web_commands::lan_web_start,
+        #[cfg(desktop)]
+        super::lan_web_commands::lan_web_pick_file,
+        #[cfg(desktop)]
+        super::lan_web_commands::certificate::lan_web_prepare_certificate,
+        #[cfg(desktop)]
+        super::lan_web_commands::certificate::lan_web_export_certificate,
+        #[cfg(desktop)]
+        super::lan_web_commands::lan_web_decide,
+        #[cfg(desktop)]
+        super::lan_web_commands::lan_web_next,
+        #[cfg(desktop)]
+        super::lan_web_commands::lan_web_complete,
+        #[cfg(desktop)]
+        super::lan_web_commands::lan_web_stop,
+        #[cfg(desktop)]
+        super::lan_web_commands::lan_web_revoke,
+        #[cfg(desktop)]
+        super::lan_web_commands::lan_web_released,
         #[cfg(target_os = "ios")]
         super::window_layout_commands::ios_app_icon,
         super::window_layout_commands::get_window_snapshot,
@@ -447,4 +475,28 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         super::bridge::request_notification_permission,
         super::bridge::show_system_notification,
     ]
+}
+
+fn wrap_handler(
+    handler: impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        #[cfg(desktop)]
+        {
+            use tauri::Manager;
+            let cmd = invoke.message.command();
+            let view = invoke.message.webview();
+            if (cmd.starts_with("lan_web_") && view.label() != "main")
+                || view
+                    .state::<std::sync::Arc<super::lan_web_commands::LanWeb>>()
+                    .blocks(cmd)
+            {
+                invoke
+                    .resolver
+                    .reject("This command is unavailable during phone access");
+                return true;
+            }
+        }
+        handler(invoke)
+    }
 }

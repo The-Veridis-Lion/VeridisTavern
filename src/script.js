@@ -1492,7 +1492,7 @@ export function resultCheckStatus() {
  * @param {{ simple: boolean }} options
  * @returns {Promise<any[]>}
  */
-async function listPersistedCharacterChats(avatar, { simple }) {
+export async function listPersistedCharacterChats(avatar, { simple }) {
     const character = characters.find(character => character.avatar === avatar);
     if (!character) {
         return [];
@@ -2508,6 +2508,15 @@ export async function reloadCurrentChatUnsafe() {
 }
 
 const userInputGenerateMutex = new SimpleMutex(generateFromChatInput);
+
+/** Includes the intervals before the send button or the message editor is visible. */
+export function hasActiveChatInteraction() {
+    // Prompt-manager dry runs have no history transaction and cannot append messages.
+    return isGenerating() || !!generationHistoryLocator || userInputGenerateMutex.isBusy
+        || reloadChatMutex.isBusy || isExecutingCommandsFromChatInput || hasActiveAgentRun()
+        || is_delete_mode || Number.isInteger(this_edit_mes_id) || swipeState !== SWIPE_STATE.NONE
+        || !!document.querySelector('.reasoning_edit_textarea') || hasPendingFileAttachment();
+}
 
 /** Send from every composer entry, allowing guidance during an active Agent run. */
 export async function sendTextareaMessage() {
@@ -9999,6 +10008,11 @@ function updateMessage(div) {
     }
     const mesElement = div.closest('.mes');
     const messageId = Number(mesElement.attr('mesid'));
+    return { mesBlock, ...applyMessageEdit(messageId, text) };
+}
+
+/** Apply the editor's text rules and update the selected swipe even for an unmounted message. */
+export function applyMessageEdit(messageId, text) {
     const mes = chat[messageId];
 
     // editing old messages
@@ -10041,7 +10055,7 @@ function updateMessage(div) {
 
     setMessageText(messageId, text);
 
-    return { mesBlock, text, mes, bias };
+    return { text, mes, bias };
 }
 
 function setMessageText(messageId, text) {

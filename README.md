@@ -15,12 +15,12 @@
 <p align="center"><sub>特别感谢　<a href="https://github.com/SillyTavern/SillyTavern">SillyTavern</a> · <a href="https://github.com/Darkatse/TauriTavern">TauriTavern</a> · <a href="https://tauri.app/">Tauri</a></sub></p>
 
 <p align="center">
-  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.2/VeridisTavern-1.0.2-Windows-x64-Setup.exe"><img width="154" src="docs/images/veridis/windows.svg" alt="下载 Windows"></a>
-  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.2/VeridisTavern-1.0.2-macOS-Universal.dmg"><img width="154" src="docs/images/veridis/macos.svg" alt="下载 macOS"></a>
-  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.2/VeridisTavern-1.0.2-Android-arm64-v8a.apk"><img width="154" src="docs/images/veridis/android.svg" alt="下载 Android"></a>
-  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.2/VeridisTavern-1.0.2-iPhone.ipa"><img width="154" src="docs/images/veridis/iphone.svg" alt="下载 iPhone"></a>
+  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.3/VeridisTavern-1.0.3-Windows-x64-Setup.exe"><img width="154" src="docs/images/veridis/windows.svg" alt="下载 Windows"></a>
+  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.3/VeridisTavern-1.0.3-macOS-Universal.dmg"><img width="154" src="docs/images/veridis/macos.svg" alt="下载 macOS"></a>
+  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.3/VeridisTavern-1.0.3-Android-arm64-v8a.apk"><img width="154" src="docs/images/veridis/android.svg" alt="下载 Android"></a>
+  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.3/VeridisTavern-1.0.3-iPhone.ipa"><img width="154" src="docs/images/veridis/iphone.svg" alt="下载 iPhone"></a>
 </p>
-<p align="center"><sub>点击平台图标直接下载 · <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/tag/v1.0.2">1.0.2 版本说明</a></sub></p>
+<p align="center"><sub>点击平台图标直接下载 · <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/tag/v1.0.3">1.0.3 版本说明</a></sub></p>
 
 **第一次安装**　Windows 安装包没有代码签名。Mac 版适用于 Apple 芯片和 Intel，未经 Apple 公证，系统可能阻止打开。Android 版适用于 ARM64 手机。iPhone 需要用自己的 Apple 账号签名安装。
 
@@ -47,9 +47,23 @@
 
 </details>
 
+## 用手机接着聊电脑上的故事
+
+Windows 和 Mac 上的 VeridisTavern 保持运行，手机连上同一个家庭 Wi-Fi，就能用浏览器继续电脑上的聊天。**手机不用装 App，聊天保存在电脑上。** 网页访问默认关闭，第一次连接需要在手机上信任证书。
+
+<details>
+<summary><strong>第一次怎么连接？</strong></summary>
+
+1. 在电脑的「VeridisTavern 设置 → 局域网网页访问 → 管理手机访问」点「准备证书」，再点「导出公开根证书」，将这份 `.cer` 文件私下传到自己的手机。
+2. 在手机上查看证书详情，逐位核对电脑和手机显示的 SHA-256 指纹。完全一致后，才在手机的系统设置中信任这份证书。**无法核对、指纹不符或浏览器出现证书警告时，请停止连接。**
+3. 在电脑上开启网页访问，确认网址。用手机扫码或输入完整网址，点「请求连接」。电脑会自动识别手机 IP。
+4. 确认两边显示的六位数字相同，再在电脑点「允许并交给手机操作」。同一时间只有一边能编辑。聊完等手机显示「已保存到电脑」，再点「结束使用」。
+
+</details>
+
 ## 打开复杂角色卡，少等约 13 秒
 
-同一张带 5 个互动面板的角色卡，启用相同的 11 个插件。选中角色后，看到正文的等待时间从 **14.10 秒缩短到 0.96 秒**。
+对比 SillyTavern 1.20.1 和 **VeridisTavern 1.0.2**，使用同一张带 5 个互动面板的角色卡和相同的 11 个插件。选中角色后，看到正文的等待时间从 **14.10 秒缩短到 0.96 秒**。
 
 <p align="center">
   <picture>
@@ -62,7 +76,7 @@
 
 ## 意外中断，也能接着聊
 
-意外退出后，重新打开原来的聊天。看到草稿提示时，点「追加回复」就能接回已经保存的文字。草稿保留 **7 天**。续写、切换候选或原消息已变动时，可以复制草稿。
+1.0.3 修复了重启后有些草稿原本能追加、却只能复制的问题。回到原来的聊天，看到提示后点「追加回复」，就能接回已保存的文字。草稿保留 **7 天**。续写、切换候选或原消息已变动时，可以复制草稿。
 
 <p align="center">
   <a href="docs/images/veridis/story.png"><img src="docs/images/veridis/story.png" width="42%" alt="自定义主题与示例对话"></a>

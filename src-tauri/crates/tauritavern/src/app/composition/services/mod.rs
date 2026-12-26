@@ -292,11 +292,13 @@ pub(super) async fn build(
         data_directory,
         data_change_reconciler,
         &ios_policy,
-        local_mutation_gate,
+        local_mutation_gate.clone(),
         database_service.clone(),
     );
 
     Ok(AppServices {
+        #[cfg(desktop)]
+        local_mutation_gate,
         character_service,
         chat_service,
         group_chat_service,

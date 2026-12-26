@@ -31,6 +31,10 @@ pub(super) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
     // AppState construction later reuses the same HTTP pool via managed state.
     app.manage(Arc::new(AgentExtensionTools::default()));
     app.manage(Arc::new(PageGeneration::default()));
+    #[cfg(desktop)]
+    app.manage(Arc::new(
+        crate::presentation::commands::lan_web_commands::LanWeb::default(),
+    ));
     app.manage(Arc::new(HttpClientPool::new(crate::product::USER_AGENT)));
     super::resources::install_bundled_templates(app, &app_handle);
 

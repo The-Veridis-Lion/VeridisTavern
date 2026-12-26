@@ -1,0 +1,223 @@
+.tt-lan-web,
+.tt-lan-web-bar {
+    box-sizing: border-box;
+    color: var(--SmartThemeBodyColor);
+    background: var(--SmartThemeBlurTintColor);
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 12px;
+    box-shadow: 0 4px 22px var(--black50a);
+    backdrop-filter: blur(18px);
+    text-align: start;
+    overflow-wrap: anywhere;
+}
+
+.tt-lan-web {
+    width: min(600px, 95vw);
+    max-height: 92dvh;
+    margin: auto;
+    padding: clamp(12px, 3vw, 22px);
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+
+.tt-lan-web::backdrop {
+    background: rgb(0 0 0 / 65%);
+    backdrop-filter: blur(6px);
+}
+
+.tt-lan-web-bar,
+.tt-lan-web header,
+.tt-lan-row,
+.tt-lan-address {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.tt-lan-web-bar {
+    position: fixed;
+    right: 12px;
+    top: calc(var(--topBarBlockSize, 42px) + 10px);
+    z-index: 10001;
+    max-width: calc(100vw - 24px);
+    padding: 6px;
+}
+
+.tt-lan-web-bar i {
+    margin-inline-end: 6px;
+}
+
+.tt-lan-web h2 {
+    margin: 0;
+    font-size: 1.18em;
+    outline: none;
+}
+
+.tt-lan-web section {
+    display: grid;
+    gap: 8px;
+    margin-block: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--SmartThemeBorderColor);
+}
+
+.tt-lan-web p {
+    margin: 0;
+    font-size: 0.9em;
+    line-height: 1.45;
+    opacity: 0.85;
+}
+
+.tt-lan-web [role="alert"] {
+    margin-block: 8px;
+    border-inline-start: 3px solid var(--SmartThemeQuoteColor);
+    padding-inline-start: 10px;
+    opacity: 1;
+}
+
+.tt-lan-web section.tt-lan-address {
+    display: flex;
+    gap: 18px;
+}
+
+.tt-lan-address div,
+.tt-lan-row label:first-child {
+    flex: 1 1 180px;
+}
+
+.tt-lan-address img {
+    background: white;
+    border: 6px solid white;
+    border-radius: 8px;
+}
+
+.tt-lan-web output {
+    display: block;
+    font-weight: 600;
+    margin-block: 10px;
+    user-select: text;
+}
+
+.tt-lan-code {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.12em;
+    font-size: 1.2em;
+}
+
+.tt-lan-request {
+    display: grid;
+    gap: 3px;
+    font-size: 0.9em;
+    text-align: start;
+}
+
+.tt-lan-request b {
+    margin-inline-start: 6px;
+    font-variant-numeric: tabular-nums;
+}
+
+.tt-lan-web-bar .tt-lan-request {
+    margin-top: 6px;
+}
+
+.tt-lan-web-bar:has(.tt-lan-request) {
+    border-color: var(--SmartThemeQuoteColor);
+    box-shadow: 0 4px 20px var(--black50a);
+}
+
+.tt-lan-path {
+    display: grid;
+    grid-template-columns: minmax(112px, 32%) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+}
+
+.tt-lan-web label {
+    display: grid;
+    gap: 4px;
+    font-size: 0.9em;
+}
+
+:is(.tt-lan-web, .tt-lan-web-bar) :is(button, input, select) {
+    font: inherit;
+    color: inherit;
+    margin: 0;
+    padding: 6px 10px;
+    background-color: var(--black30a);
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 7px;
+    min-width: 0;
+    min-height: 34px;
+}
+
+.tt-lan-web :is(input, select) {
+    width: 100%;
+}
+
+.tt-lan-web input[type="number"] {
+    width: 7em;
+}
+
+.tt-lan-web .tt-lan-manual {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    cursor: pointer;
+}
+
+.tt-lan-web .tt-lan-manual input {
+    width: 1.1em;
+    height: 1.1em;
+    min-height: 0;
+    padding: 0;
+}
+
+.tt-lan-fingerprint {
+    font-size: 0.9em;
+    padding: 9px;
+    background: var(--black30a);
+    border-radius: 6px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    user-select: text;
+}
+
+/* Keep hex pairs together when comparing a phone's fingerprint, 16 bytes per line. */
+.tt-lan-fingerprint span {
+    display: block;
+    font-family: ui-monospace, Consolas, monospace;
+    max-width: 48.25ch;
+}
+
+@media (max-width: 500px) {
+    .tt-lan-fingerprint span {
+        max-width: 24.25ch;
+    }
+}
+
+:is(.tt-lan-web, .tt-lan-web-bar) button {
+    cursor: pointer;
+}
+
+:is(.tt-lan-web, .tt-lan-web-bar) :is(.tt-lan-main, button:hover:not(:disabled)) {
+    background-color: color-mix(in srgb, var(--SmartThemeQuoteColor) 22%, transparent);
+    border-color: var(--SmartThemeQuoteColor);
+}
+
+:is(.tt-lan-web, .tt-lan-web-bar) :disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+@media (max-width: 480px) {
+    .tt-lan-path {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .tt-lan-path label {
+        grid-column: 1 / -1;
+    }
+}

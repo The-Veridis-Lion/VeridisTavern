@@ -12,6 +12,7 @@ import { buildTauriTavernSettingsUpdate } from './settings-patch.js';
 import { applyTauriTavernSettingsUpdateEffects } from './settings-effects.js';
 import { callTauriTavernPanelPopup, createTauriTavernPanelPopup } from '../panel-popup.js';
 import { setOledBackgroundEnabled } from '../oled-background.js';
+import { openLanWeb } from '../lan-web.js';
 import { buildThumbnailUrl } from '../../../../tauri/main/context/asset-path-helpers.js';
 
 const SETTINGS_STYLE_ID = 'tauritavern-settings-style';
@@ -398,6 +399,7 @@ async function setRequestProxy(settings) {
 
 function createSettingsActions(backgroundOptions) {
     return {
+        openLanWeb: openLanWeb ? () => runTaskOrPopup(openLanWeb) : undefined,
         appIcon: hostPlatform() === 'ios'
             ? (name) => invoke('ios_app_icon', { name: name ?? null })
             : undefined,
