@@ -1,0 +1,191 @@
+name: VeridisTavern 1.0.4 Android launcher
+on:
+  push:
+    branches: ['test/vt-104-release-1226']
+    paths: ['.github/workflows/vt104-android.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  launcher:
+    if: github.repository == 'The-Veridis-Lion/VeridisTavern' && github.actor == 'The-Veridis-Lion' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - &checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - &verify
+        name: Check source and release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_INDEX_FILE="$RUNNER_TEMP/source-index"
+          git read-tree HEAD
+          git rm -r --cached -q .github
+          test "$(git write-tree)" = '320c91680e66bd35813e4c065d78343dce140207'
+          unset GIT_INDEX_FILE
+          node scripts/ci/verify-release-version.mjs v1.0.4
+          test ! -e src-tauri/crates/tauritavern/gen/android/keystore.properties
+          npm install --global pnpm@11.22.0
+      - &install
+        run: pnpm install --frozen-lockfile
+      - &java
+        uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: temurin
+      - &sdk
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools platforms;android-36 build-tools;36.0.0
+      - uses: actions/download-artifact@v8
+        with:
+          name: vt104-emulator
+          path: dist/android
+          run-id: 52012397725
+          github-token: ${{ github.token }}
+      - name: Verify the debug APK and enable the disposable emulator
+        run: |
+          set -euo pipefail
+          cd dist/android
+          test "$(cat revision.txt)" = 92003bd097ad2c1de7cded80d82cc6f8b25492a4
+          echo 'e766b4d25c81d9d5bffab2c8cfec08284dc7bc07ddb68b3fe9d25ea19e1b51fa  VeridisTavern-1.0.4-Android-x86_64-debug.apk' | sha256sum -c
+          sha256sum -c VeridisTavern-1.0.4-Android-x86_64-debug.apk.sha256
+          test -c /dev/kvm
+          sudo chown "$(id -u)" /dev/kvm
+          test -w /dev/kvm
+      - name: Prepare an isolated launcher and settings check
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/launch.sh" <<'BASH'
+          set -euo pipefail
+          serial=$(adb get-serialno)
+          [[ $serial =~ ^emulator-[0-9]+$ ]]
+          export ANDROID_SERIAL="$serial"
+          [[ $(adb shell getprop ro.kernel.qemu) == 1 || $(adb shell getprop ro.boot.qemu) == 1 ]]
+          test "$(adb shell getprop ro.build.version.sdk)" = 35
+          test "$(adb shell getprop ro.product.cpu.abi)" = x86_64
+          pkg=com.veridistavern.client
+          out=dist/android/smoke
+          mkdir -p "$out"
+          test -z "$(adb shell pm list packages "$pkg")"
+          adb install dist/android/VeridisTavern-1.0.4-Android-x86_64-debug.apk
+          adb shell pm revoke "$pkg" android.permission.POST_NOTIFICATIONS
+          adb shell pm set-permission-flags "$pkg" android.permission.POST_NOTIFICATIONS user-set user-fixed
+          adb shell dumpsys package "$pkg" | grep -F 'versionName=1.0.4' > "$out/version.txt"
+          resolve() {
+            adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$pkg" | tail -n 1
+          }
+          capture() {
+            adb shell dumpsys activity exit-info "$pkg" > "$out/$1-exit.txt" || true
+            adb logcat -b crash -d -t 150 > "$out/$1-crash.txt" || true
+            adb logcat -d -b system -b events | grep -F "$pkg" | tail -n 100 > "$out/$1-lifecycle.txt" || true
+            adb shell dumpsys window | grep -F 'mCurrentFocus=' > "$out/$1-focus.txt" || true
+            adb exec-out screencap -p > "$out/$1.png" || true
+          }
+          trap 'capture failed' ERR
+          probe() {
+            local step="$1" initial="$2" target="$3" launch="$4"
+            local component="$pkg/com.tauritavern.client.Launcher$initial"
+            test "$(resolve)" = "$component"
+            echo "Start $step via $launch with $initial" | tee -a "$out/launcher.txt"
+            if [[ "$launch" = alias ]]; then
+              adb shell am start -W -f 0x10200000 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$component" | grep -F 'Status: ok'
+            else
+              adb shell am start -W -n "$pkg/com.tauritavern.client.MainActivity" | grep -F 'Status: ok'
+            fi
+            pid=$(adb shell pidof -s "$pkg")
+            [[ $pid =~ ^[0-9]+$ ]]
+            timeout 5m node android-launch.mjs "$pid" "$initial" "$target" "$step" | tee "$out/$step-ui.txt"
+            sleep 4
+            current=$(adb shell pidof -s "$pkg" || true)
+            echo "Launcher $(resolve) PID $pid after $current" | tee -a "$out/launcher.txt"
+            capture "$step"
+            test "$(resolve)" = "$pkg/com.tauritavern.client.Launcher$target"
+          }
+          stop() {
+            adb shell am force-stop "$pkg"
+            if adb shell pidof "$pkg" >/dev/null; then exit 1; fi
+          }
+          probe first RosePath ForestPath alias
+          stop
+          probe second ForestPath DuskCurtain alias
+          stop
+          probe retained DuskCurtain DuskCurtain alias
+          adb shell input keyevent KEYCODE_HOME
+          sleep 2
+          adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$(resolve)"
+          sleep 3
+          test "$(adb shell pidof -s "$pkg")" = "$pid"
+          capture returned
+          stop
+          probe direct DuskCurtain ForestCurtain main
+          stop
+          probe final ForestCurtain ForestCurtain alias
+          stop
+          echo 'Verified launcher resolution, icon persistence, palette and restart' | tee -a "$out/launcher.txt"
+          BASH
+          cat > android-launch.mjs <<'NODE'
+          import assert from 'node:assert/strict';
+          import { setTimeout as wait } from 'node:timers/promises';
+          import { _android as android } from 'playwright';
+          const [pid, initial, target, step] = process.argv.slice(2);
+          await wait(4000);
+          const devices = await android.devices({ omitDriverInstall: true });
+          try {
+            const emulator = devices.find(d => d.serial() === process.env.ANDROID_SERIAL);
+            const view = await emulator.webView({socketName: 'webview_devtools_remote_' + pid}, {timeout: 90000});
+            const page = await view.page();
+            await page.waitForFunction(() => {
+              if (!window.__TAURI__?.core) return false;
+              localStorage.setItem('tt:notification-permission-rejection-count', '3');
+              document.querySelector('dialog[open]:has(.onboarding) .popup-button-ok')?.click();
+              return document.documentElement.dataset.veridisPalette && document.querySelector('#send_textarea')
+                && !document.querySelector('dialog[open], #loader, #tt-startup-status-overlay');
+            }, null, {timeout: 120000});
+            const settings = page.locator('#tauritavern_settings_button');
+            if (!await settings.isVisible()) await page.locator('#user-settings-button .drawer-icon').click();
+            await settings.click();
+            async function check(name) {
+              const family = name.match(/^(Rose|Forest|Dusk)/)[1].toLowerCase();
+              await page.locator('#tt-settings-app-icon [data-app-icon="' + name + '"][aria-pressed="true"]:enabled').waitFor();
+              assert.equal(await page.locator('#tt-settings-app-icon [aria-pressed="true"]').count(), 1);
+              assert.equal(await page.locator('#tt-settings-app-icon [data-app-icon]').count(), 6);
+              await page.locator('html[data-veridis-palette="' + family + '"]').waitFor({state:'attached'});
+              console.log('Verified', name, family);
+            }
+            await check(initial);
+            if (target !== initial) {
+              for (const icon of (step === 'direct' ? ['RoseCurtain',target] : [target])) {
+                await page.locator('#tt-settings-app-icon [data-app-icon="' + icon + '"]').click();
+                await check(icon);
+              }
+            }
+            await wait(3500);
+            console.log('Still open after selection', !page.isClosed());
+          } finally {
+            await Promise.all(devices.map(d => d.close().catch(() => {})));
+          }
+          NODE
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          enable-hw-keyboard: true
+          ram-size: 4096M
+          heap-size: 512M
+          script: bash "$RUNNER_TEMP/launch.sh"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: vt104-launcher
+          path: dist/android/smoke/
+          if-no-files-found: error
+          retention-days: 1
