@@ -74,12 +74,12 @@ Keep VeridisTavern open on Windows or Mac and turn on **LAN web access**. Connec
 
 Your phone shows the chat text first and loads images as you scroll near them. Your computer handles replies and saves the chat, so your phone can skip loading the full character card and its extensions.
 
-In our mobile simulation, we tapped the same character on both connected pages. The same passage appeared after **14.51 seconds** in SillyTavern and **1.29 seconds** in VeridisTavern. When the chat was already open on the computer, the passage appeared **1.63 seconds** after approval.
+We opened the same large character card and timed the wait for the same reply. With the chat already open on the computer, the text appeared on the phone 1.63 seconds after approval.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/phone-time-en-dark.png">
-    <img src="assets/readme/phone-time-en.png" width="100%" alt="From character selection to text on the phone, SillyTavern 1.20.1 took 14.51 s and VeridisTavern 1.0.3 took 1.29 s, saving 13.22 s. Chat data fell from 17.24 MB to 63.2 KB.">
+    <img src="assets/readme/phone-time-en.png" width="560" alt="From character selection to text on the phone, SillyTavern 1.20.1 took 14.51 s and VeridisTavern 1.0.3 took 1.29 s, saving 13.22 s. Chat data fell from 17.24 MB to 63.2 KB.">
   </picture>
 </p>
 
@@ -87,12 +87,12 @@ In our mobile simulation, we tapped the same character on both connected pages. 
 
 ## Faster access to interactive panels in the full app
 
-We compared SillyTavern 1.20.1 and **VeridisTavern 1.0.2** using the same character card with five interactive panels and the same 11 extensions. After character selection, text appeared in **0.96 seconds, down from 14.10**. The latest panel was ready in **1.61 seconds, down from 14.75**.
+We tested both full interfaces using the same character card with five interactive panels and the same 11 extensions.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/veridis/time-en-dark.svg">
-    <img src="docs/images/veridis/time-en.svg" width="100%" alt="SillyTavern 1.20.1 vs VeridisTavern 1.0.2. Text after selection 14.10 → 0.96 s. Latest panel 14.75 → 1.61 s. Text including page setup 17.04 → 5.19 s.">
+    <img src="docs/images/veridis/time-en.svg" width="560" alt="SillyTavern 1.20.1 vs VeridisTavern 1.0.2. Text after selection 14.10 → 0.96 s. Latest panel 14.75 → 1.61 s. Text including page setup 17.04 → 5.19 s.">
   </picture>
 </p>
 
@@ -103,8 +103,8 @@ We compared SillyTavern 1.20.1 and **VeridisTavern 1.0.2** using the same charac
 Version 1.0.3 restores the **Append reply** option for eligible drafts that previously appeared as copy-only after a restart. Reopen the original chat and choose **Append reply** to restore the saved text. Drafts last **7 days**. For continuations, alternate replies or edited messages, you can copy the draft instead.
 
 <p align="center">
-  <a href="docs/images/veridis/story.png"><img src="docs/images/veridis/story.png" width="42%" alt="Example conversation with a custom theme"></a>
-  <a href="docs/images/veridis/draft.png"><img src="docs/images/veridis/draft.png" width="42%" alt="Restore a saved draft"></a>
+  <a href="docs/images/veridis/story-en.png"><img src="docs/images/veridis/story-en.png" width="42%" alt="Example conversation with a custom theme"></a>
+  <a href="docs/images/veridis/draft-en.png"><img src="docs/images/veridis/draft-en.png" width="42%" alt="Restore a saved draft"></a>
   <br><sub>Example conversation with a custom theme</sub>
 </p>
 

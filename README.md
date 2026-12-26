@@ -74,12 +74,12 @@
 
 手机先显示文字，翻到图片附近时才加载图片。电脑负责生成回复和保存聊天，手机不用重新加载整张角色卡和插件。
 
-这次用同一张大卡模拟测试。连接后，在手机上选中角色，等到同一段回复出现在屏幕上，SillyTavern 用了 **14.51 秒**，VeridisTavern 用了 **1.29 秒**。电脑已经打开聊天时，从批准连接到手机显示正文用了 **1.63 秒**。
+点开同一张大卡，计时到同一段回复出现。电脑已打开聊天时，手机在批准后 1.63 秒显示正文。
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/phone-time-zh-dark.png">
-    <img src="assets/readme/phone-time-zh.png" width="100%" alt="手机选角到正文，SillyTavern 1.20.1 用时 14.51 秒，VeridisTavern 1.0.3 用时 1.29 秒，少等 13.22 秒。聊天数据从 17.24 MB 减至 63.2 KB。">
+    <img src="assets/readme/phone-time-zh.png" width="560" alt="手机选角到正文，SillyTavern 1.20.1 用时 14.51 秒，VeridisTavern 1.0.3 用时 1.29 秒，少等 13.22 秒。聊天数据从 17.24 MB 减至 63.2 KB。">
   </picture>
 </p>
 
@@ -87,12 +87,12 @@
 
 ## 完整界面里，互动面板也能更快打开
 
-对比 SillyTavern 1.20.1 和 **VeridisTavern 1.0.2**，使用同一张带 5 个互动面板的角色卡和相同的 11 个插件。选中角色后，看到正文从 **14.10 秒缩短到 0.96 秒**，打开最近的互动面板从 **14.75 秒缩短到 1.61 秒**。
+两个版本都使用同一张带 5 个互动面板的角色卡，启用相同的 11 个插件。
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/veridis/time-zh-dark.svg">
-    <img src="docs/images/veridis/time-zh.svg" width="100%" alt="SillyTavern 1.20.1 与 VeridisTavern 1.0.2 对比。选角到正文 14.10 → 0.96 秒，到最近的互动面板 14.75 → 1.61 秒。从页面准备到正文 17.04 → 5.19 秒。">
+    <img src="docs/images/veridis/time-zh.svg" width="560" alt="SillyTavern 1.20.1 与 VeridisTavern 1.0.2 对比。选角到正文 14.10 → 0.96 秒，到最近的互动面板 14.75 → 1.61 秒。从页面准备到正文 17.04 → 5.19 秒。">
   </picture>
 </p>
 
