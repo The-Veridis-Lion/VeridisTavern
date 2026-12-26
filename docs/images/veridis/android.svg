@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="72" viewBox="0 0 200 72">
+<title>Android · ARM64  ·  APK</title>
+<rect x="1" y="1" width="198" height="70" rx="15" fill="#711d3b" stroke="#aa5364" stroke-width="1.4"/>
+<g transform="translate(13 17) scale(1.52)"><path fill="none" stroke="#fff8ee" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M4 10v6m16-6v6M7 9h10v8a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1za5 5 0 0 1 10 0M8 3l1 2m7-2l-1 2M9 18v3m6-3v3"/></g>
+<g font-family="Segoe UI,Arial,sans-serif"><text x="60" y="33" fill="#fffaf2" font-size="20" font-weight="700">Android</text>
+<text x="60" y="52" fill="#f7d9c9" font-size="12.8" font-weight="500">ARM64  ·  APK</text></g>
+<g transform="translate(169 24)" stroke="#ffab64" fill="none" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+<path d="M9 0v13m-6-5 6 6 6-6M1 17v3h16v-3"/></g>
+</svg>

@@ -1,0 +1,133 @@
+diff --git a/dist/showdown.js b/dist/showdown.js
+--- a/dist/showdown.js
++++ b/dist/showdown.js
+@@ -204,4 +204,7 @@
+ 
+ // Private properties
++// Keep the original parser for desktop and newer iOS WebKit.
++var plainMarksOnIOS = globalThis.__TAURITAVERN_HOST__?.platform === 'ios' &&
++    !CSS.supports('content-visibility', 'auto');
+ var showdown = {},
+     parsers = {},
+@@ -2794,4 +2797,9 @@
+ 
+   text = globals.converter._dispatch('anchors.before', text, options, globals);
++  if (plainMarksOnIOS && typeof text === 'string' && text.indexOf("[") === -1 && text.indexOf("@") === -1) {
++    // Extensions can supply getters even when no markup matches.
++    void options.ghMentions;
++    return globals.converter._dispatch('anchors.after', text, options, globals);
++  }
+ 
+   var writeAnchorTag = function (wholeMatch, linkText, linkId, url, m5, m6, title) {
+@@ -3110,4 +3118,5 @@
+ 
+   text = globals.converter._dispatch('codeSpans.before', text, options, globals);
++  if (plainMarksOnIOS && typeof text === 'string' && text.indexOf("`") === -1) return globals.converter._dispatch('codeSpans.after', text, options, globals);
+ 
+   if (typeof (text) === 'undefined') {
+@@ -3256,4 +3265,5 @@
+ 
+   text = globals.converter._dispatch('emoji.before', text, options, globals);
++  if (plainMarksOnIOS && typeof text === 'string' && text.indexOf(":") === -1) return globals.converter._dispatch('emoji.after', text, options, globals);
+ 
+   var emojiRgx = /:([\S]+?):/g;
+@@ -3277,4 +3287,5 @@
+   'use strict';
+   text = globals.converter._dispatch('encodeAmpsAndAngles.before', text, options, globals);
++  if (plainMarksOnIOS && typeof text === 'string' && text.indexOf("&") === -1 && text.indexOf("<") === -1 && text.indexOf(">") === -1) return globals.converter._dispatch('encodeAmpsAndAngles.after', text, options, globals);
+ 
+   // Ampersand-encoding based entirely on Nat Irons's Amputator MT plugin:
+@@ -3309,4 +3320,10 @@
+   'use strict';
+   text = globals.converter._dispatch('encodeBackslashEscapes.before', text, options, globals);
++  if (plainMarksOnIOS && typeof text === 'string' && text.indexOf("\\") === -1) {
++    // Extensions can supply getters even when no markup matches.
++    void showdown.helper.escapeCharactersCallback;
++    void showdown.helper.escapeCharactersCallback;
++    return globals.converter._dispatch('encodeBackslashEscapes.after', text, options, globals);
++  }
+ 
+   text = text.replace(/\\(\\)/g, showdown.helper.escapeCharactersCallback);
+@@ -3348,4 +3365,5 @@
+   'use strict';
+   text = globals.converter._dispatch('escapeSpecialCharsWithinTagAttributes.before', text, options, globals);
++  if (plainMarksOnIOS && typeof text === 'string' && text.indexOf("<") === -1) return globals.converter._dispatch('escapeSpecialCharsWithinTagAttributes.after', text, options, globals);
+ 
+   // Build a regex to find HTML tags.
+@@ -3462,4 +3480,23 @@
+   };
+ });
++
++var blockTagInitials = (function blockInitials(showdown) {
++    var desc = Object.getOwnPropertyDescriptor;
++    var holder = desc(showdown, 'helper')?.value;
++    var index = holder && desc(holder, 'regexIndexOf')?.value;
++    var string = holder && desc(holder, 'isString')?.value;
++    return function (text) {
++        if (!index || !string || typeof text !== 'string' || desc(showdown, 'helper')?.value !== holder ||
++            desc(holder, 'regexIndexOf')?.value !== index || desc(holder, 'isString')?.value !== string) return -1;
++        // /im is ASCII case-insensitive for these tag names. Extra collisions
++        // only keep searches. No RegExp probe can overwrite legacy captures.
++        var mask = 0;
++        for (var p = text.indexOf('<'); p >= 0; p = text.indexOf('<', p + 1)) {
++            var code = text.charCodeAt(p + 1);
++            if (code !== 47) mask |= 1 << code;
++        }
++        return mask;
++    };
++})(showdown);
+ 
+ showdown.subParser('hashHTMLBlocks', function (text, options, globals) {
+@@ -3521,5 +3558,7 @@
+ 
+   // hash HTML Blocks
++  var initials = plainMarksOnIOS ? blockTagInitials(text) : -1;
+   for (var i = 0; i < blockTags.length; ++i) {
++    if (!(initials & (1 << blockTags[i].charCodeAt(0)))) continue;
+ 
+     var opTagPos,
+@@ -3529,4 +3568,5 @@
+     // 1. Look for the first position of the first opening HTML tag in the text
+     while ((opTagPos = showdown.helper.regexIndexOf(text, rgx1)) !== -1) {
++      initials = -1; // A hit may invoke recursive converters or modified helpers.
+ 
+       // if the HTML tag is \ escaped, we need to escape it and break
+@@ -3568,4 +3608,5 @@
+   'use strict';
+   text = globals.converter._dispatch('hashHTMLSpans.before', text, options, globals);
++  if (plainMarksOnIOS && typeof text === 'string' && text.indexOf("<") === -1) return globals.converter._dispatch('hashHTMLSpans.after', text, options, globals);
+ 
+   function hashHTMLSpan (html) {
+@@ -3797,4 +3838,5 @@
+ 
+   text = globals.converter._dispatch('images.before', text, options, globals);
++  if (plainMarksOnIOS && typeof text === 'string' && text.indexOf("![") === -1) return globals.converter._dispatch('images.after', text, options, globals);
+ 
+   var inlineRegExp      = /!\[([^\]]*?)][ \t]*()\([ \t]?<?([\S]+?(?:\([\S]*?\)[\S]*?)?)>?(?: =([*\d]+[A-Za-z%]{0,4})x([*\d]+[A-Za-z%]{0,4}))?[ \t]*(?:(["'])([^"]*?)\6)?[ \t]?\)/g,
+@@ -3899,4 +3941,10 @@
+ 
+   text = globals.converter._dispatch('italicsAndBold.before', text, options, globals);
++  if (plainMarksOnIOS && typeof text === 'string' && text.indexOf("*") === -1 && text.indexOf("_") === -1) {
++    // Extensions can supply getters even when no markup matches.
++    void options.literalMidWordUnderscores;
++    void options.literalMidWordAsterisks;
++    return globals.converter._dispatch('italicsAndBold.after', text, options, globals);
++  }
+ 
+   // it's faster to have 3 separate regexes for each case than have just one
+@@ -4392,4 +4440,5 @@
+   if (options.strikethrough) {
+     text = globals.converter._dispatch('strikethrough.before', text, options, globals);
++    if (plainMarksOnIOS && typeof text === 'string' && text.indexOf("~~") === -1) return globals.converter._dispatch('strikethrough.after', text, options, globals);
+     text = text.replace(/(?:~){2}([\s\S]+?)(?:~){2}/g, function (wm, txt) { return parseInside(txt); });
+     text = globals.converter._dispatch('strikethrough.after', text, options, globals);
+@@ -4609,4 +4658,9 @@
+ 
+   text = globals.converter._dispatch('underline.before', text, options, globals);
++  if (plainMarksOnIOS && typeof text === 'string' && text.indexOf("_") === -1) {
++    // Extensions can supply getters even when no markup matches.
++    void options.literalMidWordUnderscores;
++    return globals.converter._dispatch('underline.after', text, options, globals);
++  }
+ 
+   if (options.literalMidWordUnderscores) {

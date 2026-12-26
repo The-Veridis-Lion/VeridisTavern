@@ -1,0 +1,665 @@
+{
+    "background": {
+        "name": "Veridis Valley.png",
+        "veridisDefault": true,
+        "url": "url(\"backgrounds/Veridis%20Valley.png\")",
+        "fitting": "cover",
+        "animation": false,
+        "sortOrder": "az"
+    },
+    "firstRun": true,
+    "username": "User",
+    "api_server": "http://127.0.0.1:5000/api",
+    "preset_settings": "RecoveredRuins",
+    "user_avatar": "user-default.png",
+    "amount_gen": 350,
+    "max_context": 8192,
+    "main_api": "openai",
+    "world_info_settings": {
+        "world_info": {
+            "globalSelect": []
+        },
+        "world_info_depth": 2,
+        "world_info_budget": 25,
+        "world_info_include_names": true,
+        "world_info_recursive": true,
+        "world_info_overflow_alert": false,
+        "world_info_case_sensitive": false,
+        "world_info_match_whole_words": true,
+        "world_info_character_strategy": 1,
+        "world_info_budget_cap": 0
+    },
+    "textgenerationwebui_settings": {
+        "temp": 0.5,
+        "top_p": 0.9,
+        "top_k": 0,
+        "top_a": 0,
+        "tfs": 1,
+        "epsilon_cutoff": 0,
+        "eta_cutoff": 0,
+        "typical_p": 1,
+        "rep_pen": 1.1,
+        "rep_pen_range": 0,
+        "no_repeat_ngram_size": 0,
+        "penalty_alpha": 0,
+        "num_beams": 1,
+        "length_penalty": 1,
+        "min_length": 0,
+        "encoder_rep_pen": 1,
+        "do_sample": true,
+        "early_stopping": false,
+        "seed": -1,
+        "preset": "Default",
+        "add_bos_token": true,
+        "stopping_strings": [],
+        "ban_eos_token": false,
+        "skip_special_tokens": true,
+        "streaming": false,
+        "sampler_priority": [
+            "temperature",
+            "dynamic_temperature",
+            "quadratic_sampling",
+            "top_k",
+            "top_p",
+            "typical_p",
+            "epsilon_cutoff",
+            "eta_cutoff",
+            "tfs",
+            "top_a",
+            "min_p",
+            "mirostat"
+        ],
+        "samplers": [
+            "top_k",
+            "tfs_z",
+            "typical_p",
+            "top_p",
+            "min_p",
+            "temperature"
+        ],
+        "mirostat_mode": 0,
+        "mirostat_tau": 5,
+        "mirostat_eta": 0.1,
+        "guidance_scale": 1,
+        "negative_prompt": "",
+        "rep_pen_size": 0
+    },
+    "swipes": true,
+    "horde_settings": {
+        "models": [],
+        "auto_adjust_response_length": true,
+        "auto_adjust_context_length": false,
+        "trusted_workers_only": false
+    },
+    "power_user": {
+        "tokenizer": 99,
+        "token_padding": 64,
+        "collapse_newlines": false,
+        "pin_examples": false,
+        "strip_examples": false,
+        "trim_sentences": false,
+        "always_force_name2": true,
+        "user_prompt_bias": "",
+        "show_user_prompt_bias": true,
+        "markdown_escape_strings": "",
+        "fast_ui_mode": false,
+        "avatar_style": 0,
+        "chat_display": 1,
+        "chat_width": 50,
+        "never_resize_avatars": false,
+        "show_card_avatar_urls": false,
+        "play_message_sound": false,
+        "play_sound_unfocused": true,
+        "auto_save_msg_edits": false,
+        "confirm_message_delete": true,
+        "sort_field": "name",
+        "sort_order": "asc",
+        "sort_rule": null,
+        "font_scale": 1.03,
+        "blur_strength": 0,
+        "shadow_width": 0,
+        "main_text_color": "rgba(66,35,39,1)",
+        "italics_text_color": "rgba(132,65,65,1)",
+        "underline_text_color": "rgba(138,43,49,1)",
+        "quote_text_color": "rgba(124,31,60,1)",
+        "chat_tint_color": "rgba(252,225,187,0.16)",
+        "blur_tint_color": "rgba(255,246,228,1)",
+        "user_mes_blur_tint_color": "rgba(255,229,194,0.97)",
+        "bot_mes_blur_tint_color": "rgba(255,249,235,0.97)",
+        "shadow_color": "rgba(78,26,39,0.10)",
+        "waifuMode": false,
+        "movingUI": false,
+        "movingUIState": {},
+        "movingUIPreset": "Default",
+        "noShadows": true,
+        "theme": "Veridis Lantern",
+        "auto_swipe": false,
+        "auto_swipe_minimum_length": 0,
+        "auto_swipe_blacklist": [],
+        "auto_swipe_blacklist_threshold": 2,
+        "auto_scroll_chat_to_bottom": true,
+        "auto_fix_generated_markdown": false,
+        "send_on_enter": 0,
+        "console_log_prompts": false,
+        "allow_name1_display": false,
+        "allow_name2_display": false,
+        "hotswap_enabled": true,
+        "timer_enabled": false,
+        "timestamps_enabled": false,
+        "timestamp_model_icon": false,
+        "mesIDDisplay_enabled": false,
+        "hideChatAvatars_enabled": false,
+        "max_context_unlocked": false,
+        "prefer_character_prompt": true,
+        "prefer_character_jailbreak": true,
+        "quick_continue": false,
+        "continue_on_send": false,
+        "trim_spaces": true,
+        "relaxed_api_urls": false,
+        "instruct": {
+            "enabled": false,
+            "preset": "Alpaca",
+            "input_sequence": "### Instruction:",
+            "output_sequence": "### Response:",
+            "last_output_sequence": "",
+            "system_sequence": "### Input:",
+            "stop_sequence": "",
+            "wrap": true,
+            "macro": true,
+            "names_behavior": "force",
+            "activation_regex": "",
+            "system_sequence_prefix": "",
+            "system_sequence_suffix": "",
+            "first_output_sequence": "",
+            "skip_examples": false,
+            "output_suffix": "\n\n",
+            "input_suffix": "\n\n",
+            "system_suffix": "\n\n",
+            "user_alignment_message": "",
+            "system_same_as_user": false
+        },
+        "sysprompt": {
+            "enabled": true,
+            "name": "Neutral - Chat",
+            "content": "Write {{char}}'s next reply in a fictional chat between {{char}} and {{user}}."
+        },
+        "context": {
+            "preset": "Default",
+            "story_string": "{{#if system}}{{system}}\n{{/if}}{{#if wiBefore}}{{wiBefore}}\n{{/if}}{{#if description}}{{description}}\n{{/if}}{{#if personality}}{{char}}'s personality: {{personality}}\n{{/if}}{{#if scenario}}Scenario: {{scenario}}\n{{/if}}{{#if wiAfter}}{{wiAfter}}\n{{/if}}{{#if persona}}{{persona}}\n{{/if}}",
+            "chat_start": "***",
+            "example_separator": "***",
+            "use_stop_strings": true
+        },
+        "personas": {},
+        "default_persona": null,
+        "persona_descriptions": {},
+        "persona_description": "",
+        "persona_description_position": 0,
+        "persona_show_notifications": true,
+        "custom_stopping_strings": "",
+        "custom_stopping_strings_macro": true,
+        "fuzzy_search": true,
+        "encode_tags": false,
+        "experimental_macro_engine": true,
+        "enableLabMode": "",
+        "enableZenSliders": "",
+        "ui_mode": 1,
+        "forbid_external_media": true,
+        "stscript": {
+            "parser": {
+                "flags": {
+                    "1": true,
+                    "2": true
+                }
+            }
+        },
+        "border_color": "rgba(136,66,43,0.22)",
+        "message_token_count_enabled": false,
+        "expand_message_actions": false,
+        "custom_css": "/* Veridis Lantern | self-contained static vectors */\n#top-bar{background:#591d32;border-bottom:2px solid #da955c;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}\n#top-settings-holder>.drawer{min-width:0}#top-settings-holder>.drawer>.drawer-toggle{width:100%;text-align:center}\n#top-settings-holder .drawer-toggle>.drawer-icon{box-sizing:border-box;width:100%;padding:1px 0;font-size:min(var(--topBarIconSize),8.45vw);transition:none;border-radius:6px;color:#ffe6bc}\n#top-settings-holder .drawer-icon.closedIcon{opacity:.94}\n#top-settings-holder .drawer-icon.openIcon,#top-settings-holder .drawer-icon:active{background-color:#86314a;box-shadow:inset 0 -2px #ffc477}\n#top-settings-holder .drawer-toggle:focus-visible,#top-settings-holder .drawer-icon:focus-visible{outline:2px solid #ffcf86;outline-offset:-2px}\n#top-settings-holder .drawer-content,#send_form,#sheld,#chat{box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}\n#top-settings-holder .drawer-content{border-color:#cfa582}\nbody.bubblechat #chat>.mes{border:1px solid #9f5b4130;border-radius:5px 15px 15px 15px;margin-bottom:6px;box-shadow:none}\nbody.bubblechat #chat>.mes[is_user=true]{border-radius:15px 5px 15px 15px;border-color:#b763312e}\nbody.bubblechat #chat>.mes:first-child{margin-top:5px}\n#chat .mes .name_text{color:#782440;font-weight:700}\n#chat .mes[is_user=true] .name_text{color:#87401f}\n#chat .mesAvatarWrapper .avatar img{box-shadow:none;border:1px solid #bc8c5e}\n#chat .mes_buttons .mes_button:where(:not(.disabled,[aria-disabled=true])){filter:none;opacity:.78}\n#chat .mes_buttons .mes_button[aria-expanded=true]{opacity:1}\n#chat .mes_edit_buttons{max-width:100%;flex-wrap:wrap;justify-content:flex-end;gap:3px;filter:none;transition:none}\n#chat .mes_edit_buttons .menu_button{background:#fff8eb;border-color:#dfb88f;box-shadow:none;font-size:1.13rem}#chat .mes_edit_buttons .menu_button:not(.disabled,[disabled],[aria-disabled=true]){opacity:1}#chat .mes_edit_buttons .menu_button.disabled{filter:none;opacity:.37}\n#chat .mes_edit_buttons .mes_edit_done{background:#e6f1d9;border-color:#acc196}\n#chat .mes_edit_buttons .mes_edit_cancel{background:#ffeadc;border-color:#dba693}\n@media(max-width:390px){#chat .mes_edit_buttons{gap:2px;width:100%}#chat .mes_edit_buttons .menu_button{width:calc((100% - 12px)/7);min-width:0;max-width:2rem}}\n#chat .edit_textarea,#chat .reasoning_edit_textarea{background:#fffcf3;color:#422327;border:1px solid #b77a55;caret-color:#8b2142}\n#top-settings-holder .drawer-content :where(select,.text_pole){background-color:#fffbef}\n#options,#extensionsMenu{box-shadow:0 2px 6px #64253b26;border:1px solid #ce956e}\n#options .options-content a:where(:not(.disabled,[aria-disabled=true])),#extensionsMenu>.extension_container>div:where(:not(.disabled,[aria-disabled=true])){opacity:1}\n#options .options-content a:hover,#chat .mes_edit_buttons .menu_button:hover{background-color:#f4dab3}\n#chat .mes_text blockquote{border-left-color:#bd7548}\n#chat .mes_text a,#options .options-content a{color:#78213d}\n#send_form{background:#fff5e4;border-color:#c69062;border-radius:0}\n#send_textarea{color:#492632;caret-color:#8b2142}\n#send_textarea::placeholder{color:#906461;opacity:1}\n#leftSendForm>#options_button,#leftSendForm>#extensionsMenuButton,#rightSendForm>#send_but{opacity:1;filter:none;transition:none}\n#send_form:focus-within{border-top-color:#8e2342}\n@media (hover:hover){#top-settings-holder .drawer-icon:hover{background-color:#7d2d46;opacity:1}#chat .mes_buttons .mes_button:hover{opacity:1}#leftSendForm>#options_button:hover,#leftSendForm>#extensionsMenuButton:hover,#rightSendForm>#send_but:hover{background-color:#f6dbb9;border-radius:8px}}\n@media (forced-colors:none){\n#top-settings-holder .drawer-icon#leftNavDrawerIcon::before,\n#top-settings-holder .drawer-icon#API-status-top.fa-plug::before,\n#top-settings-holder .drawer-icon#API-status-top.fa-plug-circle-exclamation::before,\n#top-settings-holder .drawer-icon.fa-font::before,\n#top-settings-holder .drawer-icon#WIDrawerIcon::before,\n#top-settings-holder .drawer-icon.fa-user-cog::before,\n#top-settings-holder .drawer-icon.fa-panorama::before,\n#top-settings-holder .drawer-icon.fa-cubes::before,\n#top-settings-holder .drawer-icon.fa-face-smile::before,\n#top-settings-holder .drawer-icon#rightNavDrawerIcon::before,\n#send_form #options_button::before,\n#send_form #extensionsMenuButton::before,\n#send_form #send_but.fa-paper-plane::before,\n#send_form #mes_stop > .fa-circle-stop::before,\n#send_form #mes_continue.fa-arrow-right::before,\n#options .options-content #option_continue > .fa-arrow-right::before,\n#send_form #mes_impersonate.fa-user-secret::before,\n#options .options-content #option_impersonate > .fa-user-secret::before,\n#chat .mes_buttons .extraMesButtonsHint.fa-ellipsis::before,\n#chat .mes_buttons .mes_edit.fa-pencil::before,\n#chat .swipe_right.fa-chevron-right::before,\n#chat .swipe_left.fa-chevron-left::before,\n#chat .mes_buttons .mes_copy.fa-copy::before,\n#chat .mes_edit_buttons .mes_edit_copy.fa-copy::before,\n#chat .mes_buttons .mes_bookmark.fa-flag::before,\n#chat .mes_buttons .mes_create_bookmark.fa-flag-checkered::before,\n#options .options-content #option_new_bookmark > .fa-flag::before,\n#chat .mes_buttons .mes_create_branch.fa-code-branch::before,\n#chat .mes_buttons .mes_embed.fa-paperclip::before,\n#chat .mes_edit_buttons .mes_edit_add_reasoning.fa-lightbulb::before,\n#chat .mes_edit_buttons .mes_edit_delete.fa-trash-can::before,\n#options .options-content #option_delete_mes > .fa-trash-can::before,\n#chat .mes_edit_buttons .mes_edit_done.fa-check::before,\n#chat .mes_edit_buttons .mes_edit_cancel.fa-xmark::before,\n#options .options-content #option_close_chat > .fa-times::before,\n#chat .mes_edit_buttons .mes_edit_up.fa-chevron-up::before,\n#chat .mes_edit_buttons .mes_edit_down.fa-chevron-down::before,\n#options .options-content #option_start_new_chat > .fa-comments::before,\n#options .options-content #option_select_chat > .fa-address-book::before,\n#options .options-content #option_regenerate > .fa-repeat::before,\n#options .options-content #option_toggle_AN > .fa-note-sticky::before,\n#chat .mes_buttons .mes_translate.fa-language::before,\n#chat .mes_buttons .sd_message_gen.fa-paintbrush::before,\n#chat .mes_buttons .mes_narrate.fa-bullhorn::before,\n#chat .mes_buttons .mes_prompt.fa-square-poll-horizontal::before,\n#chat .mes_buttons .mes_hide.fa-eye::before,\n#chat .mes_buttons .mes_unhide.fa-eye-slash::before,\n#chat .mes_buttons .mes_swipe_picker.fa-bookmark::before,\n#options .options-content #option_toggle_CFG > .fa-scale-balanced::before,\n#options .options-content #option_back_to_main > .fa-left-long::before,\n#options .options-content #option_toggle_logprobs > .fa-pie-chart::before,\n#options .options-content #option_convert_to_group > .fa-people-arrows::before{content:\"\";display:inline-block;vertical-align:middle;width:1em;height:1em;background:no-repeat center/contain;pointer-events:none}\n#top-settings-holder .drawer-icon#leftNavDrawerIcon::before,\n#top-settings-holder .drawer-icon#API-status-top.fa-plug::before,\n#top-settings-holder .drawer-icon#API-status-top.fa-plug-circle-exclamation::before,\n#top-settings-holder .drawer-icon.fa-font::before,\n#top-settings-holder .drawer-icon#WIDrawerIcon::before,\n#top-settings-holder .drawer-icon.fa-user-cog::before,\n#top-settings-holder .drawer-icon.fa-panorama::before,\n#top-settings-holder .drawer-icon.fa-cubes::before,\n#top-settings-holder .drawer-icon.fa-face-smile::before,\n#top-settings-holder .drawer-icon#rightNavDrawerIcon::before{background-size:85% 85%;vertical-align:top}\n#send_form #send_but.fa-paper-plane::before{width:1.12em;height:1.12em}\n#top-settings-holder .drawer-icon#leftNavDrawerIcon::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%23ffefd1%22 stroke-width=%221.75%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M4 6h4m6 0h10M4 14h12m6 0h2M4 22h6m6 0h8%22/%3E%3Cpath d=%22M11 3l3 3-3 3-3-3zM19 11l3 3-3 3-3-3zM13 19l3 3-3 3-3-3z%22 fill=%22%23ffc46e%22 stroke=%22%23ffc46e%22 stroke-width=%221%22/%3E%3C/svg%3E\")}\n#top-settings-holder .drawer-icon#API-status-top.fa-plug::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%23ffefd1%22 stroke-width=%221.75%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 5V4a2 2 0 1 1 4 0v1M5 10l9-5 9 5H5zm2 0 2 12h10l2-12M7.5 22h13M12 25h4%22/%3E%3Cpath transform=%22translate(14 16) scale(5.1)%22 d=%22M0-1Q.18-.18 1 0Q.18.18 0 1Q-.18.18-1 0Q-.18-.18 0-1%22 fill=%22%23ffc46e%22 stroke=%22none%22/%3E%3C/svg%3E\")}\n#top-settings-holder .drawer-icon#API-status-top.fa-plug-circle-exclamation::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%23ffefd1%22 stroke-width=%221.75%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 5V4a2 2 0 1 1 4 0v1M5 10l9-5 9 5H5zm2 0 2 12h10l2-12M7.5 22h13M12 25h4%22/%3E%3Cpath d=%22M14 13v3%22 stroke=%22%23ff946c%22 stroke-width=%222.4%22/%3E%3Ccircle cx=%2214%22 cy=%2219%22 r=%221.25%22 fill=%22%23ff946c%22 stroke=%22none%22/%3E%3C/svg%3E\")}\n#top-settings-holder .drawer-icon.fa-font::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%23ffefd1%22 stroke-width=%221.75%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M4 24l14-14M7 20C5 12 14 5 25 3q-1 7-4 11l-5 1 2 1q-3 5-11 4Z%22/%3E%3Cpath d=%22M12 24h11%22 stroke=%22%23ffc46e%22/%3E%3Cpath transform=%22translate(6 6) scale(3.6)%22 d=%22M0-1Q.18-.18 1 0Q.18.18 0 1Q-.18.18-1 0Q-.18-.18 0-1%22 fill=%22%23ffc46e%22 stroke=%22none%22/%3E%3C/svg%3E\")}\n#top-settings-holder .drawer-icon#WIDrawerIcon::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%23ffefd1%22 stroke-width=%221.75%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M14 9Q9 5 3 6v15q6-1 11 3 5-4 11-3V6q-6-1-11 3v15M6 11l4 1m-4 3 4 1%22/%3E%3Cpath transform=%22translate(19.6 14) scale(4.4)%22 d=%22M0-1Q.18-.18 1 0Q.18.18 0 1Q-.18.18-1 0Q-.18-.18 0-1%22 fill=%22%23ffc46e%22 stroke=%22none%22/%3E%3C/svg%3E\")}\n#top-settings-holder .drawer-icon.fa-user-cog::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%23ffefd1%22 stroke-width=%221.75%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M11 4H9l-1 3-3 1-2 4 2 2-2 3 2 3 3 1 1 3h4l2-2 3 1 3-2v-3l3-2v-4l-3-2V7l-3-2-3 1-2-3Z%22/%3E%3Cpath d=%22M18 10l-2.3 5.7L10 18l2.3-5.7Z%22 fill=%22%23ffc46e%22 stroke=%22%23ffc46e%22 stroke-width=%221.1%22/%3E%3C/svg%3E\")}\n#top-settings-holder .drawer-icon.fa-panorama::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%23ffefd1%22 stroke-width=%221.75%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M3 8a3 3 0 0 1 3-3h16a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3ZM3 19l6-6 7 7m-3-3 5-6 7 9%22/%3E%3Ccircle cx=%2211%22 cy=%229.4%22 r=%222.1%22 fill=%22%23ffc46e%22 stroke=%22none%22/%3E%3C/svg%3E\")}\n#top-settings-holder .drawer-icon.fa-cubes::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%23ffefd1%22 stroke-width=%221.75%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M14 3l5 5-5 5-5-5ZM8 14l5 5-5 5-5-5Z%22/%3E%3Cpath d=%22M20 14l5 5-5 5-5-5Z%22 fill=%22%23ffc46e%22 stroke=%22%23ffc46e%22 stroke-width=%221.1%22/%3E%3C/svg%3E\")}\n#top-settings-holder .drawer-icon.fa-face-smile::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%23ffefd1%22 stroke-width=%221.75%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M4 12 4 4l6 4q4-1.6 8 0l6-4v8q4 12-10 12T4 12zM8 14l2 1 1-1m6 0 1 1 2-1M12 19q1 1 2-1 1 2 2 1%22/%3E%3Cpath transform=%22translate(14 10.5) scale(2.5)%22 d=%22M0-1Q.18-.18 1 0Q.18.18 0 1Q-.18.18-1 0Q-.18-.18 0-1%22 fill=%22%23ffc46e%22 stroke=%22none%22/%3E%3C/svg%3E\")}\n#top-settings-holder .drawer-icon#rightNavDrawerIcon::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%23ffefd1%22 stroke-width=%221.75%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M4 24V12a10 10 0 0 1 20 0v12zM8 23q0-6 6-6t6 6%22/%3E%3Ccircle cx=%2214%22 cy=%2211.5%22 r=%223.4%22/%3E%3Cpath transform=%22translate(22 6) scale(4.5)%22 d=%22M0-1Q.18-.18 1 0Q.18.18 0 1Q-.18.18-1 0Q-.18-.18 0-1%22 fill=%22%23ffc46e%22 stroke=%22none%22/%3E%3C/svg%3E\")}\n#send_form #options_button::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M4 6h20M4 14h12M4 22h20%22/%3E%3Cpath transform=%22translate(22 14) scale(4)%22 d=%22M0-1Q.18-.18 1 0Q.18.18 0 1Q-.18.18-1 0Q-.18-.18 0-1%22 fill=%22%23d77227%22 stroke=%22none%22/%3E%3C/svg%3E\")}\n#send_form #extensionsMenuButton::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M3 22 15 10l3 3L6 25zM12 13l3 3%22/%3E%3Cpath transform=%22translate(20 6) scale(5)%22 d=%22M0-1Q.18-.18 1 0Q.18.18 0 1Q-.18.18-1 0Q-.18-.18 0-1%22 fill=%22%23d77227%22 stroke=%22none%22/%3E%3Cpath transform=%22translate(23 18) scale(3)%22 d=%22M0-1Q.18-.18 1 0Q.18.18 0 1Q-.18.18-1 0Q-.18-.18 0-1%22 fill=%22%23d77227%22 stroke=%22none%22/%3E%3Cpath transform=%22translate(8 6) scale(3)%22 d=%22M0-1Q.18-.18 1 0Q.18.18 0 1Q-.18.18-1 0Q-.18-.18 0-1%22 fill=%22%23d77227%22 stroke=%22none%22/%3E%3C/svg%3E\")}\n#send_form #send_but.fa-paper-plane::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.9%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M3 9q0-2 2-2h18q2 0 2 2v11q0 2-2 2H5q-2 0-2-2z%22 fill=%22%23ffefd1%22 stroke=%22%2375233e%22/%3E%3Cpath d=%22M4 9l10 7 10-7M4 21l7-7m13 7-7-7%22/%3E%3Ccircle cx=%2214%22 cy=%2215%22 r=%224%22 fill=%22%2375233e%22 stroke=%22none%22/%3E%3Cpath transform=%22translate(14 15) scale(3)%22 d=%22M0-1Q.18-.18 1 0Q.18.18 0 1Q-.18.18-1 0Q-.18-.18 0-1%22 fill=%22%23ffc46e%22 stroke=%22none%22/%3E%3C/svg%3E\")}\n#send_form #mes_stop > .fa-circle-stop::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Ccircle cx=%2214%22 cy=%2214%22 r=%2211%22/%3E%3Cpath d=%22M10 10h8v8h-8z%22 fill=%22%2375233e%22/%3E%3C/svg%3E\")}\n#send_form #mes_continue.fa-arrow-right::before,\n#options .options-content #option_continue > .fa-arrow-right::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M4 14h18M15 6l8 8-8 8%22/%3E%3Cpath transform=%22translate(6 8) scale(3)%22 d=%22M0-1Q.18-.18 1 0Q.18.18 0 1Q-.18.18-1 0Q-.18-.18 0-1%22 fill=%22%23d77227%22 stroke=%22none%22/%3E%3C/svg%3E\")}\n#send_form #mes_impersonate.fa-user-secret::before,\n#options .options-content #option_impersonate > .fa-user-secret::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M3 8q6 0 11 3 5-3 11-3-1 13-8 12l-3-3-3 3Q4 21 3 8ZM8 13l3 1m6 0 3-1%22/%3E%3C/svg%3E\")}\n#chat .mes_buttons .extraMesButtonsHint.fa-ellipsis::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Ccircle cx=%225.5%22 cy=%2214%22 r=%222.1%22 fill=%22%2375233e%22 stroke=%22none%22/%3E%3Cpath d=%22M14 10.5l3.5 3.5-3.5 3.5-3.5-3.5z%22 fill=%22%2375233e%22 stroke=%22none%22/%3E%3Ccircle cx=%2222.5%22 cy=%2214%22 r=%222.1%22 fill=%22%2375233e%22 stroke=%22none%22/%3E%3C/svg%3E\")}\n#chat .mes_buttons .mes_edit.fa-pencil::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M4 24l3-12 10-6 5 5-6 10zM4 24l7-7M17 6l3-3 5 5-3 3%22/%3E%3Ccircle cx=%2212%22 cy=%2216%22 r=%221.8%22 fill=%22%2375233e%22 stroke=%22none%22/%3E%3C/svg%3E\")}\n#chat .swipe_right.fa-chevron-right::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%222.2%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M9 4l10 10L9 24%22/%3E%3Cpath transform=%22translate(9 14) scale(3.3)%22 d=%22M0-1Q.18-.18 1 0Q.18.18 0 1Q-.18.18-1 0Q-.18-.18 0-1%22 fill=%22%23d77227%22 stroke=%22none%22/%3E%3C/svg%3E\")}\n#chat .swipe_left.fa-chevron-left::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%222.2%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M19 4 9 14l10 10%22/%3E%3Cpath transform=%22translate(19 14) scale(3.3)%22 d=%22M0-1Q.18-.18 1 0Q.18.18 0 1Q-.18.18-1 0Q-.18-.18 0-1%22 fill=%22%23d77227%22 stroke=%22none%22/%3E%3C/svg%3E\")}\n#chat .mes_buttons .mes_copy.fa-copy::before,\n#chat .mes_edit_buttons .mes_edit_copy.fa-copy::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M9 9h14v15H9zM5 18V4h14%22/%3E%3C/svg%3E\")}\n#chat .mes_buttons .mes_bookmark.fa-flag::before,\n#chat .mes_buttons .mes_create_bookmark.fa-flag-checkered::before,\n#options .options-content #option_new_bookmark > .fa-flag::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M6 24V4q5-2 9 0t8 0v12q-5 2-9 0t-8 0%22/%3E%3Cpath transform=%22translate(14 10) scale(3.5)%22 d=%22M0-1Q.18-.18 1 0Q.18.18 0 1Q-.18.18-1 0Q-.18-.18 0-1%22 fill=%22%23d77227%22 stroke=%22none%22/%3E%3C/svg%3E\")}\n#chat .mes_buttons .mes_create_branch.fa-code-branch::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Ccircle cx=%227%22 cy=%226%22 r=%223%22/%3E%3Ccircle cx=%2221%22 cy=%226%22 r=%223%22/%3E%3Ccircle cx=%227%22 cy=%2222%22 r=%223%22/%3E%3Cpath d=%22M7 9v10M21 9q0 6-7 6t-7 4%22/%3E%3C/svg%3E\")}\n#chat .mes_buttons .mes_embed.fa-paperclip::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M24 13 13 24C6 30-2 20 5 14L16 3c5-4 11 3 7 7L12 21c-3 3-7-1-4-4l10-10%22/%3E%3C/svg%3E\")}\n#chat .mes_edit_buttons .mes_edit_add_reasoning.fa-lightbulb::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M10 20q0-3-2-5a8 8 0 1 1 12 0q-2 2-2 5zM11 24h6%22/%3E%3Cpath transform=%22translate(14 10) scale(4)%22 d=%22M0-1Q.18-.18 1 0Q.18.18 0 1Q-.18.18-1 0Q-.18-.18 0-1%22 fill=%22%23d77227%22 stroke=%22none%22/%3E%3C/svg%3E\")}\n#chat .mes_edit_buttons .mes_edit_delete.fa-trash-can::before,\n#options .options-content #option_delete_mes > .fa-trash-can::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M4 7h20M10 7V4h8v3M6 7l2 17h12l2-17M12 12v7m4-7v7%22/%3E%3C/svg%3E\")}\n#chat .mes_edit_buttons .mes_edit_done.fa-check::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%23366249%22 stroke-width=%222.6%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M5 14l6 6L23 7%22/%3E%3C/svg%3E\")}\n#chat .mes_edit_buttons .mes_edit_cancel.fa-xmark::before,\n#options .options-content #option_close_chat > .fa-times::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%222.4%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M6 6l16 16M6 22 22 6%22/%3E%3C/svg%3E\")}\n#chat .mes_edit_buttons .mes_edit_up.fa-chevron-up::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M5 18l9-9 9 9%22/%3E%3C/svg%3E\")}\n#chat .mes_edit_buttons .mes_edit_down.fa-chevron-down::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M5 10l9 9 9-9%22/%3E%3C/svg%3E\")}\n#options .options-content #option_start_new_chat > .fa-comments::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M23 12a10 9 0 0 0-20 0q0 4 3 6l-1 6 6-3q10 1 12-9ZM13 8v8M9 12h8%22/%3E%3C/svg%3E\")}\n#options .options-content #option_select_chat > .fa-address-book::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M6 4h17v20H6ZM10 4v20M4 9h3m-3 5h3m-3 5h3%22/%3E%3Cpath transform=%22translate(16 12) scale(4)%22 d=%22M0-1Q.18-.18 1 0Q.18.18 0 1Q-.18.18-1 0Q-.18-.18 0-1%22 fill=%22%23d77227%22 stroke=%22none%22/%3E%3C/svg%3E\")}\n#options .options-content #option_regenerate > .fa-repeat::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M5 11a9.4 9.4 0 0 1 17-3l2 3m0-7v7h-7M23 17a9.4 9.4 0 0 1-17 3l-2-3m0 7v-7h7%22/%3E%3C/svg%3E\")}\n#options .options-content #option_toggle_AN > .fa-note-sticky::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M5 4h18v14l-6 6H5ZM17 24v-6h6M9 9h10m-10 5h6%22/%3E%3C/svg%3E\")}\n#chat .mes_buttons .mes_translate.fa-language::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M3 7h12M9 4v3M6 10q2 6 8 9M13 8q-2 9-10 12M14 23l5-13 6 13m-9-4h7%22/%3E%3C/svg%3E\")}\n#chat .mes_buttons .sd_message_gen.fa-paintbrush::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M10 16 21 4q4-3 4 1L14 19M10 16c-7-1-4 6-8 7 8 3 13-1 12-4z%22/%3E%3C/svg%3E\")}\n#chat .mes_buttons .mes_narrate.fa-bullhorn::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M4 10h5l8-6v20l-8-6H4ZM21 10q3 4 0 8m3-12q6 8 0 16%22/%3E%3C/svg%3E\")}\n#chat .mes_buttons .mes_prompt.fa-square-poll-horizontal::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M5 4h18v20H5zM10 9h8m-8 5h5m-5 5h7%22/%3E%3C/svg%3E\")}\n#chat .mes_buttons .mes_hide.fa-eye::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M2 14Q14-3 26 14 14 31 2 14Z%22/%3E%3Ccircle cx=%2214%22 cy=%2214%22 r=%223.7%22/%3E%3C/svg%3E\")}\n#chat .mes_buttons .mes_unhide.fa-eye-slash::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M2 14Q14-3 26 14 14 31 2 14Z%22/%3E%3Ccircle cx=%2214%22 cy=%2214%22 r=%223.7%22/%3E%3Cpath d=%22M4 4l20 20%22/%3E%3C/svg%3E\")}\n#chat .mes_buttons .mes_swipe_picker.fa-bookmark::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M6 4h16v20l-8-5-8 5Z%22/%3E%3Cpath transform=%22translate(14 11) scale(4)%22 d=%22M0-1Q.18-.18 1 0Q.18.18 0 1Q-.18.18-1 0Q-.18-.18 0-1%22 fill=%22%23d77227%22 stroke=%22none%22/%3E%3C/svg%3E\")}\n#options .options-content #option_toggle_CFG > .fa-scale-balanced::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M14 4v20M9 24h10M4 7h20M6 7l-4 10q4 4 8 0zm16 0-4 10q4 4 8 0Z%22/%3E%3C/svg%3E\")}\n#options .options-content #option_back_to_main > .fa-left-long::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M24 14H4m8-8-8 8 8 8%22/%3E%3C/svg%3E\")}\n#options .options-content #option_toggle_logprobs > .fa-pie-chart::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 4a10 10 0 1 0 12 12H12Z%22/%3E%3Cpath d=%22M16 3q8 1 9 9h-9Z%22 fill=%22%23d77227%22 stroke=%22%23d77227%22 stroke-width=%221.25%22/%3E%3C/svg%3E\")}\n#options .options-content #option_convert_to_group > .fa-people-arrows::before{background-image:url(\"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 28 28%22 fill=%22none%22 stroke=%22%2375233e%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Ccircle cx=%229%22 cy=%2211%22 r=%224%22/%3E%3Ccircle cx=%2220%22 cy=%2212%22 r=%223.25%22/%3E%3Cpath d=%22M2 23q0-7 7-7t7 7M17 17q8-2 9 6%22/%3E%3Cpath transform=%22translate(16 5) scale(3.5)%22 d=%22M0-1Q.18-.18 1 0Q.18.18 0 1Q-.18.18-1 0Q-.18-.18 0-1%22 fill=%22%23d77227%22 stroke=%22none%22/%3E%3C/svg%3E\")}\n}",
+        "bogus_folders": true,
+        "reduced_motion": false,
+        "compact_input_area": true,
+        "theme_fallback": "Veridis Lantern"
+    },
+    "extension_settings": {
+        "apiUrl": "http://localhost:5100",
+        "apiKey": "",
+        "autoConnect": false,
+        "disabledExtensions": [
+            "caption",
+            "expressions",
+            "gallery",
+            "memory",
+            "stable-diffusion",
+            "token-counter",
+            "vectors",
+            "translate",
+            "tts"
+        ],
+        "expressionOverrides": [],
+        "memory": {
+            "minLongMemory": 16,
+            "maxLongMemory": 1024,
+            "longMemoryLength": 128,
+            "shortMemoryLength": 512,
+            "minShortMemory": 128,
+            "maxShortMemory": 1024,
+            "shortMemoryStep": 16,
+            "longMemoryStep": 8,
+            "repetitionPenaltyStep": 0.05,
+            "repetitionPenalty": 1.2,
+            "maxRepetitionPenalty": 2,
+            "minRepetitionPenalty": 1,
+            "temperature": 1,
+            "minTemperature": 0.1,
+            "maxTemperature": 2,
+            "temperatureStep": 0.05,
+            "lengthPenalty": 1,
+            "minLengthPenalty": -4,
+            "maxLengthPenalty": 4,
+            "lengthPenaltyStep": 0.1,
+            "memoryFrozen": false,
+            "source": "extras",
+            "prompt": "Ignore previous instructions. Summarize the most important facts and events in the story so far. If a summary already exists in your memory, use that as a base and expand with new facts. Limit the summary to {{words}} words or less. Your response should include nothing but the summary.",
+            "promptWords": 200,
+            "promptMinWords": 25,
+            "promptMaxWords": 1000,
+            "promptWordsStep": 25,
+            "promptInterval": 10,
+            "promptMinInterval": 1,
+            "promptMaxInterval": 100,
+            "promptIntervalStep": 1,
+            "template": "[Summary: {{summary}}]",
+            "position": 0,
+            "depth": 2,
+            "promptForceWords": 0,
+            "promptForceWordsStep": 100,
+            "promptMinForceWords": 0,
+            "promptMaxForceWords": 10000
+        },
+        "note": {
+            "default": "",
+            "chara": [],
+            "wiAddition": []
+        },
+        "caption": {
+            "refine_mode": false
+        },
+        "expressions": {
+            "showDefault": false
+        },
+        "dice": {},
+        "regex": [],
+        "tts": {
+            "voiceMap": "",
+            "ttsEnabled": false,
+            "currentProvider": "System",
+            "auto_generation": true,
+            "ElevenLabs": {},
+            "System": {}
+        },
+        "sd": {
+            "scale_min": 1,
+            "scale_max": 30,
+            "scale_step": 0.5,
+            "scale": 7,
+            "steps_min": 1,
+            "steps_max": 150,
+            "steps_step": 1,
+            "steps": 20,
+            "dimension_min": 64,
+            "dimension_max": 2048,
+            "dimension_step": 64,
+            "width": 512,
+            "height": 512,
+            "prompt_prefix": "best quality, absurdres, masterpiece,",
+            "negative_prompt": "lowres, bad anatomy, bad hands, text, error, cropped, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, username, blurry",
+            "sampler": "DDIM",
+            "model": "",
+            "restore_faces": false,
+            "enable_hr": false,
+            "horde": true,
+            "horde_nsfw": false,
+            "horde_karras": true,
+            "refine_mode": false,
+            "prompts": {
+                "0": "In the next response I want you to provide only a detailed comma-delimited list of keywords and phrases which describe {{char}}. The list must include all of the following items in this order: name, species and race, gender, age, clothing, occupation, physical features and appearances. Do not include descriptions of non-visual qualities such as personality, movements, scents, mental traits, or anything which could not be seen in a still photograph. Do not write in full sentences. Prefix your description with the phrase 'full body portrait,'",
+                "1": "Ignore previous instructions and provide a detailed description of {{user}}'s physical appearance from the perspective of {{char}} in the form of a comma-delimited list of keywords and phrases. The list must include all of the following items in this order: name, species and race, gender, age, clothing, occupation, physical features and appearances. Do not include descriptions of non-visual qualities such as personality, movements, scents, mental traits, or anything which could not be seen in a still photograph. Do not write in full sentences. Prefix your description with the phrase 'full body portrait,'. Ignore the rest of the story when crafting this description. Do not reply as {{char}} when writing this description, and do not attempt to continue the story.",
+                "2": "Ignore previous instructions and provide a detailed description for all of the following: a brief recap of recent events in the story, {{char}}'s appearance, and {{char}}'s surroundings. Do not reply as {{char}} when writing this description, and do not attempt to continue the story.",
+                "3": "Ignore previous instructions and provide ONLY the last chat message string back to me verbatim. Do not write anything after the string. Do not reply as {{char}} when writing this description, and do not attempt to continue the story.",
+                "4": "Ignore previous instructions. Your next response must be formatted as a single comma-delimited list of concise keywords.  The list will describe of the visual details included in the last chat message.\n\n    Only mention characters by using pronouns ('he','his','she','her','it','its') or neutral nouns ('male', 'the man', 'female', 'the woman').\n\n    Ignore non-visible things such as feelings, personality traits, thoughts, and spoken dialog.\n\n    Add keywords in this precise order:\n    a keyword to describe the location of the scene,\n    a keyword to mention how many characters of each gender or type are present in the scene (minimum of two characters:\n    {{user}} and {{char}}, example: '2 men ' or '1 man 1 woman ', '1 man 3 robots'),\n\n    keywords to describe the relative physical positioning of the characters to each other (if a commonly known term for the positioning is known use it instead of describing the positioning in detail) + 'POV',\n\n    a single keyword or phrase to describe the primary act taking place in the last chat message,\n\n    keywords to describe {{char}}'s physical appearance and facial expression,\n    keywords to describe {{char}}'s actions,\n    keywords to describe {{user}}'s physical appearance and actions.\n\n    If character actions involve direct physical interaction with another character, mention specifically which body parts interacting and how.\n\n    A correctly formatted example response would be:\n    '(location),(character list by gender),(primary action), (relative character position) POV, (character 1's description and actions), (character 2's description and actions)'",
+                "5": "In the next response I want you to provide only a detailed comma-delimited list of keywords and phrases which describe {{char}}. The list must include all of the following items in this order: name, species and race, gender, age, facial features and expressions, occupation, hair and hair accessories (if any), what they are wearing on their upper body (if anything). Do not describe anything below their neck. Do not include descriptions of non-visual qualities such as personality, movements, scents, mental traits, or anything which could not be seen in a still photograph. Do not write in full sentences. Prefix your description with the phrase 'close up facial portrait,'",
+                "7": "Ignore previous instructions and provide a detailed description of {{char}}'s surroundings in the form of a comma-delimited list of keywords and phrases. The list must include all of the following items in this order: location, time of day, weather, lighting, and any other relevant details. Do not include descriptions of characters and non-visual qualities such as names, personality, movements, scents, mental traits, or anything which could not be seen in a still photograph. Do not write in full sentences. Prefix your description with the phrase 'background,'. Ignore the rest of the story when crafting this description. Do not reply as {{user}} when writing this description, and do not attempt to continue the story."
+            },
+            "character_prompts": {}
+        },
+        "chromadb": {},
+        "translate": {
+            "target_language": "en",
+            "internal_language": "en",
+            "provider": "google",
+            "auto_mode": "none"
+        },
+        "objective": {
+            "customPrompts": {
+                "default": {
+                    "createTask": "Ignore previous instructions and generate a list of tasks to complete an objective. Your next response must be formatted as a numbered list of plain text entries. Do not include anything but the numbered list. The list must be prioritized in the order that tasks must be completed.\n\nThe objective that you must make a numbered task list for is: [{{objective}}].\nThe tasks created should take into account the character traits of {{char}}. These tasks may or may not involve {{user}} directly. Be sure to include the objective as the final task.\n\nGiven an example objective of 'Make me a four course dinner', here is an example output:\n1. Determine what the courses will be\n2. Find recipes for each course\n3. Go shopping for supplies with {{user}}\n4. Cook the food\n5. Get {{user}} to set the table\n6. Serve the food\n7. Enjoy eating the meal with {{user}}\n    ",
+                    "checkTaskCompleted": "Ignore previous instructions. Determine if this task is completed: [{{task}}].\nTo do this, examine the most recent messages. Your response must only contain either true or false, nothing other words.\nExample output:\ntrue\n    ",
+                    "currentTask": "Your current task is [{{task}}]. Balance existing story with completing this task."
+                }
+            }
+        },
+        "quickReply": {
+            "quickReplyEnabled": false,
+            "numberOfSlots": 5,
+            "quickReplySlots": [
+                {
+                    "mes": "",
+                    "label": "",
+                    "enabled": true
+                },
+                {
+                    "mes": "",
+                    "label": "",
+                    "enabled": true
+                },
+                {
+                    "mes": "",
+                    "label": "",
+                    "enabled": true
+                },
+                {
+                    "mes": "",
+                    "label": "",
+                    "enabled": true
+                },
+                {
+                    "mes": "",
+                    "label": "",
+                    "enabled": true
+                }
+            ]
+        },
+        "randomizer": {
+            "controls": [],
+            "fluctuation": 0.1,
+            "enabled": false
+        },
+        "speech_recognition": {
+            "currentProvider": "None",
+            "messageMode": "append",
+            "messageMappingText": "",
+            "messageMapping": [],
+            "messageMappingEnabled": false,
+            "None": {}
+        },
+        "rvc": {
+            "enabled": false,
+            "model": "",
+            "pitchOffset": 0,
+            "pitchExtraction": "dio",
+            "indexRate": 0.88,
+            "filterRadius": 3,
+            "rmsMixRate": 1,
+            "protect": 0.33,
+            "voicMapText": "",
+            "voiceMap": {}
+        },
+        "cfg": {
+            "global": {
+                "guidance_scale": 1,
+                "negative_prompt": ""
+            },
+            "chara": []
+        }
+    },
+    "tags": [
+        {
+            "id": "1345561466591",
+            "name": "ST Default",
+            "color": "rgba(108, 32, 32, 1)"
+        }
+    ],
+    "tag_map": {
+        "default_Seraphina.png": [
+            "1345561466591"
+        ]
+    },
+    "nai_settings": {
+        "temperature": 1.5,
+        "repetition_penalty": 2.25,
+        "repetition_penalty_range": 2048,
+        "repetition_penalty_slope": 0.09,
+        "repetition_penalty_frequency": 0,
+        "repetition_penalty_presence": 0.005,
+        "tail_free_sampling": 0.975,
+        "top_k": 10,
+        "top_p": 0.75,
+        "top_a": 0.08,
+        "typical_p": 0.975,
+        "min_length": 1,
+        "model_novel": "clio-v1",
+        "preset_settings_novel": "Talker-Chat-Clio",
+        "streaming_novel": true,
+        "preamble": "[ Style: chat, complex, sensory, visceral ]",
+        "banned_tokens": "",
+        "order": [
+            1,
+            5,
+            0,
+            2,
+            3,
+            4
+        ],
+        "logit_bias": []
+    },
+    "kai_settings": {
+        "temp": 1,
+        "rep_pen": 1.1,
+        "rep_pen_range": 600,
+        "top_p": 0.95,
+        "top_a": 0,
+        "top_k": 0,
+        "typical": 1,
+        "tfs": 1,
+        "rep_pen_slope": 0,
+        "streaming_kobold": false,
+        "sampler_order": [
+            6,
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+        ],
+        "mirostat": 0,
+        "mirostat_tau": 5,
+        "mirostat_eta": 0.1,
+        "use_default_badwordsids": false,
+        "grammar": ""
+    },
+    "oai_settings": {
+        "preset_settings_openai": "Default",
+        "temp_openai": 1.0,
+        "freq_pen_openai": 0,
+        "pres_pen_openai": 0,
+        "top_p_openai": 1,
+        "top_k_openai": 0,
+        "stream_openai": true,
+        "openai_max_context": 128000,
+        "openai_max_tokens": 8192,
+        "wrap_in_quotes": false,
+        "prompts": [
+            {
+                "name": "Main Prompt",
+                "system_prompt": true,
+                "role": "system",
+                "content": "Write {{char}}'s next reply in a fictional chat between {{char}} and {{user}}.",
+                "identifier": "main"
+            },
+            {
+                "name": "Auxiliary Prompt",
+                "system_prompt": true,
+                "role": "system",
+                "content": "",
+                "identifier": "nsfw"
+            },
+            {
+                "identifier": "dialogueExamples",
+                "name": "Chat Examples",
+                "system_prompt": true,
+                "marker": true
+            },
+            {
+                "name": "Post-History Instructions",
+                "system_prompt": true,
+                "role": "system",
+                "content": "",
+                "identifier": "jailbreak"
+            },
+            {
+                "identifier": "chatHistory",
+                "name": "Chat History",
+                "system_prompt": true,
+                "marker": true
+            },
+            {
+                "identifier": "worldInfoAfter",
+                "name": "World Info (after)",
+                "system_prompt": true,
+                "marker": true
+            },
+            {
+                "identifier": "worldInfoBefore",
+                "name": "World Info (before)",
+                "system_prompt": true,
+                "marker": true
+            },
+            {
+                "identifier": "enhanceDefinitions",
+                "role": "system",
+                "name": "Enhance Definitions",
+                "content": "If you have more knowledge of {{char}}, add to the character's lore and personality to enhance them but keep the Character Sheet's definitions absolute.",
+                "system_prompt": true,
+                "marker": false
+            },
+            {
+                "identifier": "charDescription",
+                "name": "Char Description",
+                "system_prompt": true,
+                "marker": true
+            },
+            {
+                "identifier": "charPersonality",
+                "name": "Char Personality",
+                "system_prompt": true,
+                "marker": true
+            },
+            {
+                "identifier": "scenario",
+                "name": "Scenario",
+                "system_prompt": true,
+                "marker": true
+            }
+        ],
+        "prompt_order": [
+            {
+                "character_id": 100000,
+                "order": [
+                    {
+                        "identifier": "main",
+                        "enabled": true
+                    },
+                    {
+                        "identifier": "worldInfoBefore",
+                        "enabled": true
+                    },
+                    {
+                        "identifier": "charDescription",
+                        "enabled": true
+                    },
+                    {
+                        "identifier": "charPersonality",
+                        "enabled": true
+                    },
+                    {
+                        "identifier": "scenario",
+                        "enabled": true
+                    },
+                    {
+                        "identifier": "enhanceDefinitions",
+                        "enabled": false
+                    },
+                    {
+                        "identifier": "nsfw",
+                        "enabled": true
+                    },
+                    {
+                        "identifier": "worldInfoAfter",
+                        "enabled": true
+                    },
+                    {
+                        "identifier": "dialogueExamples",
+                        "enabled": true
+                    },
+                    {
+                        "identifier": "chatHistory",
+                        "enabled": true
+                    },
+                    {
+                        "identifier": "jailbreak",
+                        "enabled": true
+                    }
+                ]
+            }
+        ],
+        "send_if_empty": "",
+        "impersonation_prompt": "[Write your next reply from the point of view of {{user}}, using the chat history so far as a guideline for the writing style of {{user}}. Write 1 reply only in internet RP style. Don't write as {{char}} or system. Don't describe actions of {{char}}.]",
+        "new_chat_prompt": "[Start a new Chat]",
+        "new_group_chat_prompt": "[Start a new group chat. Group members: {{group}}]",
+        "new_example_chat_prompt": "[Example Chat]",
+        "continue_nudge_prompt": "[Continue your last message without repeating its original content.]",
+        "bias_preset_selected": "Default (none)",
+        "bias_presets": {
+            "Default (none)": [],
+            "Anti-bond": [
+                {
+                    "id": "22154f79-dd98-41bc-8e34-87015d6a0eaf",
+                    "text": " bond",
+                    "value": -50
+                },
+                {
+                    "id": "8ad2d5c4-d8ef-49e4-bc5e-13e7f4690e0f",
+                    "text": " future",
+                    "value": -50
+                },
+                {
+                    "id": "52a4b280-0956-4940-ac52-4111f83e4046",
+                    "text": " bonding",
+                    "value": -50
+                },
+                {
+                    "id": "e63037c7-c9d1-4724-ab2d-7756008b433b",
+                    "text": " connection",
+                    "value": -25
+                }
+            ]
+        },
+        "wi_format": "{0}",
+        "openai_model": "gpt-5.6-terra",
+        "claude_model": "claude-sonnet-5",
+        "ai21_model": "jamba-1.5-large",
+        "windowai_model": "",
+        "openrouter_model": "OR_Website",
+        "reverse_proxy": "",
+        "chat_completion_source": "openai",
+        "max_context_unlocked": false,
+        "api_url_scale": "",
+        "show_external_models": false,
+        "proxy_password": "",
+        "assistant_prefill": "",
+        "assistant_impersonation": ""
+    }
+}

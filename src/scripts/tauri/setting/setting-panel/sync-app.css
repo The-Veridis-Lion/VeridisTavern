@@ -1,0 +1,854 @@
+@import url("./continuity.css");
+
+.tt-sync-root {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    width: 100%;
+    color: var(--SmartThemeBodyColor);
+    text-align: left;
+}
+
+.tt-sync-header,
+.tt-sync-section-header,
+.tt-sync-actions,
+.tt-sync-device-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+}
+
+.tt-sync-header,
+.tt-sync-section-header {
+    justify-content: space-between;
+}
+
+/* ── Run state ─────────────────────────────────────────────────────────── */
+
+.tt-sync-overview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+}
+
+.tt-sync-status-line {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+}
+
+.tt-sync-status-line > span:not(.tt-sync-status-pill),
+.tt-sync-muted {
+    opacity: 0.82;
+}
+
+.tt-sync-status-address {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tt-sync-status-line .tt-sync-button {
+    margin-inline-start: auto;
+}
+
+.tt-sync-status-pill {
+    color: var(--SmartThemeBodyColor);
+}
+
+.tt-sync-connection-details > summary {
+    cursor: pointer;
+}
+
+.tt-sync-connection-addresses {
+    padding-top: 6px;
+    opacity: 0.82;
+    word-break: break-word;
+}
+
+/* ── Sections and folds ────────────────────────────────────────────────── */
+
+.tt-sync-section {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-top: 5px;
+    border-top: 1px solid color-mix(in srgb, var(--SmartThemeBorderColor) 64%, transparent);
+}
+
+.tt-sync-fold > summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+}
+
+.tt-sync-fold > summary::-webkit-details-marker {
+    display: none;
+}
+
+.tt-sync-fold > summary::marker {
+    content: "";
+}
+
+.tt-sync-fold-title {
+    flex: 0 0 auto;
+}
+
+.tt-sync-fold-summary {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    opacity: 0.72;
+    text-align: right;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tt-sync-fold-chevron {
+    flex: 0 0 auto;
+    margin-inline-start: auto;
+    opacity: 0.7;
+    font-size: 0.85em;
+    transition: transform var(--animation-duration);
+}
+
+.tt-sync-fold-summary + .tt-sync-fold-chevron {
+    margin-inline-start: 0;
+}
+
+.tt-sync-fold[open] .tt-sync-fold-summary {
+    display: none;
+}
+
+.tt-sync-fold[open] .tt-sync-fold-chevron {
+    margin-inline-start: auto;
+    transform: rotate(180deg);
+}
+
+.tt-sync-fold-body {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding-top: 5px;
+}
+
+/* ── Device cards ──────────────────────────────────────────────────────── */
+
+.tt-sync-device-card {
+    display: flex;
+    align-items: center;
+    border-top: 1px solid color-mix(in srgb, var(--SmartThemeBorderColor) 58%, transparent);
+    padding: 5px 0 1px;
+    gap: 5px;
+}
+
+.tt-sync-device-info {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.tt-sync-device-title {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    min-width: 0;
+}
+
+.tt-sync-device-name {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    color: var(--SmartThemeBodyColor);
+    background: transparent;
+    cursor: pointer;
+}
+
+.tt-sync-device-name b,
+.tt-sync-device-title > b {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    word-break: normal;
+    white-space: normal;
+    text-wrap: balance;
+    text-align: start;
+}
+
+.tt-sync-device-card > .tt-continuity-choice {
+    flex: none;
+    justify-content: center;
+    align-self: stretch;
+    width: 26px;
+}
+
+.tt-sync-device-name i {
+    opacity: 0.7;
+    font-size: 0.85em;
+}
+
+.tt-sync-device-name:disabled {
+    cursor: default;
+    opacity: 0.75;
+}
+
+.tt-sync-device-pill {
+    flex: 0 0 auto;
+    font-size: 0.82em;
+    white-space: nowrap;
+}
+
+.tt-sync-status-pill.running::before,
+.tt-sync-device-pill.is-online::before {
+    content: "";
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-inline-end: 5px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--SmartThemeBodyColor) 35%, #159660);
+}
+
+.tt-sync-device-pill.is-new {
+    color: var(--SmartThemeQuoteColor);
+}
+
+.tt-sync-device-meta {
+    display: flex;
+    align-items: baseline;
+    gap: 1px 5px;
+    flex-wrap: wrap;
+    opacity: 0.82;
+    font-size: 0.85em;
+    word-break: break-word;
+}
+
+.tt-sync-device-meta code {
+    color: inherit;
+    background: transparent;
+    font-size: 0.9em;
+}
+
+.tt-sync-device-actions {
+    flex: 0 0 auto;
+}
+
+.tt-sync-empty {
+    font-size: 0.9em;
+    opacity: 0.82;
+    line-height: 1.45;
+}
+
+.tt-sync-empty-hint {
+    display: block;
+}
+
+/* Local pairing */
+
+.tt-sync-pair-actions,
+.tt-sync-local-code {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+.tt-sync-pair-actions {
+    margin-inline-start: auto;
+}
+
+.tt-sync-section-header > b {
+    font-variant-numeric: tabular-nums;
+}
+
+.tt-sync-local {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 2px 6px;
+    font-size: .9em;
+    margin-bottom: 1px;
+}
+
+.tt-sync-local span {
+    opacity: .84;
+}
+
+.tt-sync-local span[dir="ltr"] {
+    margin-inline-start: auto;
+    font-variant-numeric: tabular-nums;
+    user-select: text;
+}
+
+.tt-sync-pair-actions .tt-sync-button {
+    max-width: 100%;
+    white-space: normal;
+}
+
+.tt-sync-local-code {
+    border-radius: 9px;
+    padding: 6px 8px;
+    background: color-mix(in srgb, var(--SmartThemeQuoteColor) 8%, var(--SmartThemeBlurTintColor));
+    border: 1px solid var(--SmartThemeBorderColor);
+}
+
+.tt-sync-local-code b {
+    font-size: 1.55em;
+    color: var(--SmartThemeQuoteColor);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.16em;
+    user-select: none;
+}
+
+.tt-sync-local-code small {
+    flex: 1 1 11em;
+}
+
+.tt-sync-device-card:has(.tt-sync-code-entry) {
+    align-items: stretch;
+    flex-direction: column;
+}
+
+.tt-sync-code-entry {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+}
+
+.tt-sync-code-entry label {
+    display: grid;
+    gap: 6px;
+    font-size: 0.93em;
+}
+
+.popup:has(.tt-sync-device-dialog) .popup-input,
+.tt-sync-code-entry input.text_pole {
+    color: var(--SmartThemeBodyColor);
+    border: 1px solid color-mix(in srgb, var(--SmartThemeBodyColor) 45%, transparent);
+    background: var(--SmartThemeBlurTintColor);
+    min-height: 44px;
+}
+
+.tt-sync-code-entry input.text_pole {
+    width: 100%;
+    margin: 0;
+    font-size: max(16px, 1.15em);
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.2em;
+}
+
+.tt-sync-code-entry small[role="alert"],
+.tt-sync-device-feedback.is-error {
+    color: var(--SmartThemeBodyColor);
+    border-inline-start: 3px solid var(--SmartThemeQuoteColor);
+    padding-inline-start: 8px;
+    font-size: 0.93em;
+    font-weight: 600;
+}
+
+/* ── Preferences ───────────────────────────────────────────────────────── */
+
+.tt-sync-preference-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 0;
+}
+
+.tt-sync-preference-row + .tt-sync-preference-row {
+    border-top: 1px solid color-mix(in srgb, var(--SmartThemeBorderColor) 48%, transparent);
+}
+
+.tt-sync-preference-copy {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.tt-sync-preference-row:not(.tt-sync-overwrite-row) .tt-sync-preference-copy {
+    flex-flow: row wrap;
+    align-items: baseline;
+    gap: 2px 8px;
+}
+
+.tt-sync-preference-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.tt-sync-help-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    color: var(--SmartThemeQuoteColor);
+    background: transparent;
+    cursor: pointer;
+}
+
+.tt-sync-help-button:hover {
+    background: var(--white20a);
+}
+
+.tt-sync-help-button:focus-visible {
+    outline: 2px solid var(--SmartThemeQuoteColor);
+    outline-offset: 2px;
+}
+
+.tt-sync-overwrite-row {
+    align-items: stretch;
+    flex-direction: column;
+}
+
+.tt-sync-overwrite-options {
+    display: grid;
+    width: 100%;
+    min-width: 0;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px;
+    padding: 3px;
+    border: 1px solid color-mix(in srgb, var(--SmartThemeBorderColor) 58%, transparent);
+    border-radius: 8px;
+    background: var(--black20a);
+}
+
+.tt-sync-overwrite-option {
+    position: relative;
+    min-width: 0;
+    cursor: pointer;
+}
+
+.tt-sync-overwrite-option input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+}
+
+.tt-sync-overwrite-option span {
+    display: flex;
+    min-height: 32px;
+    align-items: center;
+    justify-content: center;
+    padding: 5px 9px;
+    border-radius: 5px;
+    opacity: 0.72;
+    text-align: center;
+    transition: background-color var(--animation-duration), color var(--animation-duration), opacity var(--animation-duration);
+}
+
+.tt-sync-overwrite-option input:checked + span {
+    background: color-mix(in srgb, var(--SmartThemeQuoteColor) 22%, var(--black10a));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--SmartThemeQuoteColor) 72%, transparent);
+    opacity: 1;
+}
+
+.tt-sync-overwrite-option input:focus-visible + span {
+    outline: 2px solid var(--SmartThemeQuoteColor);
+    outline-offset: 1px;
+}
+
+.tt-sync-overwrite-option input:disabled + span {
+    cursor: default;
+    opacity: 0.48;
+}
+
+/* ── Automation (inside the preferences fold) ──────────────────────────── */
+
+.tt-sync-automation-block {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+}
+
+.tt-sync-automation-head,
+.tt-sync-automation-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.tt-sync-automation-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10em), 1fr));
+    gap: 5px 8px;
+}
+
+.tt-sync-field-row {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    min-width: 0;
+}
+
+.tt-sync-field-row > span {
+    opacity: 0.82;
+    white-space: nowrap;
+}
+
+.tt-sync-field-row select.text_pole {
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    color: var(--SmartThemeBodyColor);
+    background-color: var(--SmartThemeBlurTintColor);
+    border-color: color-mix(in srgb, var(--SmartThemeBodyColor) 40%, transparent);
+}
+
+.tt-sync-field-row-wide {
+    grid-column: 1 / -1;
+}
+
+.tt-sync-auto-warning {
+    display: flex;
+    align-items: flex-start;
+    gap: 5px;
+    padding: 5px 6px;
+    border: 1px solid color-mix(in srgb, var(--SmartThemeBorderColor) 58%, transparent);
+    border-radius: 8px;
+    background: var(--black10a);
+    color: var(--SmartThemeBodyColor);
+}
+
+.tt-sync-auto-warning i {
+    color: var(--warning);
+    padding-top: 2px;
+}
+
+/* ── Scope dialog ──────────────────────────────────────────────────────── */
+
+.tt-sync-scope-dialog {
+    display: flex;
+    width: min(760px, 80vw);
+    max-width: 100%;
+    flex-direction: column;
+    gap: 12px;
+    color: var(--SmartThemeBodyColor);
+    text-align: left;
+}
+
+.tt-sync-scope-presets,
+.tt-sync-scope-summary {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+}
+
+.tt-sync-scope-summary code,
+.tt-sync-scope-item code {
+    font-size: 0.82em;
+}
+
+.tt-sync-scope-groups {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.tt-sync-scope-group {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px;
+    border: 1px solid color-mix(in srgb, var(--SmartThemeBorderColor) 64%, transparent);
+    border-radius: 8px;
+    background: var(--black10a);
+}
+
+.tt-sync-scope-group-header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 8px;
+    padding: 0 0 6px;
+    border: 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--SmartThemeBorderColor) 48%, transparent);
+    color: var(--SmartThemeBodyColor);
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+}
+
+.tt-sync-scope-group-header span {
+    opacity: 0.78;
+    white-space: nowrap;
+}
+
+.tt-sync-scope-item {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+}
+
+.tt-sync-scope-item input {
+    margin: 0;
+}
+
+.tt-sync-scope-item span {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+}
+
+.tt-sync-scope-item small {
+    opacity: 0.72;
+    word-break: break-word;
+}
+
+/* ── Progress popup ────────────────────────────────────────────────────── */
+
+.tt-sync-progress-root {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: min(420px, 80vw);
+}
+
+.tt-sync-progress-current {
+    opacity: 0.9;
+    word-break: break-word;
+}
+
+/* ── Mobile ────────────────────────────────────────────────────────────── */
+
+@media (max-width: 359px) {
+    .tt-sync-pair-actions .tt-sync-button:has(> span) > i {
+        display: none;
+    }
+}
+
+@media (max-width: 640px) {
+    .tt-sync-scope-dialog {
+        width: min(100%, 88vw);
+    }
+
+    .tt-sync-scope-groups {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+.tt-sync-platform-icon {
+    flex: 0 0 auto;
+    width: 1.25em;
+    text-align: center;
+    font-size: 1.15em;
+    opacity: 0.8;
+}
+
+.tt-sync-device-dialog {
+    display: grid;
+    gap: 8px;
+    text-align: left;
+}
+
+.tt-sync-device-feedback {
+    text-align: left;
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+}
+
+.tt-sync-device-feedback:empty {
+    display: none;
+}
+
+/* The sync panel shares the host dialog but sizes itself to the active tab. */
+body .popup.tt-tauritavern-panel-popup:has(.tt-sync-root) {
+    --sync-height: min(82dvh, calc(var(--doc-height, 100dvh) - 2rem));
+    width: min(25rem, calc(100vw - 1.5rem));
+    max-width: none;
+    margin: auto;
+    padding: 0;
+    height: fit-content;
+    min-height: 0;
+    max-height: var(--sync-height);
+    border-radius: 12px;
+    overflow: hidden;
+}
+
+body .popup.tt-tauritavern-panel-popup:has(.tt-sync-root) .popup-body {
+    height: fit-content;
+    min-height: 0;
+    max-height: var(--sync-height);
+    padding: 0;
+}
+
+body .popup.tt-tauritavern-panel-popup:has(.tt-sync-root) .popup-content {
+    padding: 0;
+    margin: 0;
+    min-height: 0;
+    height: fit-content;
+    flex: 0 1 auto;
+    overflow: hidden;
+}
+
+body .popup.tt-tauritavern-panel-popup:has(.tt-sync-root) .popup-controls {
+    position: absolute;
+    top: 3px;
+    right: 5px;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    width: auto;
+    background: transparent;
+}
+
+body .popup.tt-tauritavern-panel-popup:has(.tt-sync-root) .popup-controls .popup-button-ok {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-width: 0;
+    width: 34px;
+    min-height: 0;
+    height: 34px;
+    margin: 0;
+    padding: 0;
+    flex: none;
+    box-shadow: none;
+    border: none;
+    background: transparent;
+    color: var(--SmartThemeBodyColor);
+    font-size: 0;
+}
+
+body .popup.tt-tauritavern-panel-popup:has(.tt-sync-root) .popup-button-ok::before {
+    content: "";
+    width: 14px;
+    height: 14px;
+    background: linear-gradient(currentColor, currentColor) center / 100% 1.5px no-repeat,
+        linear-gradient(currentColor, currentColor) center / 1.5px 100% no-repeat;
+    transform: rotate(45deg);
+}
+
+body .popup.tt-tauritavern-panel-popup:has(.tt-sync-root) .popup-controls .popup-button-ok:hover {
+    background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.tt-sync-tabs {
+    display: flex;
+    align-items: center;
+    gap: clamp(8px, 3vw, 16px);
+    padding: 0 44px 0 10px;
+    border-bottom: 1px solid var(--SmartThemeBorderColor);
+}
+
+.tt-sync-tabs [role="tab"] {
+    appearance: none;
+    padding: 0 2px;
+    position: relative;
+    min-height: 40px;
+    font: inherit;
+    font-size: 0.9em;
+    line-height: 1.16;
+    border: none;
+    background: transparent;
+    color: var(--SmartThemeBodyColor);
+    opacity: .75;
+    cursor: pointer;
+}
+
+.tt-sync-tabs [aria-selected="true"],
+.tt-sync-tabs [role="tab"]:hover {
+    color: var(--SmartThemeQuoteColor);
+    opacity: 1;
+}
+
+.tt-sync-tabs [aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 -1px;
+    height: 2px;
+    background: currentColor;
+}
+
+.tt-sync-tabs [role="tab"]:focus-visible {
+    outline: 1px solid currentColor;
+    outline-offset: -3px;
+}
+
+#tt-sync-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    max-height: calc(var(--sync-height, 82dvh) - 44px);
+    gap: 5px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 6px 10px 9px;
+    font-size: 0.94em;
+    overflow-wrap: anywhere;
+}
+
+#tt-sync-panel .tt-sync-section:first-child {
+    padding-top: 0;
+    border: 0;
+}
+
+#tt-sync-panel .tt-sync-section:empty {
+    display: none;
+}
+
+#tt-sync-panel .tt-sync-button {
+    min-height: 28px;
+    padding: 3px 6px;
+    box-shadow: none;
+    font-size: .9em;
+}
+
+#tt-sync-panel .tt-sync-device-actions {
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+#tt-sync-panel:not([data-view="continuity"]) .tt-sync-device-card {
+    flex-wrap: wrap;
+}
+
+#tt-sync-panel:not([data-view="continuity"]) .tt-sync-device-info {
+    flex: 1 1 11em;
+}
+
+#tt-sync-panel:not([data-view="continuity"]) .tt-sync-device-actions {
+    margin-inline-start: auto;
+}
+
+#tt-sync-panel .tt-sync-device-meta {
+    font-variant-numeric: tabular-nums;
+}
+
+@media (pointer: coarse) {
+    #tt-sync-panel .tt-sync-button,
+    #tt-sync-panel select.text_pole,
+    #tt-sync-panel .tt-sync-switch,
+    #tt-sync-panel .tt-continuity-choice {
+        min-height: 34px;
+    }
+
+    #tt-sync-panel .tt-sync-button:has(> i:only-child) {
+        min-width: 34px;
+    }
+}

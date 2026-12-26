@@ -1,0 +1,200 @@
+.tt-sync-button {
+    gap: 5px;
+    margin: 0;
+    padding: 3px 8px;
+    font-size: 0.92em;
+}
+
+.tt-sync-switch {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    min-height: 24px;
+    color: var(--SmartThemeBodyColor);
+    cursor: pointer;
+}
+
+.tt-sync-switch.is-disabled {
+    cursor: default;
+    opacity: 0.64;
+}
+
+.tt-sync-switch input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+}
+
+.tt-sync-switch-track {
+    position: relative;
+    width: 42px;
+    height: 22px;
+    flex: 0 0 42px;
+    border: 1px solid color-mix(in srgb, var(--SmartThemeBodyColor) 65%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--SmartThemeBodyColor) 10%, var(--SmartThemeBlurTintColor));
+    transition: background-color var(--animation-duration), border-color var(--animation-duration);
+}
+
+.tt-sync-switch-track::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 14px;
+    height: 14px;
+    border-radius: 999px;
+    background: var(--SmartThemeBodyColor);
+    transition: transform var(--animation-duration);
+}
+
+.tt-sync-switch input:checked + .tt-sync-switch-track {
+    border-color: var(--SmartThemeQuoteColor);
+    background: var(--SmartThemeQuoteColor);
+}
+
+.tt-sync-switch input:checked + .tt-sync-switch-track::after {
+    transform: translateX(18px);
+    background: var(--SmartThemeBlurTintColor);
+}
+
+.tt-sync-switch input:focus-visible + .tt-sync-switch-track {
+    outline: 2px solid var(--SmartThemeQuoteColor);
+    outline-offset: 2px;
+}
+
+.tt-sync-continuity {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 3px 6px;
+    overflow-wrap: anywhere;
+}
+
+.tt-continuity-heading,
+.tt-continuity-copy {
+    grid-column: 1 / -1;
+}
+
+.tt-continuity-entry .tt-continuity-status {
+    flex: none;
+    opacity: .8;
+}
+
+.tt-continuity-entry .tt-sync-button {
+    background: transparent;
+    box-shadow: none;
+    border: 0;
+    min-height: 32px;
+    width: 32px;
+    justify-content: center;
+}
+
+.tt-continuity-entry .tt-continuity-heading > b {
+    font-size: 1em;
+}
+
+.tt-continuity-heading,
+.tt-continuity-actions {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.tt-continuity-heading > b {
+    flex: 1 0 min(7em, 42%);
+    min-width: 0;
+}
+
+.tt-continuity-heading > i {
+    color: var(--SmartThemeQuoteColor);
+}
+
+.tt-continuity-heading .tt-sync-switch {
+    flex: none;
+}
+
+.tt-continuity-copy {
+    line-height: 1.45;
+    font-size: .9em;
+    opacity: .86;
+    text-wrap: pretty;
+}
+
+.tt-continuity-content {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1px 12px;
+}
+
+.tt-continuity-choice {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    width: fit-content;
+    max-width: 100%;
+    min-height: 27px;
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 0.95em;
+}
+
+.tt-continuity-choice input[type="checkbox"] {
+    flex: none;
+    margin: 0;
+    width: 16px;
+    height: 16px;
+    accent-color: var(--SmartThemeQuoteColor);
+}
+
+.tt-continuity-actions {
+    grid-column: 2;
+    justify-content: flex-end;
+}
+
+.tt-continuity-actions .tt-sync-button {
+    max-width: 100%;
+    white-space: normal;
+}
+
+.tt-continuity-actions .tt-sync-button:not(.disabled):not(:disabled):hover {
+    background-color: color-mix(in srgb, var(--SmartThemeQuoteColor) 14%, var(--SmartThemeBlurTintColor));
+}
+
+/* Keep the theme's contrasting color pair in the panel and its device dialogs. */
+.popup:has(.tt-continuity-entry, .tt-sync-device-dialog) .popup-controls .popup-button-ok {
+    color: var(--SmartThemeBlurTintColor);
+    background-color: var(--SmartThemeQuoteColor);
+    filter: none;
+}
+
+.popup:has(.tt-continuity-entry, .tt-sync-device-dialog) .popup-controls .popup-button-ok:hover {
+    background-color: color-mix(in srgb, var(--SmartThemeQuoteColor) 85%, var(--SmartThemeBodyColor));
+}
+
+.tt-continuity-status {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 1px 6px;
+    min-width: 0;
+    flex: 0 1 auto;
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+    font-size: 0.92em;
+}
+
+.tt-continuity-status small {
+    opacity: 0.85;
+}
+
+@media (pointer: coarse) {
+    .tt-continuity-entry .tt-sync-button {
+        min-height: 36px;
+        width: 36px;
+    }
+}

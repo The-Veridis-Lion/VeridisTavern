@@ -1,0 +1,120 @@
+use std::sync::Arc;
+
+use serde::Deserialize;
+use tauri::{Runtime, State, Webview};
+
+use crate::app::AppState;
+use crate::presentation::commands::chunk_body::{chunk_bytes_from_request, commit_headers};
+use crate::presentation::errors::CommandError;
+use tt_application::dto::chat_history_dto::{ChatHistoryLocator, CurrentCommitReason};
+use tt_contracts::byte_commit::CommitBegin;
+use tt_ports::repositories::chat_commit_repository::ChatCommitOperation;
+
+#[cfg(desktop)]
+fn admit<R: Runtime>(
+    view: &Webview<R>,
+    request: &tauri::ipc::Request<'_>,
+) -> Result<Option<super::lan_web_commands::WriteGuard>, CommandError> {
+    use tauri::Manager;
+    let Some(host) = view.try_state::<Arc<super::lan_web_commands::LanWeb>>() else {
+        return Ok(None);
+    };
+    let writer = request
+        .headers()
+        .get("x-vt-writer")
+        .map(|v| v.to_str().unwrap_or(""));
+    host.inner()
+        .begin_write(writer)
+        .map(Some)
+        .map_err(CommandError::BadRequest)
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ChatCommitOperationDto {
+    Payload { force: bool },
+    Metadata,
+    MetadataExtension { namespace: String },
+}
+
+#[tauri::command]
+pub async fn begin_chat_commit<R: Runtime>(
+    request: tauri::ipc::Request<'_>,
+    target: ChatHistoryLocator,
+    operation: ChatCommitOperationDto,
+    webview: Webview<R>,
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<CommitBegin, CommandError> {
+    #[cfg(desktop)]
+    let _guard = admit(&webview, &request)?;
+    #[cfg(mobile)]
+    let _ = (&webview, &request);
+    let operation = match operation {
+        ChatCommitOperationDto::Payload { force } => ChatCommitOperation::Payload { force },
+        ChatCommitOperationDto::Metadata => ChatCommitOperation::Metadata,
+        ChatCommitOperationDto::MetadataExtension { namespace } => {
+            ChatCommitOperation::MetadataExtension { namespace }
+        }
+    };
+    app_state
+        .services
+        .chat_commit_service
+        .begin(target, operation)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn append_chat_commit_chunk<R: Runtime>(
+    webview: Webview<R>,
+    request: tauri::ipc::Request<'_>,
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<u64, CommandError> {
+    #[cfg(desktop)]
+    let _guard = admit(&webview, &request)?;
+    #[cfg(mobile)]
+    let _ = (&webview, &request);
+    let (session_id, offset) = commit_headers(&request)?;
+    let bytes = chunk_bytes_from_request(&request)?;
+
+    app_state
+        .services
+        .chat_commit_service
+        .append(session_id, offset, &bytes)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn finish_chat_commit<R: Runtime>(
+    webview: Webview<R>,
+    request: tauri::ipc::Request<'_>,
+    session_id: String,
+    expected_size: u64,
+    commit_reason: CurrentCommitReason,
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<(), CommandError> {
+    #[cfg(desktop)]
+    let _guard = admit(&webview, &request)?;
+    #[cfg(mobile)]
+    let _ = (&webview, &request);
+    app_state
+        .services
+        .chat_commit_service
+        .finish(&session_id, expected_size, commit_reason)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn abort_chat_commit(
+    session_id: String,
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<(), CommandError> {
+    app_state
+        .services
+        .chat_commit_service
+        .abort(&session_id)
+        .await
+        .map_err(Into::into)
+}

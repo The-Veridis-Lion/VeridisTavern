@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="472" viewBox="0 0 720 472">
+<title>Time to see a complex character card</title>
+<rect width="720" height="472" fill="#271e25" rx="24"/>
+<g font-family="Segoe UI,Arial,PingFang SC,Microsoft YaHei,sans-serif">
+<rect x="30" y="26" width="30.00" height="14" rx="7.0" fill="#b496a0"/>
+<text x="72.00" y="41" font-size="24" font-weight="500" fill="#fff5e6" text-anchor="start">SillyTavern 1.20.1</text>
+<rect x="351" y="26" width="30.00" height="14" rx="7.0" fill="#ffb781"/>
+<text x="393.00" y="41" font-size="24" font-weight="500" fill="#fff5e6" text-anchor="start">VeridisTavern 1.0.2</text>
+<rect x="30" y="65" width="660.00" height="1" rx="0.5" fill="#543b47"/>
+<text x="30.00" y="103" font-size="25" font-weight="550" fill="#fff5e6" text-anchor="start">From selection to text</text>
+<text x="689.00" y="104" font-size="29" font-weight="600" fill="#ffbb8a" text-anchor="end">↓ 93%</text>
+<text x="689.00" y="171" font-size="24" font-weight="500" fill="#ffbb8a" text-anchor="end">13.1 s saved</text>
+<rect x="30" y="121" width="424.61" height="15" rx="7.5" fill="#b496a0"/>
+<text x="469.61" y="137" font-size="25" font-weight="500" fill="#e9d6d3" text-anchor="start">14.10 s</text>
+<rect x="30" y="155" width="28.76" height="15" rx="7.5" fill="#ffb781"/>
+<text x="73.76" y="171" font-size="25" font-weight="600" fill="#fff5e6" text-anchor="start">0.96 s</text>
+<rect x="30" y="198" width="660.00" height="1" rx="0.5" fill="#543b47"/>
+<text x="30.00" y="236" font-size="25" font-weight="550" fill="#fff5e6" text-anchor="start">From selection to latest panel</text>
+<text x="689.00" y="237" font-size="29" font-weight="600" fill="#ffbb8a" text-anchor="end">↓ 89%</text>
+<text x="689.00" y="304" font-size="24" font-weight="500" fill="#ffbb8a" text-anchor="end">13.1 s saved</text>
+<rect x="30" y="254" width="444.26" height="15" rx="7.5" fill="#b496a0"/>
+<text x="489.26" y="270" font-size="25" font-weight="500" fill="#e9d6d3" text-anchor="start">14.75 s</text>
+<rect x="30" y="288" width="48.54" height="15" rx="7.5" fill="#ffb781"/>
+<text x="93.54" y="304" font-size="25" font-weight="600" fill="#fff5e6" text-anchor="start">1.61 s</text>
+<rect x="30" y="331" width="660.00" height="1" rx="0.5" fill="#543b47"/>
+<text x="30.00" y="369" font-size="25" font-weight="550" fill="#fff5e6" text-anchor="start">Text including page setup</text>
+<text x="689.00" y="370" font-size="29" font-weight="600" fill="#ffbb8a" text-anchor="end">↓ 70%</text>
+<text x="689.00" y="437" font-size="24" font-weight="500" fill="#ffbb8a" text-anchor="end">11.9 s saved</text>
+<rect x="30" y="387" width="513.00" height="15" rx="7.5" fill="#b496a0"/>
+<text x="558.00" y="403" font-size="25" font-weight="500" fill="#e9d6d3" text-anchor="start">17.04 s</text>
+<rect x="30" y="421" width="156.13" height="15" rx="7.5" fill="#ffb781"/>
+<text x="201.13" y="437" font-size="25" font-weight="600" fill="#fff5e6" text-anchor="start">5.19 s</text>
+</g></svg>
