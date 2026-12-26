@@ -83,7 +83,7 @@ for (const entry of launchers) {
     const name = entry.match(/:name\([^)]+\)="com\.tauritavern\.client\.Launcher(\w+)"/)?.[1];
     const icon = entry.match(/:icon\([^)]+\)=(@0x[\da-f]+)/i)?.[1];
     if (!/^ +E: activity-alias /.test(entry) || !expected.delete(name) || !icon || icons.has(icon)
-        || !/:targetActivity\([^)]+\)="com\.tauritavern\.client\.MainActivity"/.test(entry)
+        || !/:targetActivity\([^)]+\)="com\.tauritavern\.client\.LauncherActivity"/.test(entry)
         || !entry.includes('="android.intent.action.MAIN"')
         || !entry.includes('="android.intent.category.LEANBACK_LAUNCHER"')
         || !/:exported\([^)]+\)=true\b/.test(entry)

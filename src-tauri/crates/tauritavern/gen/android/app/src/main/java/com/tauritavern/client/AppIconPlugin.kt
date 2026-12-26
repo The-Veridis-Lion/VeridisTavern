@@ -5,12 +5,32 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+
+// Disabling a launcher alias can remove its task even with DONT_KILL_APP.
+// Start the singleTask WebView under its own stable identity. Do not forward
+// extras, data or flags supplied by an external caller to a launcher alias.
+class LauncherActivity : Activity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    try {
+      startActivity(
+        Intent(this, MainActivity::class.java)
+          .setAction(Intent.ACTION_MAIN)
+          .addCategory(Intent.CATEGORY_LAUNCHER)
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      )
+    } finally {
+      finish()
+    }
+  }
+}
 
 @InvokeArg
 class AppIconArgs {

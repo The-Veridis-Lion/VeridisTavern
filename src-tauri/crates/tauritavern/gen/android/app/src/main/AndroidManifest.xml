@@ -47,14 +47,21 @@
             </intent-filter>
         </activity>
 
-        <!-- Only the launcher aliases switch. Sharing and notifications always target MainActivity. -->
+        <!-- Keep the chat task rooted at a stable component when the selected alias changes. -->
+        <activity
+            android:name="com.tauritavern.client.LauncherActivity"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:exported="false" />
         <activity-alias
             android:name="com.tauritavern.client.LauncherRosePath"
             android:enabled="true"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
             android:label="@string/main_activity_title"
-            android:targetActivity="com.tauritavern.client.MainActivity">
+            android:targetActivity="com.tauritavern.client.LauncherActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -68,7 +75,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_forest_path"
             android:label="@string/main_activity_title"
-            android:targetActivity="com.tauritavern.client.MainActivity">
+            android:targetActivity="com.tauritavern.client.LauncherActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -82,7 +89,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_dusk_path"
             android:label="@string/main_activity_title"
-            android:targetActivity="com.tauritavern.client.MainActivity">
+            android:targetActivity="com.tauritavern.client.LauncherActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -96,7 +103,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_rose_curtain"
             android:label="@string/main_activity_title"
-            android:targetActivity="com.tauritavern.client.MainActivity">
+            android:targetActivity="com.tauritavern.client.LauncherActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -110,7 +117,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_forest_curtain"
             android:label="@string/main_activity_title"
-            android:targetActivity="com.tauritavern.client.MainActivity">
+            android:targetActivity="com.tauritavern.client.LauncherActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -124,7 +131,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_dusk_curtain"
             android:label="@string/main_activity_title"
-            android:targetActivity="com.tauritavern.client.MainActivity">
+            android:targetActivity="com.tauritavern.client.LauncherActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
