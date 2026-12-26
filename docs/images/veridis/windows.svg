@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="72" viewBox="0 0 200 72">
+<title>Windows · x64  ·  EXE</title>
+<rect x="1" y="1" width="198" height="70" rx="15" fill="#711d3b" stroke="#aa5364" stroke-width="1.4"/>
+<g transform="translate(13 17) scale(1.52)"><path fill="none" stroke="#fff8ee" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="m17.8 20l-12-1.5c-1-.1-1.8-.9-1.8-1.9V7.4c0-1 .8-1.8 1.8-1.9l12-1.5c1.2-.1 2.2.8 2.2 1.9V18c0 1.2-1.1 2.1-2.2 1.9zM12 5v14m-8-7h16"/></g>
+<g font-family="Segoe UI,Arial,sans-serif"><text x="60" y="33" fill="#fffaf2" font-size="20" font-weight="700">Windows</text>
+<text x="60" y="52" fill="#f7d9c9" font-size="12.8" font-weight="500">x64  ·  EXE</text></g>
+<g transform="translate(169 24)" stroke="#ffab64" fill="none" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+<path d="M9 0v13m-6-5 6 6 6-6M1 17v3h16v-3"/></g>
+</svg>
