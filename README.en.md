@@ -47,23 +47,47 @@ Each device keeps its own data. Back up before updating or switching devices.
 
 </details>
 
-## Continue a desktop chat on your phone
+## Pick up your desktop chat on your phone
 
-Keep VeridisTavern running on Windows or macOS and connect your phone to the same home Wi-Fi. **Chat in your phone’s browser without installing the app.** Your computer saves the conversation. Web access is off by default. On your first visit, you’ll need to trust a certificate on your phone.
+Keep VeridisTavern open on Windows or Mac and turn on **LAN web access**. Connect your phone to the same home Wi-Fi and chat in your browser. **No app to install. No IP address to type.**
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/phone-en-dark.png">
+    <img src="assets/readme/phone-en.png" width="100%" alt="Scan, request access and match all six digits before approving on your computer.">
+  </picture>
+</p>
+
+**Set up the certificate once.** As long as the address stays the same and your phone still trusts the valid certificate, there’s no need to reinstall it. Each time you connect, scan the QR code and tap **Request access**. Match the six digits on both screens, then approve on your computer. **You don’t need to type the code.**
 
 <details>
 <summary><strong>How do I connect for the first time?</strong></summary>
 
 1. On your computer, open **VeridisTavern Settings → LAN web access → Manage phone access**. Choose **Prepare certificate**, then **Export public certificate**. Transfer the `.cer` file privately to your own phone.
 2. Open the certificate details on your phone. Compare the entire SHA-256 fingerprint with the one on your computer. Trust the certificate in your phone’s system settings only if they match. **Stop if the fingerprints differ, verification is unavailable or your browser shows a certificate warning.**
-3. Start web access on your computer and confirm the address. On your phone, scan the QR code or open the full address. Tap **Request access**. Your computer detects the phone’s IP address automatically.
-4. Check that both screens show the same six digits. On your computer, select **Allow and hand over control**. Only one device can edit at a time. When you’re done, wait for **Saved on computer**, then tap **End session**.
+3. Web access is off by default. Start it on your computer and confirm the address. On your phone, scan the QR code or open the link shown on your computer. Tap **Request access**. Your computer detects the phone’s IP address automatically.
+4. Make sure you sent the request and both screens show the same six digits. On your computer, select **Allow and hand over control** and confirm. Only one device can edit at a time. When you’re done, wait for **Saved on computer**, then tap **End session**.
 
 </details>
 
-## See the conversation about 13 seconds sooner
+### Read the conversation sooner on your phone
 
-We compared SillyTavern 1.20.1 and **VeridisTavern 1.0.2** using the same character card with five interactive panels and the same 11 extensions. After picking the character, the text appeared in **0.96 seconds, down from 14.10 seconds**.
+Your phone shows the chat text first and loads images as you scroll near them. Your computer handles replies and saves the chat, so your phone can skip loading the full character card and its extensions.
+
+In our mobile simulation, we tapped the same character on both connected pages. The same passage appeared after **14.51 seconds** in SillyTavern and **1.29 seconds** in VeridisTavern. When the chat was already open on the computer, the passage appeared **1.63 seconds** after approval.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/phone-time-en-dark.png">
+    <img src="assets/readme/phone-time-en.png" width="100%" alt="From character selection to text on the phone, SillyTavern 1.20.1 took 14.51 s and VeridisTavern 1.0.3 took 1.29 s, saving 13.22 s. Chat data fell from 17.24 MB to 63.2 KB.">
+  </picture>
+</p>
+
+<sub>Medians of six runs per scenario in a simulated mobile browser on one Windows PC, with automatic scrolling to the same passage. SillyTavern ran 11 extensions in the phone view. VeridisTavern ran them on the computer. Its phone page showed 8 of 31 entries and skipped 23 marked as system messages. Interactive panels stay on the computer and some markup may appear on the phone. Sizes cover one uncompressed chat response. No physical phone or Wi-Fi traffic was measured.</sub>
+
+## Faster access to interactive panels in the full app
+
+We compared SillyTavern 1.20.1 and **VeridisTavern 1.0.2** using the same character card with five interactive panels and the same 11 extensions. After character selection, text appeared in **0.96 seconds, down from 14.10**. The latest panel was ready in **1.61 seconds, down from 14.75**.
 
 <p align="center">
   <picture>
