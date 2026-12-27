@@ -1,7 +1,7 @@
 import { callGenericPopup, POPUP_RESULT, POPUP_TYPE } from '../../../popup.js';
 import { getCurrentLocale, translate } from '../../../i18n.js';
-import { canScanQrCode, scanQrCodeWithBackCancellation } from '../../../../tauri/main/services/barcode-scanner/barcode-scanner-service.js';
-import { invoke, listen, writeClipboardText } from '../../../../tauri-bridge.js';
+import { invoke, listen } from '../../../../tauri-bridge.js';
+import { getHostAbi } from '../../../tauritavern/layout-kit.js';
 import { isCommandCancelled } from '../../../util/command-error-utils.js';
 import {
     LAN_SYNC_DEVICES_CHANGED_EVENT,
@@ -12,12 +12,12 @@ import {
 import { runTaskOrPopup, showErrorPopup } from './popup-utils.js';
 import { callTauriTavernPanelPopup } from '../panel-popup.js';
 import { showSyncReportResult } from './sync-listeners.js';
-import { connectLanAddress, renameLocalDevice } from './sync-device-dialogs.js';
+import { addRemoteServer, connectLanAddress, renameLocalDevice } from './sync-device-dialogs.js';
+import * as continuity from './continuity.js';
 import {
     clearSyncTargetAlias,
     getSyncDatasetSelection,
     getSyncTargetAlias,
-    parseLanSyncPairUri,
     setSyncDatasetSelection,
     setSyncTargetAlias,
 } from './sync-state.js';
@@ -123,13 +123,6 @@ function normalizeStatus(status) {
     };
 }
 
-function normalizePairingInfo(pairingInfo) {
-    return {
-        pairUri: String(pairingInfo.pair_uri || ''),
-        qrSvg: String(pairingInfo.qr_svg || ''),
-    };
-}
-
 function normalizeDatasetCatalog(catalog) {
     const supportedDatasetIds = ensureArray(
         catalog?.supported_dataset_ids,
@@ -187,16 +180,7 @@ function normalizeTtSyncServer(server) {
 }
 
 function normalizeAutomationTarget(target) {
-    if (!target) {
-        return null;
-    }
-    if (target.type === 'lan') {
-        return {
-            type: 'lan',
-            id: String(target.device_id || ''),
-        };
-    }
-    if (target.type === 'tt') {
+    if (target?.type === 'tt' && target.server_device_id) {
         return {
             type: 'tt',
             id: String(target.server_device_id || ''),
@@ -209,12 +193,6 @@ function serializeAutomationTarget(target) {
     if (!target) {
         return null;
     }
-    if (target.type === 'lan') {
-        return {
-            type: 'lan',
-            device_id: target.id,
-        };
-    }
     if (target.type === 'tt') {
         return {
             type: 'tt',
@@ -225,11 +203,12 @@ function serializeAutomationTarget(target) {
 }
 
 function normalizeAutomationConfig(config) {
+    const target = normalizeAutomationTarget(config?.target);
     return {
         lanServerAutoStart: Boolean(config?.lan_server_auto_start),
-        autoSyncEnabled: Boolean(config?.auto_sync_enabled),
+        autoSyncEnabled: Boolean(target && config?.auto_sync_enabled),
         intervalMinutes: Number(config?.interval_minutes || 30),
-        target: normalizeAutomationTarget(config?.target),
+        target,
         syncMode: config?.sync_mode || 'Incremental',
     };
 }
@@ -298,16 +277,33 @@ function createSyncClient() {
         },
         startLanServer: () => invoke('lan_sync_start_server'),
         stopLanServer: () => invoke('lan_sync_stop_server'),
-        getLanPairingInfo: () => invoke('lan_sync_get_pairing_info').then(normalizePairingInfo),
+        createPairingCode: async () => {
+            const value = await getHostAbi().invoke.safeInvoke('lan_sync_create_pairing_code');
+            if (typeof value?.code !== 'string' || !/^[0-9]{6}$/.test(value.code)
+                || !Number.isSafeInteger(value.expiresAtMs) || value.expiresAtMs <= Date.now()) {
+                throw new Error(translate('Could not create a verification code. Try again.'));
+            }
+            return { code: value.code, expiresAtMs: value.expiresAtMs };
+        },
         discoverLanDevices: () => invoke('lan_sync_discover_devices').then(normalizeNearbyDevices),
         async subscribeLanDevices(handler) {
             return listen('lan_sync:devices_changed', event => handler(normalizeNearbyDevices(event.payload)));
         },
-        pairLanDevice: (deviceId) => invoke('lan_sync_pair_device', { deviceId, locale: getCurrentLocale() }),
+        pairLanDevice: (deviceId, verificationCode) => getHostAbi().invoke.safeInvoke('lan_sync_pair_device', {
+            deviceId, verificationCode, locale: getCurrentLocale(),
+        }),
         connectLanAddress: (address) => invoke('lan_sync_connect_address', { address, locale: getCurrentLocale() }),
         setDeviceName: (name) => invoke('lan_sync_set_device_name', { name }),
-        requestLanPairing: (pairUri) => invoke('lan_sync_request_pairing', { pairUri, locale: getCurrentLocale() }),
-        removeLanDevice: (deviceId) => invoke('lan_sync_remove_device', { deviceId }),
+        removeLanDevice: async (deviceId) => {
+            const result = await callGenericPopup(translate('Unpair this device? Your local chats and character cards will stay here.'), POPUP_TYPE.CONFIRM, '', {
+                okButton: translate('Unpair'),
+                cancelButton: translate('Cancel'),
+                defaultResult: POPUP_RESULT.NEGATIVE,
+            });
+            if (result !== POPUP_RESULT.AFFIRMATIVE) return;
+            await invoke('lan_sync_remove_device', { deviceId });
+            window.dispatchEvent(new Event(LAN_SYNC_DEVICES_CHANGED_EVENT));
+        },
         pullLanDevice: (deviceId, options) => invoke('lan_sync_sync_from_device', { deviceId, options }),
         pushLanDevice: (deviceId, options) => invoke('lan_sync_push_to_device', { deviceId, options }),
         setLanSyncMode: (mode, persist) => invoke('lan_sync_set_sync_mode', { mode, persist }),
@@ -441,10 +437,7 @@ function createSyncActions(client) {
     return {
         connectLanAddress: () => connectLanAddress(client),
         renameLocalDevice: (name) => renameLocalDevice(client, name),
-        copyText: async (text) => {
-            await writeClipboardText(String(text ?? ''));
-        },
-        scanPairUri: () => scanQrCodeWithBackCancellation(),
+        addRemoteServer: () => addRemoteServer(client),
         reportError: (error) => isCommandCancelled(error) ? undefined : showErrorPopup(error),
         changeSyncMode: (status) => changeSyncMode(client, status),
         editSyncScope: ({ catalog, selection }) => editSyncScope(catalog, selection),
@@ -477,18 +470,6 @@ function createSyncActions(client) {
             }
             return true;
         },
-        connectPairUri: async (pairUri) => {
-            const trimmed = String(pairUri || '').trim();
-            const parsedUrl = new URL(trimmed);
-
-            if (parsedUrl.hostname.toLowerCase() === 'tt-sync') {
-                await client.pairTtSync(trimmed);
-                return;
-            }
-
-            parseLanSyncPairUri(trimmed, translate);
-            await client.requestLanPairing(trimmed);
-        },
         notifyLanPushRequested: () => {
             toastr.success(translate('Upload request sent.'));
         },
@@ -504,8 +485,8 @@ export async function openSyncPopup() {
     const mount = document.createElement('div');
     const appHandle = bundle.mountTauriTavernSyncApp(mount, {
         client,
+        continuity,
         actions: createSyncActions(client),
-        canScanPairUri: canScanQrCode(),
         tr: translate,
     });
 
@@ -523,6 +504,7 @@ export async function openSyncPopup() {
 
     try {
         await callTauriTavernPanelPopup(mount, POPUP_TYPE.TEXT, '', {
+            label: translate('Cross-device continuity'),
             okButton: translate('Close'),
             allowVerticalScrolling: true,
             wide: false,

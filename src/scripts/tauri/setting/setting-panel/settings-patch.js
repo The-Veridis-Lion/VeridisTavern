@@ -1,6 +1,5 @@
 // @ts-check
 
-import { normalizeEmbeddedRuntimeProfileName } from '../../../../tauri/main/services/embedded-runtime/embedded-runtime-profile-state.js';
 import { arraysEqual, normalizeRequestProxyBypass } from './settings-state.js';
 
 const CHAT_BACKUP_STORAGE_UNIT_BYTES = {
@@ -60,21 +59,6 @@ function isChatBackupHistoryDisabled(settings) {
  * @param {Record<string, any>} draft
  */
 export function buildTauriTavernSettingsUpdate(initial, draft) {
-    const nextPanelRuntimeProfile = String(draft.panelRuntimeProfile || '').trim();
-    const nextEmbeddedRuntimeProfile = normalizeEmbeddedRuntimeProfileName(draft.embeddedRuntimeProfile);
-    const nextColdSwipesEnabled = draft.coldSwipesEnabled;
-    if (typeof nextColdSwipesEnabled !== 'boolean') {
-        throw new TypeError('Cold swipes setting must be a boolean');
-    }
-    const hasColdSwipesChange = nextColdSwipesEnabled !== initial.coldSwipesEnabled;
-    const nextChatVirtualizationEnabled = draft.chatVirtualizationEnabled;
-    if (typeof nextChatVirtualizationEnabled !== 'boolean') {
-        throw new TypeError('Chat virtualization setting must be a boolean');
-    }
-    const nextCodeMirrorEditorEnabled = draft.codeMirrorEditorEnabled;
-    if (typeof nextCodeMirrorEditorEnabled !== 'boolean') {
-        throw new TypeError('CodeMirror editor setting must be a boolean');
-    }
     const nextChatBackupAutomaticEnabled = Boolean(draft.chatBackups?.automaticEnabled);
     const nextChatBackupZstdCompressionEnabled = Boolean(draft.chatBackups?.zstdCompressionEnabled);
     const nextChatBackupMaxFilesPerPrefix = normalizeChatBackupLimit(draft.chatBackups?.maxFilesPerPrefix);
@@ -104,16 +88,6 @@ export function buildTauriTavernSettingsUpdate(initial, draft) {
     const normalizedCurrentRequestProxyBypass = normalizeRequestProxyBypass(initial.requestProxy.bypass);
     const normalizedCurrentRequestProxyUrl = String(initial.requestProxy.url || '').trim();
 
-    const hasPanelRuntimeChange = Boolean(nextPanelRuntimeProfile)
-        && nextPanelRuntimeProfile !== initial.panelRuntimeProfileSource;
-    const requiresEmbeddedRuntimeMigration =
-        initial.configuredEmbeddedRuntimeProfile !== initial.embeddedRuntimeProfile;
-    const hasEmbeddedRuntimeChange = Boolean(nextEmbeddedRuntimeProfile)
-        && (nextEmbeddedRuntimeProfile !== initial.embeddedRuntimeProfile || requiresEmbeddedRuntimeMigration);
-    const hasChatVirtualizationEnabledChange =
-        nextChatVirtualizationEnabled !== initial.chatVirtualizationEnabled;
-    const hasCodeMirrorEditorEnabledChange =
-        nextCodeMirrorEditorEnabled !== initial.codeMirrorEditorEnabled;
     const hasChatBackupAutomaticEnabledChange =
         nextChatBackupAutomaticEnabled !== initial.chatBackups.automaticEnabled;
     const hasChatBackupZstdCompressionEnabledChange =
@@ -139,44 +113,13 @@ export function buildTauriTavernSettingsUpdate(initial, draft) {
     const hasAvatarPersonaOriginalImagesEnabledChange =
         nextAvatarPersonaOriginalImagesEnabled !== initial.avatarPersonaOriginalImagesEnabled;
     const hasPromptCacheTtlChange = nextPromptCacheTtl !== initial.promptCacheTtlSource;
-    const hasModelsChange = hasPromptCacheTtlChange;
     const hasRequestProxyChange = nextRequestProxyEnabled !== initial.requestProxy.enabled
         || nextRequestProxyUrl !== normalizedCurrentRequestProxyUrl
         || !arraysEqual(nextRequestProxyBypass, normalizedCurrentRequestProxyBypass);
 
-    const changes = {
-        panelRuntimeProfile: hasPanelRuntimeChange,
-        embeddedRuntimeProfile: hasEmbeddedRuntimeChange,
-        chatVirtualizationEnabled: hasChatVirtualizationEnabledChange,
-        coldSwipesEnabled: hasColdSwipesChange,
-        codeMirrorEditorEnabled: hasCodeMirrorEditorEnabledChange,
-        chatBackups: hasChatBackupsChange,
-        closeToTrayOnClose: hasCloseToTrayOnCloseChange,
-        dynamicTheme: hasDynamicThemeChange,
-        avatarPersonaOriginalImagesEnabled: hasAvatarPersonaOriginalImagesEnabledChange,
-        promptCacheTtl: hasPromptCacheTtlChange,
-        models: hasModelsChange,
-    };
-
-    const hasChanges = Object.values(changes).some(Boolean);
     /** @type {Record<string, unknown>} */
     const patch = {};
 
-    if (hasPanelRuntimeChange) {
-        patch.panel_runtime_profile = nextPanelRuntimeProfile;
-    }
-    if (hasEmbeddedRuntimeChange) {
-        patch.embedded_runtime_profile = nextEmbeddedRuntimeProfile;
-    }
-    if (hasColdSwipesChange) {
-        patch.cold_swipes_enabled = nextColdSwipesEnabled;
-    }
-    if (hasChatVirtualizationEnabledChange) {
-        patch.chat_virtualization_enabled = nextChatVirtualizationEnabled;
-    }
-    if (hasCodeMirrorEditorEnabledChange) {
-        patch.codemirror_editor_enabled = nextCodeMirrorEditorEnabled;
-    }
     if (hasChatBackupsChange) {
         /** @type {Record<string, unknown>} */
         const chatBackups = {};
@@ -213,19 +156,13 @@ export function buildTauriTavernSettingsUpdate(initial, draft) {
     if (hasAvatarPersonaOriginalImagesEnabledChange) {
         patch.avatar_persona_original_images_enabled = nextAvatarPersonaOriginalImagesEnabled;
     }
-    if (hasModelsChange) {
-        /** @type {Record<string, unknown>} */
-        const claude = {};
-        if (hasPromptCacheTtlChange) {
-            claude.prompt_cache_ttl = nextPromptCacheTtl;
-        }
-        patch.models = { claude };
+    if (hasPromptCacheTtlChange) {
+        patch.models = { claude: { prompt_cache_ttl: nextPromptCacheTtl } };
     }
 
     return {
-        hasChanges,
+        hasChanges: Object.keys(patch).length > 0,
         patch,
-        changes,
         requestProxy: hasRequestProxyChange
             ? {
                 enabled: nextRequestProxyEnabled,
@@ -240,30 +177,5 @@ export function buildTauriTavernSettingsUpdate(initial, draft) {
                 maxTotalFiles: nextChatBackupMaxTotalFiles,
                 maxTotalBytes: nextChatBackupMaxTotalBytes,
             }),
-        next: {
-            panelRuntimeProfile: nextPanelRuntimeProfile,
-            embeddedRuntimeProfile: nextEmbeddedRuntimeProfile,
-            chatVirtualizationEnabled: nextChatVirtualizationEnabled,
-            coldSwipesEnabled: nextColdSwipesEnabled,
-            codeMirrorEditorEnabled: nextCodeMirrorEditorEnabled,
-            chatBackups: {
-                automaticEnabled: nextChatBackupAutomaticEnabled,
-                zstdCompressionEnabled: nextChatBackupZstdCompressionEnabled,
-                maxFilesPerPrefix: nextChatBackupMaxFilesPerPrefix,
-                maxTotalFiles: nextChatBackupMaxTotalFiles,
-                maxTotalBytes: nextChatBackupMaxTotalBytes,
-            },
-            closeToTrayOnClose: nextCloseToTrayOnClose,
-            dynamicTheme: {
-                themeEnabled: nextDynamicThemeEnabled,
-                dayTheme: nextDynamicThemeDayTheme,
-                nightTheme: nextDynamicThemeNightTheme,
-                wallpaperEnabled: nextDynamicThemeWallpaperEnabled,
-                dayWallpaper: nextDynamicThemeDayWallpaper,
-                nightWallpaper: nextDynamicThemeNightWallpaper,
-            },
-            avatarPersonaOriginalImagesEnabled: nextAvatarPersonaOriginalImagesEnabled,
-            promptCacheTtl: nextPromptCacheTtl,
-        },
     };
 }

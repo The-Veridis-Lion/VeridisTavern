@@ -23,7 +23,6 @@ use tt_adapter_storage_core::commit_stage::PageGeneration;
 use crate::infrastructure::agent_extension_tools::AgentExtensionTools;
 use crate::presentation::commands::agent_live_projection::AgentRunLiveProjectionResource;
 use crate::presentation::commands::byte_reader_commands::ByteResource;
-use crate::presentation::commands::chat_swipe_commands::SwipeSourceResource;
 use crate::presentation::commands::helpers::close_page_resources;
 use crate::presentation::commands::registry::invoke_handler;
 use crate::presentation::web_resources::tauri_resource_adapter::read_host_resource_paths_as_empty_assets;
@@ -61,7 +60,6 @@ pub(crate) fn run() {
                         .clear_page(webview.label());
                 }
                 close_page_resources::<ByteResource>(webview);
-                close_page_resources::<SwipeSourceResource>(webview);
                 close_page_resources::<AgentRunLiveProjectionResource>(webview);
             }
         })

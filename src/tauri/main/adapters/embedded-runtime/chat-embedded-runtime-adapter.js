@@ -26,53 +26,18 @@ function toMessageId(value) {
 }
 
 /**
- * Detects a JS-Slash-Runner `.TH-render` wrapper that has lost its iframe without
- * running the Vue `onBeforeUnmount` cleanup (which normally unhides siblings).
- *
- * This state looks like: no iframe, but the collapse button / pre is still
- * hidden, resulting in a zero-height wrapper.
- *
+ * JSR shows its toggle when it deliberately drops a panel beyond its render
+ * depth. Only a hidden fallback means an iframe was lost without cleanup.
  * @param {HTMLElement} host
  */
-function isOrphanedThRender(host) {
-    if (!host.matches(TH_RENDER_SELECTOR)) {
-        return false;
-    }
-    if (host.querySelector('iframe')) {
-        return false;
-    }
-
+function restoreOrphanedThRender(host) {
+    if (!host.matches(TH_RENDER_SELECTOR)) return false;
     const button = host.querySelector(':scope > .TH-collapse-code-block-button');
-    if (button instanceof HTMLElement && button.classList.contains(HIDDEN_CLASS)) {
-        return true;
-    }
-
-    const pre = host.querySelector(':scope > pre');
-    if (pre instanceof HTMLElement && pre.classList.contains(HIDDEN_CLASS)) {
-        return true;
-    }
-
-    return false;
-}
-
-/**
- * Restores the `.TH-render` fallback UI when its iframe is removed externally,
- * mirroring JSR's own Vue `onBeforeUnmount` cleanup.
- *
- * @param {HTMLElement} host
- */
-function restoreThRenderFallbackUi(host) {
-    const button = host.querySelector(':scope > .TH-collapse-code-block-button');
-    if (button instanceof HTMLElement) {
-        button.textContent = '显示前端代码块';
-        button.classList.remove(HIDDEN_CLASS);
-        return;
-    }
-
-    const pre = host.querySelector(':scope > pre');
-    if (pre instanceof HTMLElement) {
-        pre.classList.remove(HIDDEN_CLASS);
-    }
+    const fallback = button ?? host.querySelector(':scope > pre');
+    if (!fallback?.classList.contains(HIDDEN_CLASS)) return false;
+    if (button) button.textContent = '显示前端代码块';
+    fallback.classList.remove(HIDDEN_CLASS);
+    return true;
 }
 
 /**
@@ -195,10 +160,7 @@ export function installChatEmbeddedRuntimeAdapters({ manager }) {
                             return;
                         }
 
-                        const orphanedThRender = isOrphanedThRender(host);
-                        if (orphanedThRender) {
-                            restoreThRenderFallbackUi(host);
-
+                        if (restoreOrphanedThRender(host)) {
                             const { maxSoftParkedIframes, softParkTtlMs } = manager.profileConfig;
                             if (maxSoftParkedIframes > 0) {
                                 parkManagedIframe({
@@ -242,7 +204,16 @@ export function installChatEmbeddedRuntimeAdapters({ manager }) {
                 }
 
                 if (addedNode instanceof HTMLIFrameElement || addedNode.tagName === 'IFRAME') {
-                    if (addedNode instanceof HTMLElement && addedNode.dataset.ttRuntimeManaged === '1') continue;
+                    if (addedNode instanceof HTMLElement && addedNode.dataset.ttRuntimeManaged === '1') {
+                        // A recovered iframe bypasses Vue's onMounted. Retire
+                        // the fallback we exposed while its host was empty.
+                        const host = addedNode.parentElement;
+                        if (host?.matches(TH_RENDER_SELECTOR)) {
+                            host.querySelector(':scope > .TH-collapse-code-block-button')?.classList.add(HIDDEN_CLASS);
+                            host.querySelector(':scope > pre')?.classList.add(HIDDEN_CLASS);
+                        }
+                        continue;
+                    }
                     const slotHost = addedNode.closest(SLOT_ID_SELECTOR);
                     if (slotHost instanceof HTMLElement) {
                         slotHost.querySelectorAll(`${PLACEHOLDER_SELECTOR}, ${GHOST_SELECTOR}`).forEach((el) => el.remove());

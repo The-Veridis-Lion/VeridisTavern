@@ -61,12 +61,22 @@ async function submitDeviceInput({ title, hint, value = '', placeholder = '', la
 
 export function connectLanAddress(client) {
     return submitDeviceInput({
-        title: 'Connect manually',
-        hint: 'Enter the address shown in Sync on your other device.',
+        title: 'Enter IP manually',
+        hint: 'Enter the address under Manual sync on the other device. No code is needed. Both devices must approve.',
         placeholder: '192.168.1.10:50000',
         label: 'Connect',
-        pending: 'Connecting… Confirm on the other device if prompted.',
+        pending: 'Waiting for approval on both devices…',
         submit: address => client.connectLanAddress(address),
+    });
+}
+
+export function addRemoteServer(client) {
+    return submitDeviceInput({
+        title: 'Add remote server',
+        hint: 'Enter your TT-Sync server invitation.',
+        label: 'Connect',
+        pending: 'Connecting to the server…',
+        submit: invitation => client.pairTtSync(invitation),
     });
 }
 

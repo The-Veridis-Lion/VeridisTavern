@@ -11,7 +11,7 @@ import {
     type SyncLoadedState,
     type SyncOperationOptions,
     type SyncOverwritePolicy,
-    type SyncPairingInfo,
+    type SyncPairingCode,
     type SyncScopeDatasetCatalog,
     type SyncStatus,
     type SyncTarget,
@@ -26,13 +26,12 @@ export type SyncMainState = SyncDiscoveryState & {
     status: SyncStatus | null;
     devices: SyncLanDevice[];
     servers: SyncTtSyncServer[];
-    pairingInfo: SyncPairingInfo | null;
+    pairingCode: SyncPairingCode | null;
     datasetCatalog: SyncScopeDatasetCatalog | null;
     syncSelection: SyncDatasetSelection | null;
     automationConfig: SyncAutomationConfig;
     automationStatus: SyncAutomationStatus;
     automationDraft: Partial<SyncAutomationConfig> | null;
-    requestPairUri: string;
     loading: boolean;
     busy: string;
 };
@@ -56,14 +55,11 @@ export type SyncController = {
     setAutomationTarget: (value: string) => void;
     startServer: () => Promise<void>;
     stopServer: () => Promise<void>;
-    showPairingInfo: () => Promise<void>;
-    pairNearbyDevice: (device: SyncNearbyDevice) => Promise<void>;
-    copyPairUri: () => Promise<void>;
-    scanPairing: () => Promise<void>;
-    connectPairing: () => Promise<void>;
+    showPairingCode: () => Promise<void>;
+    pairNearbyDevice: (device: SyncNearbyDevice, code: string) => Promise<boolean>;
+    addRemoteServer: () => Promise<void>;
     connectLanAddress: () => Promise<void>;
     renameLocalDevice: () => Promise<void>;
-    setRequestPairUri: (value: string) => void;
     renameTarget: (target: SyncTarget) => Promise<void>;
     pullTarget: (target: SyncTarget) => Promise<void>;
     pushTarget: (target: SyncTarget) => Promise<void>;
@@ -96,13 +92,12 @@ function initialState(): SyncMainState {
         nearbyDevices: [],
         discovering: false,
         discoveryError: '',
-        pairingInfo: null,
+        pairingCode: null,
         datasetCatalog: null,
         syncSelection: null,
         automationConfig: { ...DEFAULT_AUTOMATION_CONFIG },
         automationStatus: { ...DEFAULT_AUTOMATION_STATUS },
         automationDraft: null,
-        requestPairUri: '',
         loading: false,
         busy: '',
     };
@@ -118,6 +113,8 @@ export function createSyncController({
     tr: SyncTranslate;
 }): SyncController {
     let state = initialState();
+    let codeExpiry: number | undefined;
+    let disposed = false;
     const listeners = new Set<() => void>();
     const discovery = createSyncDiscovery(client, setState);
 
@@ -161,9 +158,12 @@ export function createSyncController({
     }
 
     function applySnapshot(snapshot: SyncLoadedState): void {
+        const justPaired = snapshot.devices.some(peer => !state.devices.some(previous => previous.id === peer.id));
+        const keepCode = snapshot.status.running && !justPaired;
+        if (!keepCode) clearTimeout(codeExpiry);
         setState({
             status: snapshot.status,
-            pairingInfo: snapshot.status.running ? state.pairingInfo : null,
+            pairingCode: keepCode ? state.pairingCode : null,
             devices: snapshot.devices,
             servers: snapshot.servers,
             datasetCatalog: snapshot.datasetCatalog,
@@ -322,59 +322,39 @@ export function createSyncController({
     async function stopServer(): Promise<void> {
         await withBusy('stop', async () => {
             await client.stopLanServer();
-            setState({ pairingInfo: null });
+            clearTimeout(codeExpiry);
+            setState({ pairingCode: null });
             await refresh();
         });
     }
 
-    async function showPairingInfo(): Promise<void> {
-        await withBusy('pairing-info', async () => {
-            setState({ pairingInfo: await client.getLanPairingInfo() });
+    async function showPairingCode(): Promise<void> {
+        await withBusy('show-pairing-code', async () => {
+            clearTimeout(codeExpiry);
+            setState({ pairingCode: null });
+            if (!state.status?.running) {
+                await client.startLanServer();
+                await refresh();
+            }
+            const pairingCode = await client.createPairingCode();
+            if (disposed) return;
+            setState({ pairingCode });
+            // Expiry only clears the displayed code. Issuance is always explicit.
+            codeExpiry = window.setTimeout(() => {
+                setState({ pairingCode: null });
+            }, Math.max(0, pairingCode.expiresAtMs - Date.now()));
         });
     }
 
-    async function pairNearbyDevice(device: SyncNearbyDevice): Promise<void> {
+    async function pairNearbyDevice(device: SyncNearbyDevice, code: string): Promise<boolean> {
+        let accepted = false;
         await withBusy(`pair:${device.id}`, async () => {
-            await client.pairLanDevice(device.id);
+            // Keep sensitive input and transport errors out of generic popups.
+            // A refusal or a bad code stays on this device's own input form.
+            accepted = await client.pairLanDevice(device.id, code).then(() => true, () => false);
+            await refresh();
         });
-        await refresh();
-    }
-
-    async function copyPairUri(): Promise<void> {
-        await withBusy('copyPairUri', async () => {
-            const value = (state.pairingInfo?.pairUri || '').trim();
-            if (!value) {
-                throw new Error(tr('Pair URI is empty'));
-            }
-            await actions.copyText(value);
-        });
-    }
-
-    async function connectPairing(): Promise<void> {
-        await withBusy('connect', async () => {
-            const value = state.requestPairUri.trim();
-            if (!value) {
-                throw new Error(tr('Pair URI is empty'));
-            }
-            await actions.connectPairUri(value);
-            setState({ requestPairUri: '' });
-        });
-        await refresh();
-    }
-
-    async function scanPairing(): Promise<void> {
-        await withBusy('scan', async () => {
-            const pairUri = await actions.scanPairUri();
-            if (pairUri === null) {
-                return;
-            }
-            setState({ requestPairUri: pairUri });
-            await connectPairing();
-        });
-    }
-
-    function setRequestPairUri(value: string): void {
-        setState({ requestPairUri: value });
+        return accepted;
     }
 
     async function renameTarget(target: SyncTarget): Promise<void> {
@@ -424,10 +404,11 @@ export function createSyncController({
     async function removeTarget(target: SyncTarget): Promise<void> {
         await withBusy(`remove:${target.type}:${target.id}`, async () => {
             if (target.type === 'lan') {
+                // A confirmed unpair uses the same device-change event as pairing.
                 await client.removeLanDevice(target.id);
-            } else {
-                await client.removeTtSyncServer(target.id);
+                return;
             }
+            await client.removeTtSyncServer(target.id);
             await refresh();
         });
     }
@@ -438,7 +419,11 @@ export function createSyncController({
         refresh,
         refreshAutomationStatus,
         refreshNearbyDevices: discovery.refresh,
-        dispose: discovery.dispose,
+        dispose: () => {
+            disposed = true;
+            clearTimeout(codeExpiry);
+            discovery.dispose();
+        },
         changeSyncMode,
         setOverwritePolicy,
         editSyncScope,
@@ -451,11 +436,11 @@ export function createSyncController({
         showOverwritePolicyHelp,
         startServer,
         stopServer,
-        showPairingInfo,
+        showPairingCode,
         pairNearbyDevice,
-        copyPairUri,
-        scanPairing,
-        connectPairing,
+        addRemoteServer: () => withBusy('add-remote', async () => {
+            if (await actions.addRemoteServer()) await refresh();
+        }),
         connectLanAddress: () => withBusy('manual-connect', async () => {
             await actions.connectLanAddress();
             await refresh();
@@ -463,7 +448,6 @@ export function createSyncController({
         renameLocalDevice: () => withBusy('rename-local', async () => {
             if (state.status && await actions.renameLocalDevice(state.status.deviceName)) await refresh();
         }),
-        setRequestPairUri,
         renameTarget,
         pullTarget,
         pushTarget,

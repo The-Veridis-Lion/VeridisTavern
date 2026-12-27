@@ -77,7 +77,6 @@ declare global {
         original_avatar?: string;
         swipes?: (string | null)[];
         swipe_info?: (SwipeInfo | null)[];
-        tt_swipe_cold?: { sourceId: number; record: number };
         swipe_id?: number;
         /** Present only on first-class tool result messages. */
         role?: 'tool';

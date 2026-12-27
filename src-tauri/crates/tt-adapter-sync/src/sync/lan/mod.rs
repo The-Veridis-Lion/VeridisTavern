@@ -1,9 +1,11 @@
 pub mod client;
+pub mod continuity;
 pub mod control;
 pub mod discovery;
 pub mod peer_discovery;
 pub mod server;
 pub mod store;
+pub mod transport;
 
 /// LAN metadata extends the shared transfer status without changing its wire contract.
 #[derive(serde::Serialize, serde::Deserialize)]

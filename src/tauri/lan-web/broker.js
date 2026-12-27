@@ -6,8 +6,20 @@ let active;
 let notice;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+let resuming = false;
 export async function readLanStatus() {
     const status = await invoke('lan_web_status');
+    const paired = status.pending.find(request => request.remembered);
+    if (paired && !active && !resuming && !status.busy && !status.owner) {
+        resuming = true;
+        try {
+            return await approvePhone(paired.ip, paired.code);
+        } catch (error) {
+            status.error = '电脑正在使用或交接未完成。请先完成编辑并检查模型连接。 / Finish editing on the computer and check the model connection.';
+        } finally {
+            resuming = false;
+        }
+    }
     if (notice) status.error = notice;
     return status;
 }
@@ -16,7 +28,8 @@ async function returnToDesktop(grant, force) {
     if (grant.closing) return grant.closing;
     grant.closing = (async () => {
         try {
-            await grant.desktop.endHandoff(force);
+            if (grant.fullFrontend) await grant.desktop.endFullHandoff(force);
+            else await grant.desktop.endHandoff(force);
         } catch (error) {
             notice = '无法确认最后一次保存，请在电脑检查聊天。 / Could not confirm the last save. Check the chat on this computer.';
             if (!force) {
@@ -34,8 +47,9 @@ async function returnToDesktop(grant, force) {
                 await wait(100);
             }
         }
-        setChatWriter(null);
-        active = null;
+        try { if (grant.fullFrontend) await grant.desktop.finishFullHandoff(); }
+        catch(error) { notice = 'Could not reload the last browser chat. Reopen it on the computer.'; }
+        finally { setChatWriter(null); active = null; }
     })();
     try {
         return await grant.closing;
@@ -102,9 +116,13 @@ export async function approvePhone(ip, code) {
         throw error;
     }
     notice = null;
-    setChatWriter(status.writer);
-    const grant = { writer: status.writer, desktop };
+    setChatWriter(status.writer, {remote: !!status.full_frontend});
+    const grant = { writer: status.writer, desktop, fullFrontend: !!status.full_frontend };
     active = grant;
+    if (grant.fullFrontend) {
+        try { await invoke('lan_web_full_ready', {writer:grant.writer, plan: await grant.desktop.prepareFullProvider()}); }
+        catch(error) { await revoke('lan_web_revoke'); throw error; }
+    }
     void pump(grant).catch(async () => {
         if (active !== grant || grant.closing) return;
         notice ||= '连接中断，请在电脑收回控制。 / Connection interrupted. Take back control here.';

@@ -2,6 +2,12 @@
 
 **简体中文** · [English](ChatSurface.en.md)
 
+## VeridisTavern 1.0.4 开发版
+
+当前宿主的 `isManagedOwnershipRequired()` 返回 `false`，扩展保留普通渲染方式。仅当宿主明确返回 `true` 时启用托管渲染器。下文的 participant 生命周期适用于启用了该模式的宿主。当前开发版保留已加载的历史消息节点。
+
+需要异步处理正文时，在首次消息投影前调用 `registerContentProcessor({ id, prepare })`。切换聊天时响应取消信号。外部模板依赖变化后调用注册对象的 `refresh()`。持久状态应独立于临时 DOM 节点。
+
 先检测 `api.chatSurface` 是否可用。以下例子中的渲染、观察与清理函数由扩展自己实现。消息对应的页面元素可能随滚动挂载或移除，因此请按组件生命周期释放资源。
 
 ```js

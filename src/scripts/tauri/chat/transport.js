@@ -8,7 +8,6 @@ import {
 import { createByteStreamService } from '../../../tauri/main/services/files/byte-stream-service.js';
 import { commitChatMetadata, commitChatPayload } from './commit.js';
 import { jsonlStreamToPayload } from './jsonl.js';
-import { loadColdChatPayload } from './cold-swipes.js';
 
 const { createByteStream } = createByteStreamService({ invoke });
 
@@ -52,19 +51,18 @@ function groupTarget(id) {
     return { kind: 'group', chatId };
 }
 
-async function loadChatPayload(target, allowNotFound, coldSwipes) {
+async function loadChatPayload(target, allowNotFound) {
     // The compact snapshot scan pays off in iOS WebKit. Other engines keep
-    // the original eager path, including when loading histories with cold swipes.
+    // the eager path for variables.
     const ios = hostPlatform() === 'ios';
     const options = { deferVariables: ios, readAhead: ios };
-    if (coldSwipes) return loadColdChatPayload(target, allowNotFound, options);
     const rid = await invoke('open_chat_payload_jsonl', { target, allowNotFound });
     return rid === null ? [] : jsonlStreamToPayload(createByteStream(rid, options), options);
 }
 
-export async function loadCharacterChatPayload({ characterName, avatarUrl, fileName, allowNotFound = false, coldSwipes = false }) {
+export async function loadCharacterChatPayload({ characterName, avatarUrl, fileName, allowNotFound = false }) {
     const target = characterTarget({ characterName, avatarUrl, fileName });
-    return loadChatPayload(target, allowNotFound, coldSwipes);
+    return loadChatPayload(target, allowNotFound);
 }
 
 export async function saveCharacterChatPayload({ characterName, avatarUrl, fileName, payload, force = false, commitReason = CHAT_COMMIT_REASON.MUTATION }) {
@@ -75,9 +73,9 @@ export async function saveCharacterChatMetadata({ characterName, avatarUrl, file
     await commitChatMetadata({ target: characterTarget({ characterName, avatarUrl, fileName }), chatMetadata });
 }
 
-export async function loadGroupChatPayload({ id, allowNotFound = false, coldSwipes = false }) {
+export async function loadGroupChatPayload({ id, allowNotFound = false }) {
     const target = groupTarget(id);
-    return loadChatPayload(target, allowNotFound, coldSwipes);
+    return loadChatPayload(target, allowNotFound);
 }
 
 export async function saveGroupChatPayload({ id, payload, force = false, commitReason = CHAT_COMMIT_REASON.MUTATION }) {

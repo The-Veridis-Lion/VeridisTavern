@@ -68,13 +68,13 @@ export type SyncTtSyncServer = {
 
 export type SyncTarget = SyncLanDevice | SyncTtSyncServer;
 
-export type SyncPairingInfo = {
-    pairUri: string;
-    qrSvg: string;
+export type SyncPairingCode = {
+    code: string;
+    expiresAtMs: number;
 };
 
 export type SyncAutomationTarget = {
-    type: string;
+    type: 'tt';
     id: string;
 };
 
@@ -121,14 +121,38 @@ export type SyncJobReport = {
 
 // ── Host ports ─────────────────────────────────────────────────────────────
 
+export type ContinuitySelection = {
+    deviceIds: string[];
+    chats: boolean;
+    characters: boolean;
+};
+
+export type ContinuityStatus = ContinuitySelection & {
+    enabled: boolean;
+    state: 'off' | 'idle' | 'syncing' | 'waiting' | 'offline' | 'error' | 'synced';
+    lastSyncMs: number | null;
+};
+
+export type WebDevice = { id: string; name: string; secure: boolean; connected: boolean };
+
+export type ContinuityClient = {
+    listWebDevices?: () => Promise<WebDevice[]>;
+    forgetWebDevice?: (id: string) => Promise<void>;
+    getContinuityStatus: () => Promise<ContinuityStatus>;
+    setContinuityEnabled: (enabled: boolean) => Promise<ContinuityStatus>;
+    setContinuitySelection: (selection: ContinuitySelection) => Promise<ContinuityStatus>;
+    syncContinuityNow: () => Promise<ContinuityStatus>;
+    subscribeContinuity: (notify: () => void) => () => void;
+};
+
 export type SyncClient = {
     loadState: () => Promise<SyncLoadedState>;
     startLanServer: () => Promise<unknown>;
     stopLanServer: () => Promise<unknown>;
-    getLanPairingInfo: () => Promise<SyncPairingInfo>;
+    createPairingCode: () => Promise<SyncPairingCode>;
     discoverLanDevices: () => Promise<SyncNearbyDevice[]>;
     subscribeLanDevices: (handler: (devices: SyncNearbyDevice[]) => void) => Promise<() => void>;
-    pairLanDevice: (deviceId: string) => Promise<unknown>;
+    pairLanDevice: (deviceId: string, verificationCode: string) => Promise<unknown>;
     removeLanDevice: (deviceId: string) => Promise<unknown>;
     pullLanDevice: (deviceId: string, options: SyncOperationOptions) => Promise<SyncJobReport>;
     pushLanDevice: (deviceId: string, options: SyncOperationOptions) => Promise<SyncJobReport>;
@@ -146,8 +170,7 @@ export type SyncClient = {
 export type SyncActions = {
     connectLanAddress: () => Promise<boolean>;
     renameLocalDevice: (name: string) => Promise<boolean>;
-    copyText: (text: string) => Promise<unknown>;
-    scanPairUri: () => Promise<string | null>;
+    addRemoteServer: () => Promise<boolean>;
     changeSyncMode: (status: SyncStatus | null) => Promise<boolean>;
     editSyncScope: (current: {
         catalog: SyncScopeDatasetCatalog | null;
@@ -155,7 +178,6 @@ export type SyncActions = {
     }) => Promise<SyncDatasetSelection | null>;
     showOverwritePolicyHelp: () => Promise<unknown>;
     renameTarget: (target: { type: string; id: string; fallbackName: string }) => Promise<boolean>;
-    connectPairUri: (pairUri: string) => Promise<void>;
     notifyLanPushRequested: () => void;
     reportError: (error: unknown) => unknown;
     showSyncReportResult: (report: SyncJobReport) => Promise<void>;
@@ -163,8 +185,8 @@ export type SyncActions = {
 
 export type SyncMainOptions = {
     client: SyncClient;
+    continuity: ContinuityClient;
     actions: SyncActions;
-    canScanPairUri?: boolean;
     tr: SyncTranslate;
 };
 
@@ -180,7 +202,7 @@ const REQUIRED_CLIENT_METHODS = [
     'loadState',
     'startLanServer',
     'stopLanServer',
-    'getLanPairingInfo',
+    'createPairingCode',
     'discoverLanDevices',
     'subscribeLanDevices',
     'pairLanDevice',
@@ -196,13 +218,11 @@ const REQUIRED_CLIENT_METHODS = [
 ] as const;
 
 const REQUIRED_ACTIONS = [
-    'copyText',
-    'scanPairUri',
+    'addRemoteServer',
     'changeSyncMode',
     'editSyncScope',
     'showOverwritePolicyHelp',
     'renameTarget',
-    'connectPairUri',
     'connectLanAddress',
     'renameLocalDevice',
     'notifyLanPushRequested',
@@ -219,6 +239,10 @@ function requireMethods(source: unknown, names: readonly string[], label: string
     }
 }
 
+export function validateContinuityClient(client: unknown): asserts client is ContinuityClient {
+    requireMethods(client, ['getContinuityStatus', 'setContinuityEnabled', 'setContinuitySelection', 'syncContinuityNow', 'subscribeContinuity'], 'continuity method');
+}
+
 /** Validates the parts of the JS host boundary that TypeScript cannot see. */
 export function validateSyncMainBoundary(
     options: unknown,
@@ -228,6 +252,7 @@ export function validateSyncMainBoundary(
     }
     requireMethods(options.client, REQUIRED_CLIENT_METHODS, 'client method');
     requireMethods(options.actions, REQUIRED_ACTIONS, 'action');
+    validateContinuityClient(options.continuity);
 }
 
 function plainObject(value: unknown): value is Record<string, unknown> {
@@ -249,13 +274,9 @@ export function parseAutomationTargetValue(value: string): SyncAutomationTarget 
         return null;
     }
 
-    const separator = raw.indexOf(':');
-    if (separator <= 0) {
+    if (!raw.startsWith('tt:') || raw.length === 3) {
         throw new Error(`Invalid auto sync target: ${raw}`);
     }
 
-    return {
-        type: raw.slice(0, separator),
-        id: raw.slice(separator + 1),
-    };
+    return { type: 'tt', id: raw.slice(3) };
 }

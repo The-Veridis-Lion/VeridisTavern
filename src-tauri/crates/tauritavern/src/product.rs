@@ -1,9 +1,14 @@
+use tt_contracts::host::HostPlatform;
 use tt_domain::models::update::UpdateChannel;
+
+use crate::platform::identity::HOST_IDENTITY;
 
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const USER_AGENT: &str = concat!("VeridisTavern/", env!("CARGO_PKG_VERSION"));
-// Enable only once this product publishes its own release channels.
-pub(crate) const APP_UPDATES_ENABLED: bool = false;
+pub(crate) const APP_UPDATES_ENABLED: bool = match HOST_IDENTITY.platform {
+    HostPlatform::Windows | HostPlatform::Macos | HostPlatform::Android | HostPlatform::Ios => true,
+    HostPlatform::Linux | HostPlatform::Ohos => false,
+};
 /// How the AI Horde identifies a client: `name:version:contact`.
 pub(crate) const HORDE_CLIENT_AGENT: &str = concat!(
     "VeridisTavern:",
@@ -19,12 +24,5 @@ pub(crate) fn optional_build_value(value: &str) -> Option<&str> {
 }
 
 pub(crate) fn default_update_channel() -> UpdateChannel {
-    infer_update_channel(optional_build_value(GIT_BRANCH))
-}
-
-fn infer_update_channel(branch: Option<&str>) -> UpdateChannel {
-    match branch {
-        Some("main") | None => UpdateChannel::Stable,
-        Some(_) => UpdateChannel::Canary,
-    }
+    UpdateChannel::Stable
 }

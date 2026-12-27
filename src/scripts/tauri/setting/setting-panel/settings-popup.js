@@ -1,7 +1,7 @@
 import { callGenericPopup, POPUP_RESULT, POPUP_TYPE } from '../../../popup.js';
 import { getCurrentLocale, translate } from '../../../i18n.js';
 import { invoke, pickDataRoot, updateTauriTavernSettings } from '../../../../tauri-bridge.js';
-import { hostPlatform } from '../../../util/host-identity.js';
+import { resolveDeviceIcon, supportsDeviceIcon } from '../../app-icon.js';
 import { isCommandCancelled } from '../../../util/command-error-utils.js';
 import { runTaskOrPopup, showErrorPopup } from './popup-utils.js';
 import {
@@ -13,51 +13,12 @@ import { applyTauriTavernSettingsUpdateEffects } from './settings-effects.js';
 import { callTauriTavernPanelPopup, createTauriTavernPanelPopup } from '../panel-popup.js';
 import { setOledBackgroundEnabled } from '../oled-background.js';
 import { openLanWeb } from '../lan-web.js';
+import * as continuity from './continuity.js';
 import { buildThumbnailUrl } from '../../../../tauri/main/context/asset-path-helpers.js';
 
 const SETTINGS_STYLE_ID = 'tauritavern-settings-style';
 
 const HELP_TOPICS = {
-    panelRuntime: {
-        title: 'Panel Runtime',
-        lines: [
-            'Panel Runtime help: compact',
-            'Panel Runtime help: aggressive',
-            'Panel Runtime help: off',
-        ],
-    },
-    embeddedRuntime: {
-        title: 'Embedded Runtime',
-        lines: [
-            'Embedded Runtime help: off',
-            'Embedded Runtime help: auto',
-            'Embedded Runtime help: balanced',
-            'Embedded Runtime help: saver',
-        ],
-    },
-    chatVirtualization: {
-        title: 'Chat DOM Virtualization',
-        lines: [
-            'Chat DOM virtualization fully solves the performance problems caused by rendering many messages in very long chats.',
-            'When enabled, only messages near the viewport and the newest message stay mounted. Turn it off to use upstream SillyTavern chat rendering. Renderer extensions must support ChatSurface.',
-        ],
-    },
-    coldSwipes: {
-        title: 'Load historical swipes on demand',
-        lines: [
-            'Reduces memory use by loading alternate swipes of older messages only when needed. Opening a chat loads current text and all swipes of the last message.',
-            'Only affects display, not saving or exporting. Requires reload to apply.',
-        ],
-    },
-    codeMirrorEditor: {
-        title: 'CodeMirror Editor',
-        lines: [
-            'When enabled, supported textareas in Preset, World Info, Regex, and Quick Reply editors use CodeMirror. The editor bundle is loaded only when needed.',
-            "Text is synchronized at each feature's existing save or update boundary, reducing full-text copies while typing.",
-            'Some textarea-specific features, including macro autocomplete and Markdown shortcuts, are not available in CodeMirror.',
-            'Requires reload to apply.',
-        ],
-    },
     automaticChatBackups: {
         title: 'Automatic Chat Backups',
         lines: [
@@ -272,44 +233,6 @@ async function showHelpTopic(topicId) {
     });
 }
 
-async function showChatVirtualizationCompatibility() {
-    const content = createPopupColumn();
-    const title = document.createElement('b');
-    title.textContent = translate('ChatSurface renderer requirements');
-    const explanation = document.createElement('div');
-    explanation.textContent = translate(
-        'Chat DOM Virtualization requires renderer extensions that support ChatSurface. Use the official versions listed below or later:',
-    );
-    content.append(title, explanation);
-
-    for (const [labelKey, repository, href] of [
-        ['JS-Slash-Runner 4.9.1 or later:', 'N0VI028/JS-Slash-Runner', 'https://github.com/N0VI028/JS-Slash-Runner'],
-        ['LittleWhiteBox 3.0.4 or later:', 'RT15548/LittleWhiteBox', 'https://github.com/RT15548/LittleWhiteBox'],
-    ]) {
-        const line = document.createElement('div');
-        const link = document.createElement('a');
-        link.href = href;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        link.textContent = repository;
-        line.append(`${translate(labelKey)} `, link);
-        content.appendChild(line);
-    }
-
-    const repositoryNotice = document.createElement('div');
-    repositoryNotice.textContent = translate(
-        'If an extension was installed from another repository, reinstall it from the official repository to receive upstream updates.',
-    );
-    content.appendChild(repositoryNotice);
-
-    await callGenericPopup(content, POPUP_TYPE.TEXT, '', {
-        okButton: translate('Close'),
-        allowVerticalScrolling: true,
-        wide: false,
-        large: false,
-    });
-}
-
 async function confirmChatBackupHistoryPurge() {
     const content = createPopupColumn();
     const title = document.createElement('b');
@@ -400,9 +323,7 @@ async function setRequestProxy(settings) {
 function createSettingsActions(backgroundOptions) {
     return {
         openLanWeb: openLanWeb ? () => runTaskOrPopup(openLanWeb) : undefined,
-        appIcon: hostPlatform() === 'ios'
-            ? (name) => invoke('ios_app_icon', { name: name ?? null })
-            : undefined,
+        appIcon: supportsDeviceIcon() ? resolveDeviceIcon : undefined,
         chooseDataRoot: () => runTaskOrPopup(chooseDataRoot),
         setKeysExposure: (allowed) => runTaskOrPopup(() => setKeysExposure(allowed)),
         chooseWallpaper: (request) => runTaskOrPopup(() => chooseWallpaper(backgroundOptions, request)),
@@ -445,6 +366,7 @@ export async function openTauriTavernSettingsPopup() {
     const mount = document.createElement('div');
     const appHandle = bundle.mountTauriTavernSettingsApp(mount, {
         viewModel,
+        continuity: viewModel.capabilities.lanSyncAllowed ? continuity : null,
         themeOptions: readThemeOptions(),
         backgroundOptions: backgroundModel.backgroundOptions,
         currentBackground: backgroundModel.currentBackground,
@@ -478,13 +400,6 @@ export async function openTauriTavernSettingsPopup() {
                         && !await confirmChatBackupHistoryPurge()
                     ) {
                         return false;
-                    }
-
-                    if (
-                        update.changes.chatVirtualizationEnabled
-                        && update.next.chatVirtualizationEnabled
-                    ) {
-                        await showChatVirtualizationCompatibility();
                     }
 
                     if (update.requestProxy) {

@@ -16,7 +16,6 @@ mod cache;
 mod chat_commit;
 mod chat_dir_resolver;
 mod chat_metadata;
-mod cold_swipes;
 mod extension_store;
 mod group_chat_repository_impl;
 mod importing;

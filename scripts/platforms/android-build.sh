@@ -67,11 +67,33 @@ fi
 "$sdk/zipalign" -c -P 16 4 "$apk"
 unzip -tq "$apk"
 "$sdk/aapt" dump badging "$apk" > "$staging/badging"
-"$sdk/aapt" dump xmltree "$apk" AndroidManifest.xml > "$staging/manifest"
+"$sdk/aapt2" dump xmltree --file AndroidManifest.xml "$apk" > "$staging/manifest"
 expect() { grep -F -- "$1" "$staging/${2:-badging}" > /dev/null || die "APK missing $1"; }
 expect "package: name='com.veridistavern.client' versionCode='$code' versionName='$version'"
 expect "application-label:'VeridisTavern'"
-expect "launchable-activity: name='com.tauritavern.client.MainActivity'"
+# Read component states from the compiled manifest. Badging may report disabled aliases.
+node --input-type=module - "$staging/manifest" <<'NODE'
+import { readFileSync } from 'node:fs';
+const tree = readFileSync(process.argv[2], 'utf8');
+const launchers = tree.split(/(?=^ +E: (?:activity(?:-alias)?|service|receiver|provider) )/m)
+    .filter(entry => entry.includes('="android.intent.category.LAUNCHER"'));
+const expected = new Set(['RosePath', 'ForestPath', 'DuskPath', 'RoseCurtain', 'ForestCurtain', 'DuskCurtain']);
+const icons = new Set();
+for (const entry of launchers) {
+    const name = entry.match(/:name\([^)]+\)="com\.tauritavern\.client\.Launcher(\w+)"/)?.[1];
+    const icon = entry.match(/:icon\([^)]+\)=(@0x[\da-f]+)/i)?.[1];
+    if (!/^ +E: activity-alias /.test(entry) || !expected.delete(name) || !icon || icons.has(icon)
+        || !/:targetActivity\([^)]+\)="com\.tauritavern\.client\.LauncherActivity"/.test(entry)
+        || !entry.includes('="android.intent.action.MAIN"')
+        || !entry.includes('="android.intent.category.LEANBACK_LAUNCHER"')
+        || !/:exported\([^)]+\)=true\b/.test(entry)
+        || entry.match(/:enabled\([^)]+\)=(true|false)\b/)?.[1] !== String(name === 'RosePath')) {
+        throw new Error('Unexpected launcher component or icon in AndroidManifest.xml');
+    }
+    icons.add(icon);
+}
+if (expected.size) throw new Error('Missing launcher icons: ' + [...expected].join(', '));
+NODE
 expect "sdkVersion:'26'"
 expect "targetSdkVersion:'36'"
 expect "com.veridistavern.client.fileprovider" manifest

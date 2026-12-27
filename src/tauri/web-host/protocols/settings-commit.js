@@ -10,9 +10,9 @@ export function createSettingsCommits({ json, request }) {
     return {
         begin_settings_commit: commits.begin,
         append_settings_commit_chunk: commits.append,
-        finish_settings_commit: args => {
+        finish_settings_commit: async args => {
             const { metadata: { expectedRevision }, text } = commits.finish(args);
-            const current = json('/api/settings/get');
+            const current = await json('/api/settings/get');
             const revision = settingsRevision(current.settings);
             if (expectedRevision != null && (expectedRevision.hash_algorithm !== revision.hash_algorithm
                     || expectedRevision.settings_hash !== revision.settings_hash)) {
@@ -22,8 +22,8 @@ export function createSettingsCommits({ json, request }) {
             // The registry is a delta of complete cards; omitted ids remain stored.
             const personas = { ...personaRecords(JSON.parse(current.settings)), ...personaRecords(payload) };
             payload.power_user = { ...payload.power_user, ...personaProjection(personas) };
-            request('/api/settings/save', JSON.stringify(payload));
-            return { result: 'ok', tauritavern_settings_revision: settingsRevision(json('/api/settings/get').settings), persona_errors: {} };
+            await request('/api/settings/save', JSON.stringify(payload));
+            return { result: 'ok', tauritavern_settings_revision: settingsRevision((await json('/api/settings/get')).settings), persona_errors: {} };
         },
         abort_settings_commit: commits.abort,
     };

@@ -149,3 +149,23 @@ xcuserdata/
 !/default/skills/tt-docs/references/API/WorldInfo.md
 !/default/skills/tt-extensions/SKILL.md
 !/default/skills/tt-troubleshooting/SKILL.md
+
+# Public extension index and bilingual examples.
+!/default/skills/tt-docs/references/API/README.md
+!/docs/API/README.md
+!/docs/images/veridis/draft-en.png
+!/docs/images/veridis/story-en.png
+
+# Local test fixtures.
+/src-tauri/crates/tauritavern/src/presentation/commands/lan_web_commands/http/tests.rs
+/src-tauri/crates/tt-adapter-http/src/lan_web/tests.rs
+/src-tauri/crates/tt-adapter-sync/src/sync/lan/continuity/tests.rs
+!/default/skills/tt-docs/references/ExtensionDEV*.md
+!/default/skills/tt-docs/references/API/*.en.md
+
+!/docs/ExtensionDEV.en.md
+!/docs/API/*.en.md
+!/docs/Changes-1.0.4*.md
+!/docs/Guide*.md
+!/docs/Timings*.md
+!/docs/Rewrite*.md

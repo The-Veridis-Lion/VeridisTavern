@@ -3,10 +3,12 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
 
+use crate::platform::identity::HOST_IDENTITY;
 use tt_adapter_http::github::classify_github_rate_limit;
 use tt_adapter_http::{HttpClientPool, HttpClientProfile, upstream};
+use tt_contracts::host::HostPlatform;
 use tt_domain::errors::DomainError;
-use tt_domain::models::update::{ReleaseInfo, UpdateChannel};
+use tt_domain::models::update::{ReleaseInfo, UpdateChannel, UpdatePackage};
 use tt_ports::repositories::update_repository::UpdateRepository;
 
 const GITHUB_API_LATEST_RELEASE: &str =
@@ -24,6 +26,14 @@ struct GitHubRelease {
     html_url: String,
     prerelease: bool,
     published_at: Option<String>,
+    assets: Vec<GitHubAsset>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitHubAsset {
+    name: String,
+    state: String,
+    browser_download_url: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -103,6 +113,15 @@ impl UpdateRepository for GitHubUpdateRepository {
 
         let version =
             (channel == UpdateChannel::Stable).then(|| parse_version_from_tag(&response.tag_name));
+        let package = version.as_deref().and_then(|version| {
+            select_package(
+                &response,
+                version,
+                HOST_IDENTITY.platform,
+                std::env::consts::ARCH,
+                cfg!(target_abi = "sim"),
+            )
+        });
         let source_revision = if channel == UpdateChannel::Canary {
             Some(
                 self.get_json::<GitHubCommit>(GITHUB_API_CANARY_COMMIT)
@@ -122,8 +141,57 @@ impl UpdateRepository for GitHubUpdateRepository {
             html_url: response.html_url,
             prerelease: response.prerelease,
             published_at: response.published_at.unwrap_or_default(),
+            package,
         })
     }
+}
+
+fn select_package(
+    release: &GitHubRelease,
+    version: &str,
+    platform: HostPlatform,
+    arch: &str,
+    simulator: bool,
+) -> Option<UpdatePackage> {
+    let suffixes: &[&str] = match platform {
+        HostPlatform::Windows => match arch {
+            "x86_64" => &["Windows-x64-Setup.exe"],
+            "aarch64" => &["Windows-arm64-Setup.exe"],
+            _ => &[],
+        },
+        HostPlatform::Macos => match arch {
+            "x86_64" => &["macOS-Universal.dmg", "macOS-x64.dmg"],
+            "aarch64" => &["macOS-Universal.dmg", "macOS-arm64.dmg"],
+            _ => &[],
+        },
+        HostPlatform::Android => match arch {
+            "aarch64" => &["Android-arm64-v8a.apk"],
+            "x86_64" => &["Android-x86_64.apk"],
+            _ => &[],
+        },
+        HostPlatform::Ios if arch == "aarch64" && !simulator => &["iPhone.ipa"],
+        HostPlatform::Ios | HostPlatform::Linux | HostPlatform::Ohos => &[],
+    };
+
+    suffixes.iter().find_map(|suffix| {
+        let name = format!("VeridisTavern-{version}-{suffix}");
+        let expected_url = format!(
+            "https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/{}/{name}",
+            release.tag_name
+        );
+        release
+            .assets
+            .iter()
+            .find(|asset| {
+                asset.name == name
+                    && asset.state == "uploaded"
+                    && asset.browser_download_url == expected_url
+            })
+            .map(|asset| UpdatePackage {
+                name: asset.name.clone(),
+                download_url: asset.browser_download_url.clone(),
+            })
+    })
 }
 
 fn parse_version_from_tag(tag: &str) -> String {
@@ -141,7 +209,9 @@ fn parse_version_from_tag(tag: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_version_from_tag;
+    use super::{GitHubRelease, parse_version_from_tag, select_package};
+    use serde_json::json;
+    use tt_contracts::host::HostPlatform;
 
     #[test]
     fn mobile_auto_branch_suffix_keeps_release_version() {
@@ -149,5 +219,49 @@ mod tests {
             parse_version_from_tag("mobile-auto-v1.4.0-next-2.0.0"),
             "1.4.0"
         );
+    }
+
+    #[test]
+    fn current_release_selects_only_the_installer_for_the_running_app() {
+        use HostPlatform::{Android, Ios, Macos, Windows};
+
+        let names = [
+            "VeridisTavern-1.0.3-Windows-x64-Setup.exe",
+            "VeridisTavern-1.0.3-macOS-Universal.dmg",
+            "VeridisTavern-1.0.3-Android-arm64-v8a.apk",
+            "VeridisTavern-1.0.3-iPhone.ipa",
+            "VeridisTavern-1.0.3-Android-x86_64-debug.apk",
+            "VeridisTavern-1.0.3-Windows-arm64-Setup.exe.sha256",
+        ];
+        let release: GitHubRelease = serde_json::from_value(json!({
+            "tag_name": "v1.0.3",
+            "prerelease": false,
+            "html_url": "https://github.com/The-Veridis-Lion/VeridisTavern/releases/tag/v1.0.3",
+            "assets": names.map(|name| json!({
+                "name": name,
+                "state": "uploaded",
+                "browser_download_url": format!(
+                    "https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.3/{name}"
+                )
+            })),
+        }))
+        .unwrap();
+
+        for (platform, arch, simulator, expected) in [
+            (Windows, "x86_64", false, Some(names[0])),
+            (Windows, "aarch64", false, None),
+            (Macos, "x86_64", false, Some(names[1])),
+            (Macos, "aarch64", false, Some(names[1])),
+            (Android, "aarch64", false, Some(names[2])),
+            (Android, "x86_64", false, None),
+            (Ios, "aarch64", false, Some(names[3])),
+            (Ios, "aarch64", true, None),
+        ] {
+            let package = select_package(&release, "1.0.3", platform, arch, simulator);
+            assert_eq!(
+                package.as_ref().map(|package| package.name.as_str()),
+                expected
+            );
+        }
     }
 }

@@ -9,16 +9,22 @@ export function createChatCommits(backend) {
     const commits = createByteCommits();
     return {
         begin_chat_commit: ({ target, operation }) => {
-            if (target.kind !== 'character' || operation.coldSourceId != null) {
-                throw { Unsupported: 'Web Host supports character chat commits without cold swipe resources' };
+            if (target.kind !== 'character') {
+                throw { Unsupported: 'Web Host supports character chat commits only' };
             }
             return commits.begin({ target, operation });
         },
         append_chat_commit_chunk: commits.append,
-        finish_chat_commit: args => {
+        finish_chat_commit: async args => {
             const { metadata: { target, operation }, text } = commits.finish(args);
             const address = { avatar_url: characterAvatarFileNameFromStem(target.characterId), file_name: target.fileName };
-            const current = readChatRecords(backend, address);
+            // A native LAN writer checks integrity on the computer. Forward
+            // the already serialized JSONL instead of downloading the entire
+            // chat again and parsing/encoding every record for every save.
+            if (operation.kind === 'payload' && backend.commitChatPayload) {
+                return backend.commitChatPayload(address, text, operation.force);
+            }
+            const current = await readChatRecords(backend, address);
             const integrity = current?.[0]?.chat_metadata?.integrity;
             let chat;
             let force = false;
@@ -47,7 +53,7 @@ export function createChatCommits(backend) {
             if (!force && integrity != null && integrity !== chat[0]?.chat_metadata?.integrity) {
                 throw { BadRequest: 'integrity' };
             }
-            request('/api/chats/save', JSON.stringify({ ...address, chat, force }));
+            await request('/api/chats/save', JSON.stringify({ ...address, chat, force }));
         },
         abort_chat_commit: commits.abort,
     };

@@ -56,6 +56,8 @@ import { tokenizers } from './tokenizers.js';
 import { BIAS_CACHE } from './logit-bias.js';
 import { renderTemplateAsync } from './templates.js';
 
+import { resolveDeviceIcon, supportsDeviceIcon } from './tauri/app-icon.js';
+import { lanternPresentation } from './tauri/lantern-palette.js';
 import { countOccurrences, debounce, delay, download, getFileText, getSanitizedFilename, getStringHash, isOdd, isTrueBoolean, onlyUnique, resetScrollHeight, shuffle, sortMoments, stringToRange, timestampToMoment } from './utils.js';
 import { compareCreateDateKeysAscending } from './util/compare-create-date.js';
 import { FILTER_TYPES } from './filters.js';
@@ -75,10 +77,9 @@ import { IMAGE_OVERSWIPE, MEDIA_DISPLAY } from './constants.js';
 import { t } from './i18n.js';
 import { extractDominantColor, generateThemePalette, deriveBackgroundName } from './util/ThemeGenerator.js';
 import { getBackgroundPath, isCustomBackgroundUrl } from './backgrounds.js';
-import { CHAT_LAYOUT_CHANGED_EVENT } from '../tauri/main/services/chat-surface/install.js';
 import { resolveThemeBinding } from './theme-binding-policy.js';
 
-export { CHAT_LAYOUT_CHANGED_EVENT };
+export const CHAT_LAYOUT_CHANGED_EVENT = 'sillytavern:chat-layout-changed';
 
 export const toastPositionClasses = [
     'toast-top-left',
@@ -1056,70 +1057,89 @@ function getRgbColorChannels(color) {
     return { red, green, blue, alpha };
 }
 
-function applyThemeColor(type) {
-    if (type === undefined) {
-        for (const themeColorType of THEME_COLOR_TYPES) {
-            applyThemeColor(themeColorType);
-        }
-        return;
-    }
-
+function applyThemeColor(type, colors) {
     if (type === 'main') {
-        document.documentElement.style.setProperty('--SmartThemeBodyColor', power_user.main_text_color);
-        const color = getRgbColorChannels(power_user.main_text_color);
+        document.documentElement.style.setProperty('--SmartThemeBodyColor', colors.main_text_color);
+        const color = getRgbColorChannels(colors.main_text_color);
         document.documentElement.style.setProperty('--SmartThemeCheckboxBgColorR', color.red);
         document.documentElement.style.setProperty('--SmartThemeCheckboxBgColorG', color.green);
         document.documentElement.style.setProperty('--SmartThemeCheckboxBgColorB', color.blue);
         document.documentElement.style.setProperty('--SmartThemeCheckboxBgColorA', color.alpha);
     }
     if (type === 'italics') {
-        document.documentElement.style.setProperty('--SmartThemeEmColor', power_user.italics_text_color);
+        document.documentElement.style.setProperty('--SmartThemeEmColor', colors.italics_text_color);
     }
     if (type === 'underline') {
-        document.documentElement.style.setProperty('--SmartThemeUnderlineColor', power_user.underline_text_color);
+        document.documentElement.style.setProperty('--SmartThemeUnderlineColor', colors.underline_text_color);
     }
     if (type === 'quote') {
-        document.documentElement.style.setProperty('--SmartThemeQuoteColor', power_user.quote_text_color);
+        document.documentElement.style.setProperty('--SmartThemeQuoteColor', colors.quote_text_color);
     }
     /*     if (type === 'fastUIBG') {
-            document.documentElement.style.setProperty('--SmartThemeFastUIBGColor', power_user.fastui_bg_color);
+            document.documentElement.style.setProperty('--SmartThemeFastUIBGColor', colors.fastui_bg_color);
         } */
     if (type === 'blurTint') {
         let metaThemeColor = document.querySelector('meta[name=theme-color]');
-        document.documentElement.style.setProperty('--SmartThemeBlurTintColor', power_user.blur_tint_color);
-        metaThemeColor.setAttribute('content', power_user.blur_tint_color);
+        document.documentElement.style.setProperty('--SmartThemeBlurTintColor', colors.blur_tint_color);
+        metaThemeColor.setAttribute('content', colors.blur_tint_color);
         applyWindowBackdrop();
     }
     if (type === 'chatTint') {
-        document.documentElement.style.setProperty('--SmartThemeChatTintColor', power_user.chat_tint_color);
+        document.documentElement.style.setProperty('--SmartThemeChatTintColor', colors.chat_tint_color);
     }
     if (type === 'userMesBlurTint') {
-        document.documentElement.style.setProperty('--SmartThemeUserMesBlurTintColor', power_user.user_mes_blur_tint_color);
+        document.documentElement.style.setProperty('--SmartThemeUserMesBlurTintColor', colors.user_mes_blur_tint_color);
     }
     if (type === 'botMesBlurTint') {
-        document.documentElement.style.setProperty('--SmartThemeBotMesBlurTintColor', power_user.bot_mes_blur_tint_color);
+        document.documentElement.style.setProperty('--SmartThemeBotMesBlurTintColor', colors.bot_mes_blur_tint_color);
     }
     if (type === 'shadow') {
-        document.documentElement.style.setProperty('--SmartThemeShadowColor', power_user.shadow_color);
+        document.documentElement.style.setProperty('--SmartThemeShadowColor', colors.shadow_color);
     }
     if (type === 'border') {
-        document.documentElement.style.setProperty('--SmartThemeBorderColor', power_user.border_color);
+        document.documentElement.style.setProperty('--SmartThemeBorderColor', colors.border_color);
     }
+}
+
+function paintTheme() {
+    const colors = lanternPresentation(power_user, getStringHash) ?? power_user;
+    for (const type of THEME_COLOR_TYPES) applyThemeColor(type, colors);
+    let style = document.getElementById('custom-style');
+    if (!style) {
+        style = document.createElement('style');
+        style.id = 'custom-style';
+        document.head.appendChild(style);
+    }
+    const css = colors.custom_css || '';
+    if (style.textContent !== css) style.textContent = css;
+    applyWindowBackdrop();
 }
 
 function applyCustomCSS() {
     $('#customCSS').val(power_user.custom_css);
-    var styleId = 'custom-style';
-    var style = document.getElementById(styleId);
-    if (!style) {
-        style = document.createElement('style');
-        style.setAttribute('type', 'text/css');
-        style.setAttribute('id', styleId);
-        document.head.appendChild(style);
-    }
-    style.innerHTML = power_user.custom_css;
-    applyWindowBackdrop();
+    paintTheme();
     notifyChatLayoutChanged();
+}
+
+function changeThemeColor(type) {
+    // Editing one stock color opts out of the whole device palette.
+    if (power_user.theme === 'Veridis Lantern') paintTheme();
+    else applyThemeColor(type, power_user);
+}
+
+function updateDevicePalette() {
+    if (power_user.theme === 'Veridis Lantern') paintTheme();
+    else applyWindowBackdrop();
+}
+
+let devicePaletteInitialized = false;
+function initDevicePalette() {
+    if (devicePaletteInitialized || !supportsDeviceIcon()) return;
+    devicePaletteInitialized = true;
+    document.addEventListener('veridis-palette-change', updateDevicePalette);
+    void resolveDeviceIcon().catch(error => {
+        if (!error?.Unsupported) console.warn('Cannot read the current app icon.', error);
+    });
 }
 
 function applyBlurStrength() {
@@ -1200,28 +1220,23 @@ function applyTheme(name) {
     }
 
     const themeProperties = [
-        { key: 'main_text_color', selector: '#main-text-color-picker', type: 'main' },
-        { key: 'italics_text_color', selector: '#italics-color-picker', type: 'italics' },
-        { key: 'underline_text_color', selector: '#underline-color-picker', type: 'underline' },
-        { key: 'quote_text_color', selector: '#quote-color-picker', type: 'quote' },
-        { key: 'blur_tint_color', selector: '#blur-tint-color-picker', type: 'blurTint' },
-        { key: 'chat_tint_color', selector: '#chat-tint-color-picker', type: 'chatTint' },
-        { key: 'user_mes_blur_tint_color', selector: '#user-mes-blur-tint-color-picker', type: 'userMesBlurTint' },
-        { key: 'bot_mes_blur_tint_color', selector: '#bot-mes-blur-tint-color-picker', type: 'botMesBlurTint' },
-        { key: 'shadow_color', selector: '#shadow-color-picker', type: 'shadow' },
-        { key: 'border_color', selector: '#border-color-picker', type: 'border' },
+        { key: 'main_text_color', selector: '#main-text-color-picker' },
+        { key: 'italics_text_color', selector: '#italics-color-picker' },
+        { key: 'underline_text_color', selector: '#underline-color-picker' },
+        { key: 'quote_text_color', selector: '#quote-color-picker' },
+        { key: 'blur_tint_color', selector: '#blur-tint-color-picker' },
+        { key: 'chat_tint_color', selector: '#chat-tint-color-picker' },
+        { key: 'user_mes_blur_tint_color', selector: '#user-mes-blur-tint-color-picker' },
+        { key: 'bot_mes_blur_tint_color', selector: '#bot-mes-blur-tint-color-picker' },
+        { key: 'shadow_color', selector: '#shadow-color-picker' },
+        { key: 'border_color', selector: '#border-color-picker' },
         {
             key: 'blur_strength',
             action: () => {
                 applyBlurStrength();
             },
         },
-        {
-            key: 'custom_css',
-            action: () => {
-                applyCustomCSS();
-            },
-        },
+        { key: 'custom_css' },
         {
             key: 'shadow_width',
             action: () => {
@@ -1395,13 +1410,12 @@ function applyTheme(name) {
         },
     ];
 
-    for (const { key, selector, type, action } of themeProperties) {
+    for (const { key, selector, action } of themeProperties) {
         if (theme[key] !== undefined) {
             const oldValue = power_user[key];
             const newValue = theme[key];
             power_user[key] = newValue;
             if (selector) $(selector).attr('color', newValue);
-            if (type) applyThemeColor(type);
             if (action) action(oldValue, newValue);
         } else {
             console.debug(`Empty theme key: ${key}`);
@@ -1470,6 +1484,7 @@ function updateThemeBindingControls() {
 function activateTheme(name) {
     applyTheme(name);
     power_user.theme = name;
+    applyCustomCSS();
     $('#themes').val(name);
     updateThemeBindingControls();
 }
@@ -1645,7 +1660,7 @@ async function showDebugMenu() {
 export function applyPowerUserSettings() {
     switchUiMode();
     applyFontScale('forced');
-    applyThemeColor();
+    initDevicePalette();
     applyChatWidth('forced');
     applyAvatarStyle();
     applyBlurStrength();
@@ -2669,6 +2684,7 @@ async function deleteTheme() {
             applyThemeForCurrentContext();
         } else {
             power_user.theme = '';
+            paintTheme();
             $('#themes').val('');
             updateThemeBindingControls();
         }
@@ -3659,61 +3675,61 @@ jQuery(() => {
 
     $('#main-text-color-picker').on('change', (/** @type {ColorPickerEvent} */ evt) => {
         power_user.main_text_color = evt.detail.rgba;
-        applyThemeColor('main');
+        changeThemeColor('main');
         saveSettingsDebounced();
     });
 
     $('#italics-color-picker').on('change', (/** @type {ColorPickerEvent} */ evt) => {
         power_user.italics_text_color = evt.detail.rgba;
-        applyThemeColor('italics');
+        changeThemeColor('italics');
         saveSettingsDebounced();
     });
 
     $('#underline-color-picker').on('change', (/** @type {ColorPickerEvent} */ evt) => {
         power_user.underline_text_color = evt.detail.rgba;
-        applyThemeColor('underline');
+        changeThemeColor('underline');
         saveSettingsDebounced();
     });
 
     $('#quote-color-picker').on('change', (/** @type {ColorPickerEvent} */ evt) => {
         power_user.quote_text_color = evt.detail.rgba;
-        applyThemeColor('quote');
+        changeThemeColor('quote');
         saveSettingsDebounced();
     });
 
     $('#blur-tint-color-picker').on('change', (/** @type {ColorPickerEvent} */ evt) => {
         power_user.blur_tint_color = evt.detail.rgba;
-        applyThemeColor('blurTint');
+        changeThemeColor('blurTint');
         saveSettingsDebounced();
     });
 
     $('#chat-tint-color-picker').on('change', (/** @type {ColorPickerEvent} */ evt) => {
         power_user.chat_tint_color = evt.detail.rgba;
-        applyThemeColor('chatTint');
+        changeThemeColor('chatTint');
         saveSettingsDebounced();
     });
 
     $('#user-mes-blur-tint-color-picker').on('change', (/** @type {ColorPickerEvent} */ evt) => {
         power_user.user_mes_blur_tint_color = evt.detail.rgba;
-        applyThemeColor('userMesBlurTint');
+        changeThemeColor('userMesBlurTint');
         saveSettingsDebounced();
     });
 
     $('#bot-mes-blur-tint-color-picker').on('change', (/** @type {ColorPickerEvent} */ evt) => {
         power_user.bot_mes_blur_tint_color = evt.detail.rgba;
-        applyThemeColor('botMesBlurTint');
+        changeThemeColor('botMesBlurTint');
         saveSettingsDebounced();
     });
 
     $('#shadow-color-picker').on('change', (/** @type {ColorPickerEvent} */ evt) => {
         power_user.shadow_color = evt.detail.rgba;
-        applyThemeColor('shadow');
+        changeThemeColor('shadow');
         saveSettingsDebounced();
     });
 
     $('#border-color-picker').on('change', (/** @type {ColorPickerEvent} */ evt) => {
         power_user.border_color = evt.detail.rgba;
-        applyThemeColor('border');
+        changeThemeColor('border');
         saveSettingsDebounced();
     });
 

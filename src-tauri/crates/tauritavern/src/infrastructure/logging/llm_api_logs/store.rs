@@ -26,6 +26,17 @@ pub struct LlmApiLogStore {
 }
 
 impl LlmApiLogStore {
+    #[cfg(test)]
+    pub(crate) fn fixture(log_root: PathBuf) -> Self {
+        Self {
+            publish_entry: Box::new(|_| {}),
+            log_root,
+            next_id: AtomicU64::new(1),
+            stream_enabled: AtomicBool::new(false),
+            keep: AtomicU64::new(DEFAULT_KEEP as u64),
+            index: Mutex::new(VecDeque::new()),
+        }
+    }
     pub fn new<R: Runtime>(app_handle: AppHandle<R>, log_root: PathBuf) -> Self {
         let mut index = VecDeque::new();
         let mut next_id = 1_u64;

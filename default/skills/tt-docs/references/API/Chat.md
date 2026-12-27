@@ -1,5 +1,7 @@
 # `window.__TAURITAVERN__.api.chat` — API 参考
 
+**简体中文** · [English](Chat.en.md)
+
 ## 0. 快速上手
 
 ```js

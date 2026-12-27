@@ -1,16 +1,23 @@
 import { invoke } from '../../../tauri-bridge.js';
+import { beginChatWork, notifyChatActivity } from '../../chat-activity.js';
 import { extractErrorText } from '../../util/command-error-utils.js';
 import { textFragmentsToByteChunks } from '../../../tauri/main/kernel/utf8.js';
 import { commitBytes } from '../../../tauri/main/services/files/byte-commit.js';
 import { serializeChatPayload } from './jsonl.js';
-import { coldSourceForPayload } from './cold-swipes.js';
 
 const INTEGRITY = 'integrity';
 
 // Captured once for every chunk and the final write, including metadata.
 let activeWriter = null;
-export function setChatWriter(writer) {
-    activeWriter = writer;
+let remoteOwner = false;
+export function setChatWriter(writer, { remote = false } = {}) {
+    activeWriter = remote ? null : writer;
+    remoteOwner = remote && writer !== null;
+    notifyChatActivity();
+}
+
+export function hasChatWriter() {
+    return activeWriter !== null || remoteOwner;
 }
 
 /**
@@ -60,10 +67,9 @@ function serializeJson(value) {
 
 export async function commitChatPayload({ target, payload, force, commitReason }) {
     const fragments = serializeChatPayload(payload);
-    const coldSourceId = coldSourceForPayload(payload);
     return commitChatFragments({
         target,
-        operation: { kind: 'payload', force, ...(coldSourceId === undefined ? {} : { coldSourceId }) },
+        operation: { kind: 'payload', force },
         fragments,
         commitReason,
     });
@@ -73,6 +79,7 @@ export async function commitChatPayload({ target, payload, force, commitReason }
 async function commitChatFragments({ target, operation, fragments, commitReason }) {
     const writer = activeWriter;
     const options = writer ? { headers: { 'x-vt-writer': writer } } : undefined;
+    const finish = beginChatWork();
     await commitBytes({
         begin: () => invokeChatCommit('begin_chat_commit', { target, operation }, options),
         frames: maxChunkBytes => textFragmentsToByteChunks(fragments, maxChunkBytes),
@@ -84,5 +91,5 @@ async function commitChatFragments({ target, operation, fragments, commitReason 
             commitReason,
         }, options),
         abort: sessionId => invokeChatCommit('abort_chat_commit', { sessionId }),
-    });
+    }).finally(finish);
 }

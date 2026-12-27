@@ -6,7 +6,7 @@ import { power_user } from './power-user.js';
 import { isMobile } from './RossAscends-mods.js';
 import { getTokenCountAsync } from './tokenizers.js';
 import { addLongPressEvent, clamp, copyText, timestampToMoment, uuidv4 } from './utils.js';
-import { chat, deleteSwipe, ensureSwipes, hydrateChatMessageSwipes, isMessageSwipeable, isSwipingAllowed, swipe, syncMesToSwipe } from '/script.js';
+import { chat, deleteSwipe, ensureSwipes, isMessageSwipeable, isSwipingAllowed, swipe, syncMesToSwipe } from '/script.js';
 import { keepFocus, setAriaRelation } from './dom-handlers.js';
 
 /**
@@ -57,8 +57,6 @@ async function openSwipePicker(messageId) {
         toastr.info(t`This message has no alternate swipes yet.`, t`Jump to Swipe`);
         return;
     }
-
-    if (!await hydrateChatMessageSwipes(messageId)) return;
 
     const canJumpToSwipe = canJumpToSwipeForMessage(messageId);
     const swipeKeys = message.swipes.map(() => uuidv4());

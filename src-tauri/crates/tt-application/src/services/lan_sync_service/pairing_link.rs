@@ -6,77 +6,6 @@ use url::Url;
 use tt_domain::errors::DomainError;
 use tt_domain::models::lan_sync::LanPairTarget;
 
-pub(super) fn build_pair_uri(
-    base_url: &str,
-    device_id: &DeviceId,
-    spki_sha256: &str,
-) -> Result<String, DomainError> {
-    validate_https_base_url(base_url)?;
-
-    let mut uri = Url::parse("tauritavern://lan-sync/pair")
-        .map_err(|error| DomainError::InternalError(error.to_string()))?;
-
-    uri.query_pairs_mut()
-        .append_pair("v", "2")
-        .append_pair("url", base_url)
-        .append_pair("device_id", device_id.as_str())
-        .append_pair("spki", spki_sha256);
-
-    Ok(uri.to_string())
-}
-
-pub(super) struct ParsedPairUri {
-    pub base_url: String,
-    pub device_id: Option<DeviceId>,
-    pub spki_sha256: String,
-}
-
-pub(super) fn parse_pair_uri(pair_uri: &str) -> Result<ParsedPairUri, DomainError> {
-    let uri = Url::parse(pair_uri).map_err(|error| DomainError::InvalidData(error.to_string()))?;
-    if uri.scheme() != "tauritavern" || uri.host_str() != Some("lan-sync") || uri.path() != "/pair"
-    {
-        return Err(DomainError::InvalidData(
-            "Pair URI is not a LAN Sync pairing link".to_string(),
-        ));
-    }
-
-    let version = uri
-        .query_pairs()
-        .find_map(|(key, value)| (key == "v").then(|| value.to_string()));
-    if version.as_deref() != Some("2") {
-        return Err(DomainError::InvalidData(
-            "LAN Sync Pair URI must be v=2".to_string(),
-        ));
-    }
-
-    parse_lan_pair_uri_payload(&uri)
-}
-
-fn parse_lan_pair_uri_payload(uri: &Url) -> Result<ParsedPairUri, DomainError> {
-    let mut base_url = None;
-    let mut device_id = None;
-    let mut spki_sha256 = None;
-    for (key, value) in uri.query_pairs() {
-        match key.as_ref() {
-            "url" => base_url = Some(value.to_string()),
-            "device_id" => device_id = Some(parse_device_id(&value)?),
-            "spki" => spki_sha256 = Some(value.to_string()),
-            _ => {}
-        }
-    }
-
-    let base_url = base_url.ok_or_else(|| DomainError::InvalidData("Missing url".to_string()))?;
-    validate_https_base_url(&base_url)?;
-
-    Ok(ParsedPairUri {
-        base_url,
-        device_id,
-        spki_sha256: spki_sha256
-            .filter(|value| !value.trim().is_empty())
-            .ok_or_else(|| DomainError::InvalidData("Missing spki".to_string()))?,
-    })
-}
-
 pub(super) fn validate_https_base_url(value: &str) -> Result<(), DomainError> {
     let parsed = Url::parse(value).map_err(|error| DomainError::InvalidData(error.to_string()))?;
     if parsed.scheme() != "https" {
@@ -186,32 +115,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pair_uri_round_trips_required_fields() {
-        let id = parse_device_id("550e8400-e29b-41d4-a716-446655440000").unwrap();
-        let uri = build_pair_uri("https://127.0.0.1:50000", &id, "spki").expect("build pair uri");
-
-        let parsed = parse_pair_uri(&uri).expect("parse pair uri");
-
-        assert_eq!(parsed.base_url, "https://127.0.0.1:50000");
-        assert_eq!(parsed.device_id, Some(id));
-        assert_eq!(parsed.spki_sha256, "spki");
-    }
-
-    #[test]
-    fn pair_uri_rejects_http_base_url() {
-        assert!(matches!(
-            build_pair_uri(
-                "http://127.0.0.1:50000",
-                &parse_device_id("550e8400-e29b-41d4-a716-446655440000").unwrap(),
-                "spki"
-            ),
-            Err(DomainError::InvalidData(_))
-        ));
-    }
-
-    #[test]
     fn base_url_rejects_non_origin_values() {
         for value in [
+            "http://127.0.0.1:50000",
             "https://127.0.0.1:50000/path",
             "https://127.0.0.1:50000?x=1",
             "https://127.0.0.1:50000#fragment",
@@ -222,16 +128,6 @@ mod tests {
                 Err(DomainError::InvalidData(_))
             ));
         }
-    }
-
-    #[test]
-    fn pair_uri_rejects_legacy_version() {
-        assert!(matches!(
-            parse_pair_uri(
-                "tauritavern://lan-sync/pair?v=1&addr=http%3A%2F%2F127.0.0.1%3A50000&pair_code=x"
-            ),
-            Err(DomainError::InvalidData(_))
-        ));
     }
 
     #[test]
@@ -247,15 +143,5 @@ mod tests {
             decode_device_pubkey_b64url(&short),
             Err(DomainError::InvalidData(_))
         ));
-    }
-
-    #[test]
-    fn pair_uri_accepts_an_address_without_device_id() {
-        let parsed = parse_pair_uri(
-            "tauritavern://lan-sync/pair?v=2&url=https%3A%2F%2F127.0.0.1%3A50000&spki=pin",
-        )
-        .expect("address-only pairing link");
-        assert_eq!(parsed.device_id, None);
-        assert_eq!(parsed.base_url, "https://127.0.0.1:50000");
     }
 }

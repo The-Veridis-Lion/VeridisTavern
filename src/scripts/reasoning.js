@@ -1,7 +1,8 @@
 import {
     moment,
 } from '../lib.js';
-import { chat, closeMessageEditor, createStreamingMessageFormatter, event_types, eventSource, getChatScrollTop, main_api, messageFormatting, offsetChatScrollTop, saveChatConditional, saveChatDebounced, saveSettingsDebounced, setChatScrollTop, substituteParams, syncChatSurfaceProjectionHold, syncMesToSwipe, updateMessageBlock } from '../script.js';
+import { notifyChatActivity } from './chat-activity.js';
+import { chat, closeMessageEditor, createStreamingMessageFormatter, event_types, eventSource, getChatScrollTop, main_api, messageFormatting, offsetChatScrollTop, saveChatConditional, saveChatDebounced, saveSettingsDebounced, setChatScrollTop, substituteParams, syncMesToSwipe, updateMessageBlock } from '../script.js';
 import { getRegexedString, regex_placement } from './extensions/regex/engine.js';
 import { getCurrentLocale, t, translate } from './i18n.js';
 import { macros, MacroCategory } from './macros/macro-system.js';
@@ -1307,7 +1308,7 @@ function setReasoningEventHandlers() {
         textarea.setAttribute('aria-describedby', messageBlock.closest('.mes').attr('aria-labelledby'));
         textarea.value = reasoning;
         $(textarea).insertBefore(reasoningBlock);
-        syncChatSurfaceProjectionHold();
+        notifyChatActivity();
 
         if (!CSS.supports('field-sizing', 'content')) {
             const resetHeight = function () {
@@ -1355,7 +1356,7 @@ function setReasoningEventHandlers() {
         let newReasoning = String(textarea.val());
         newReasoning = substituteParams(newReasoning);
         textarea.remove();
-        syncChatSurfaceProjectionHold();
+        notifyChatActivity();
         if (newReasoning === message.extra.reasoning) {
             updateReasoningUI(messageBlock);
             restoreReasoningEditFocus(details, ownedFocus);
@@ -1382,7 +1383,7 @@ function setReasoningEventHandlers() {
         const ownedFocus = details.contains(document.activeElement);
         const textarea = messageBlock.find('.reasoning_edit_textarea');
         textarea.remove();
-        syncChatSurfaceProjectionHold();
+        notifyChatActivity();
 
         updateReasoningUI(messageBlock);
         restoreReasoningEditFocus(details, ownedFocus);

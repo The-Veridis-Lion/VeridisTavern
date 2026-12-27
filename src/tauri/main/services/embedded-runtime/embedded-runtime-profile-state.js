@@ -74,19 +74,9 @@ export function readLegacyEmbeddedRuntimeProfileName() {
 }
 
 export function getEmbeddedRuntimeBootstrapProfileName() {
-    if (cachedBootstrapProfileName !== null) {
-        return cachedBootstrapProfileName;
-    }
-
-    const stored = readStoredEmbeddedRuntimeProfileName();
-    if (stored !== null) {
-        cachedBootstrapProfileName = stored;
-        return stored;
-    }
-
-    const legacy = readLegacyEmbeddedRuntimeProfileName();
-    cachedBootstrapProfileName = legacy ?? EMBEDDED_RUNTIME_PROFILE_AUTO;
-    return cachedBootstrapProfileName;
+    // This decision precedes the asynchronous settings read. A stale "off"
+    // mirror must not skip adapter registration for the entire first launch.
+    return cachedBootstrapProfileName ?? setEmbeddedRuntimeBootstrapProfileName(EMBEDDED_RUNTIME_PROFILE_AUTO);
 }
 
 /**
@@ -94,8 +84,11 @@ export function getEmbeddedRuntimeBootstrapProfileName() {
  * @returns {EmbeddedRuntimeProfileName}
  */
 export function setEmbeddedRuntimeBootstrapProfileName(profileName) {
-    const normalized = normalizeEmbeddedRuntimeProfileName(profileName);
-    globalThis.localStorage?.setItem(EMBEDDED_RUNTIME_PROFILE_STORAGE_KEY, normalized);
+    const normalized = resolveEffectiveEmbeddedRuntimeProfileName(profileName);
+    if (readStorageValue(EMBEDDED_RUNTIME_PROFILE_STORAGE_KEY) !== normalized) {
+        globalThis.localStorage?.setItem(EMBEDDED_RUNTIME_PROFILE_STORAGE_KEY, normalized);
+    }
+    clearLegacyEmbeddedRuntimeProfileName();
     cachedBootstrapProfileName = normalized;
     return normalized;
 }
@@ -109,17 +102,8 @@ export function clearLegacyEmbeddedRuntimeProfileName() {
  * @returns {EmbeddedRuntimeProfileName}
  */
 export function resolveEffectiveEmbeddedRuntimeProfileName(profileName) {
-    const normalized = normalizeEmbeddedRuntimeProfileName(profileName);
-    if (normalized !== EMBEDDED_RUNTIME_PROFILE_AUTO) {
-        return normalized;
-    }
-
-    const stored = readStoredEmbeddedRuntimeProfileName();
-    if (stored !== null) {
-        return normalized;
-    }
-
-    return readLegacyEmbeddedRuntimeProfileName() ?? normalized;
+    normalizeEmbeddedRuntimeProfileName(profileName);
+    return EMBEDDED_RUNTIME_PROFILE_AUTO;
 }
 
 export function isEmbeddedRuntimeTakeoverDisabled() {

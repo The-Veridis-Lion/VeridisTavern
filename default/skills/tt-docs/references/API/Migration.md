@@ -1,5 +1,7 @@
 # 从 SillyTavern 迁移前端扩展
 
+**简体中文** · [English](Migration.en.md)
+
 修改消息后用 `await SillyTavern.getContext().saveChat()` 保存。扩展设置可以按会话或全部聊天分别存储。
 
 ## 第 1 步：初始化 API

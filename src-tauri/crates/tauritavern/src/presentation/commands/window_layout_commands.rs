@@ -41,10 +41,21 @@ pub async fn set_window_backdrop(
         .map_err(Into::into)
 }
 
+#[cfg(any(windows, target_os = "macos", target_os = "ios", target_os = "android"))]
+#[tauri::command]
+pub async fn app_icon(app: AppHandle, name: Option<String>) -> Result<String, CommandError> {
+    #[cfg(target_os = "android")]
+    use crate::platform::android_app_icon as icons;
+    #[cfg(any(windows, target_os = "macos"))]
+    use crate::platform::desktop_app_icon as icons;
+    #[cfg(target_os = "ios")]
+    use crate::platform::ios_app_icon as icons;
+
+    icons::resolve(&app, name).await.map_err(Into::into)
+}
+
 #[cfg(target_os = "ios")]
 #[tauri::command]
 pub async fn ios_app_icon(app: AppHandle, name: Option<String>) -> Result<String, CommandError> {
-    crate::platform::ios_app_icon::resolve(&app, name)
-        .await
-        .map_err(Into::into)
+    app_icon(app, name).await
 }

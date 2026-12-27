@@ -11,12 +11,14 @@ mod composition;
 mod contract_tests;
 pub mod dev_observability;
 pub(crate) mod host;
+mod lan_server;
 mod safe_mode;
 mod startup_profile;
 mod state;
 
 pub(crate) use backend_readiness::BackendReadiness;
 pub(crate) use composition::HostEnvironment;
+pub(crate) use lan_server::LanServer;
 pub(crate) use safe_mode::SafeMode;
 pub(crate) use startup_profile::StartupProfile;
 pub(crate) use state::AppServices;
@@ -45,6 +47,15 @@ pub fn spawn_initialization(
                 tauri::async_runtime::spawn(async move {
                     sync_automation_service.run(sync_automation_cancel).await;
                 });
+
+                if state.ios_policy.capabilities.sync.lan {
+                    let lan = state.services.lan.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(error) = lan.continuity_status().await {
+                            tracing::warn!("Failed to restore LAN continuity: {error}");
+                        }
+                    });
+                }
 
                 let agent_run_retention_automation_service = state
                     .services

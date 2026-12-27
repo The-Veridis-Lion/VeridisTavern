@@ -152,13 +152,20 @@ fn render(
         length(position[0], area[0] - size[0])?,
         length(position[1], area[1] - size[1])?,
     ];
+    let hue = wallpaper.hue_degrees.map(hue_rotation);
     let mut strips = Vec::new();
     for (edge, x, y, width, height) in rects {
         if width == 0 || height == 0 {
             continue;
         }
-        let (strip, average) =
-            paint_strip(&image, (x, y, width, height), window.scale, size, origin);
+        let (strip, average) = paint_strip(
+            &image,
+            (x, y, width, height),
+            window.scale,
+            size,
+            origin,
+            hue.as_ref(),
+        );
         let mut png = Cursor::new(Vec::new());
         strip
             .write_to(&mut png, ImageFormat::Png)
@@ -203,12 +210,25 @@ impl GenericImageView for PremultipliedImage<'_> {
     }
 }
 
+// CSS hue-rotate() uses the Filter Effects sRGB matrix. Compute it once
+// per wallpaper and transform only the samples needed for the system bars.
+fn hue_rotation(degrees: f32) -> [[f32; 3]; 3] {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let [r, g, b] = [0.213, 0.715, 0.072].map(|luma| luma * (1.0 - cos));
+    [
+        [r + cos - 0.213 * sin, g - 0.715 * sin, b + 0.928 * sin],
+        [r + 0.143 * sin, g + cos + 0.140 * sin, b - 0.283 * sin],
+        [r - 0.787 * sin, g + 0.715 * sin, b + cos + 0.072 * sin],
+    ]
+}
+
 fn paint_strip(
     image: &DynamicImage,
     rect: (u32, u32, u32, u32),
     scale: f64,
     size: [f64; 2],
     origin: [f64; 2],
+    hue: Option<&[[f32; 3]; 3]>,
 ) -> (RgbaImage, [f32; 4]) {
     let (x, y, width, height) = rect;
     let intrinsic = [image.width() as f64, image.height() as f64];
@@ -229,6 +249,12 @@ fn paint_strip(
         let Rgba([r, g, b, alpha]) =
             image::imageops::interpolate_bilinear(&samples, sx as f32, sy as f32)
                 .expect("sample is inside the decoded image");
+        let [r, g, b] = match hue {
+            Some(matrix) => {
+                matrix.map(|[cr, cg, cb]| (cr * r + cg * g + cb * b).clamp(0.0, 255.0 * alpha))
+            }
+            None => [r, g, b],
+        };
         for (total, value) in sum.iter_mut().zip([r, g, b, alpha]) {
             *total += f64::from(value);
         }
@@ -309,7 +335,7 @@ mod tests {
                 Rgba([0, 80, 0, 255])
             }
         }));
-        let (strip, average) = paint_strip(&image, (0, 0, 5, 1), 1.0, [2.0, 1.0], [1.0, 0.0]);
+        let (strip, average) = paint_strip(&image, (0, 0, 5, 1), 1.0, [2.0, 1.0], [1.0, 0.0], None);
         assert_eq!(
             strip.into_raw(),
             [
@@ -333,8 +359,28 @@ mod tests {
                 Rgba([0, 255, 0, 0])
             }
         }));
-        let (middle, _) = paint_strip(&edge, (1, 0, 1, 1), 1.0, [3.0, 1.0], [0.0, 0.0]);
+        let (middle, _) = paint_strip(&edge, (1, 0, 1, 1), 1.0, [3.0, 1.0], [0.0, 0.0], None);
         assert_eq!(middle.get_pixel(0, 0), &Rgba([255, 0, 0, 128]));
+    }
+
+    #[test]
+    fn wallpaper_hue_preserves_opacity_and_tints_the_bar_average() {
+        let image = DynamicImage::ImageRgba8(RgbaImage::from_pixel(1, 1, Rgba([200, 20, 30, 128])));
+        for (degrees, expected) in [(180.0, [0, 98, 88, 128]), (-65.0, [145, 22, 175, 128])] {
+            let (strip, average) = paint_strip(
+                &image,
+                (0, 0, 1, 1),
+                1.0,
+                [1.0, 1.0],
+                [0.0, 0.0],
+                Some(&hue_rotation(degrees)),
+            );
+            assert_eq!(strip.get_pixel(0, 0), &Rgba(expected));
+            assert!((average[3] - 128.0 / 255.0).abs() < 1e-6);
+            for (actual, channel) in average[..3].iter().zip(expected) {
+                assert!((actual - f32::from(channel) / 255.0 * average[3]).abs() <= 0.5 / 255.0);
+            }
+        }
     }
 
     #[test]

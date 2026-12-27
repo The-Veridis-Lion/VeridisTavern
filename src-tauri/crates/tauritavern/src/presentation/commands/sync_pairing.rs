@@ -8,6 +8,7 @@ pub(super) enum PairingPeer<'a> {
     LanDevice {
         name: Option<&'a str>,
         host: &'a str,
+        uses_code: bool,
     },
     SyncServer {
         origin: &'a str,
@@ -34,9 +35,22 @@ pub(super) async fn ask_pairing_consent(
     peer: PairingPeer<'_>,
 ) -> Result<bool, DomainError> {
     let (subject, copy) = match peer {
-        PairingPeer::LanDevice { name, host } => (
+        PairingPeer::LanDevice {
+            name,
+            host,
+            uses_code,
+        } => (
             name.map_or_else(|| host.to_string(), |name| format!("{name} ({host})")),
-            localized(locale, &LAN_ZH_HANS, &LAN_ZH_HANT, &LAN_EN),
+            if uses_code {
+                localized(locale, &LAN_ZH_HANS, &LAN_ZH_HANT, &LAN_EN)
+            } else {
+                localized(
+                    locale,
+                    &MANUAL_LAN_ZH_HANS,
+                    &MANUAL_LAN_ZH_HANT,
+                    &MANUAL_LAN_EN,
+                )
+            },
         ),
         PairingPeer::SyncServer { origin } => (
             origin.to_string(),
@@ -71,6 +85,21 @@ static LAN_EN: ConsentCopy = ConsentCopy {
     http_warning: None,
     confirm: "Allow Pairing",
     cancel: "Cancel",
+};
+
+static MANUAL_LAN_ZH_HANS: ConsentCopy = ConsentCopy {
+    warning: "未使用验证码。只在你刚发起手动配对时同意。配对后，在本机接收服务开启时，它可以读取本机数据，包括 API 密钥。",
+    ..LAN_ZH_HANS
+};
+
+static MANUAL_LAN_ZH_HANT: ConsentCopy = ConsentCopy {
+    warning: "未使用驗證碼。只在你剛發起手動配對時同意。配對後，在本機接收服務開啟時，它可以讀取本機資料，包括 API 金鑰。",
+    ..LAN_ZH_HANT
+};
+
+static MANUAL_LAN_EN: ConsentCopy = ConsentCopy {
+    warning: "No verification code was used. Allow this only if you just started manual pairing with this device. Once paired, it can read this device's data, including API keys, while the receiver is on.",
+    ..LAN_EN
 };
 
 static SERVER_ZH_HANS: ConsentCopy = ConsentCopy {

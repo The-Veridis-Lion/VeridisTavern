@@ -270,6 +270,7 @@ pub(super) async fn build(
         repositories.user_directory_repository.clone(),
     ));
     let data_change_reconciler = Arc::new(adapters::ServiceCacheReconciler {
+        continuity_events: environment.continuity_events.clone(),
         character_service: character_service.clone(),
         chat_service: chat_service.clone(),
         group_chat_service: group_chat_service.clone(),
@@ -345,7 +346,7 @@ pub(super) async fn build(
         translate_service,
         tts_service,
         world_info_service,
-        lan_sync_service: sync_services.lan_sync_service,
+        lan: sync_services.lan,
         tt_sync_service: sync_services.tt_sync_service,
         sync_automation_service: sync_services.sync_automation_service,
         data_archive_service,

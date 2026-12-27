@@ -3,7 +3,6 @@ use super::*;
 #[derive(Default)]
 struct RecordingHost {
     snapshots: Mutex<Vec<Vec<LanDiscoveredDevice>>>,
-    changed: tokio::sync::Notify,
 }
 
 #[async_trait]
@@ -14,7 +13,6 @@ impl LanDiscoveryHost for RecordingHost {
 
     fn publish_changed(&self, devices: Vec<LanDiscoveredDevice>) {
         self.snapshots.lock().unwrap().push(devices);
-        self.changed.notify_one();
     }
 }
 
@@ -32,7 +30,7 @@ fn announcement(name: &str) -> LanDiscoveryAnnouncement {
 fn discovery_preserves_unicode_names_and_remaining_interfaces_when_a_service_disappears() {
     let host = Arc::new(RecordingHost::default());
     let discovery = LanPeerDiscovery::new(host.clone());
-    let inner = Arc::downgrade(&discovery.inner);
+    let scan = Scan::new(None);
     let original = announcement(&"🦀".repeat(64));
     let mut txt = txt_properties(&original)
         .into_iter()
@@ -44,29 +42,37 @@ fn discovery_preserves_unicode_names_and_remaining_interfaces_when_a_service_dis
 
     let first = vec!["192.168.1.10".parse().unwrap()];
     let second = vec!["192.168.1.20".parse().unwrap()];
-    update_peer(&inner, "wifi", Some((device.clone(), first.clone())));
-    update_peer(&inner, "wifi", Some((device.clone(), first)));
+    scan.update("wifi", Some((device.clone(), first.clone())));
+    scan.update("wifi", Some((device.clone(), first)));
+    discovery.inner.publish(scan.snapshot());
+    discovery.inner.publish(scan.snapshot());
     assert_eq!(host.snapshots.lock().unwrap().len(), 1);
-    update_peer(&inner, "ethernet", Some((device.clone(), second.clone())));
+    scan.update("ethernet", Some((device.clone(), second.clone())));
+    discovery.inner.publish(scan.snapshot());
+    assert!(discovery.paired_urls(&device.device_id, "wrong").is_empty());
     assert_eq!(
-        discovery.candidate_urls(&device.device_id),
+        discovery.paired_urls(&device.device_id, &device.spki_sha256),
         ["https://192.168.1.10:56000", "https://192.168.1.20:56000",]
     );
 
     let mut renamed = device.clone();
     renamed.device_name = "新设备名".to_string();
     renamed.platform = Some("ios".to_string());
-    update_peer(&inner, "ethernet", Some((renamed, second)));
-    let snapshot = discovery.snapshot();
+    scan.update("ethernet", Some((renamed, second)));
+    let snapshot = scan.snapshot();
     assert_eq!(snapshot.len(), 1);
     assert_eq!(snapshot[0].device_name, "新设备名");
     assert_eq!(snapshot[0].platform.as_deref(), Some("ios"));
-    update_peer(&inner, "wifi", None);
+    scan.update("wifi", None);
+    discovery.inner.publish(scan.snapshot());
     assert_eq!(
         discovery.candidate_urls(&device.device_id),
         ["https://192.168.1.20:56000"]
     );
-    update_peer(&inner, "ethernet", None);
+    scan.update("ethernet", None);
+    assert!(scan.snapshot().is_empty());
+    // A new query must expire devices that disappeared without a goodbye.
+    discovery.inner.publish(Scan::new(None).snapshot());
     assert!(discovery.snapshot().is_empty());
 }
 
@@ -74,91 +80,92 @@ fn discovery_preserves_unicode_names_and_remaining_interfaces_when_a_service_dis
 #[path = "mdns.rs"]
 mod mdns;
 
-#[cfg(target_os = "macos")]
-async fn wait_for_device(
-    discovery: &LanPeerDiscovery,
-    host: &RecordingHost,
-    id: &DeviceId,
-    name: Option<&str>,
-) {
-    tokio::time::timeout(Duration::from_secs(8), async {
-        loop {
-            let changed = host.changed.notified();
-            let devices = discovery.snapshot();
-            let device = devices.iter().find(|device| &device.device_id == id);
-            if match name {
-                Some(name) => device.is_some_and(|device| device.device_name == name),
-                None => device.is_none(),
-            } {
-                break;
-            }
-            changed.await;
-        }
-    })
-    .await
-    .expect("device discovery update");
+#[test]
+fn a_conflicting_advertisement_cannot_inject_an_address_into_a_trusted_peer() {
+    let scan = Scan::new(None);
+    let trusted = announcement("Desktop");
+    let mut other = trusted.clone();
+    other.spki_sha256 = "b".repeat(43);
+    scan.update(
+        "other",
+        Some((other, vec!["192.168.1.42".parse().unwrap()])),
+    );
+    scan.update(
+        "desktop",
+        Some((trusted.clone(), vec!["192.168.1.10".parse().unwrap()])),
+    );
+    let discovery = LanPeerDiscovery::new(Arc::new(RecordingHost::default()));
+    discovery.inner.publish(scan.snapshot());
+    assert_eq!(
+        discovery.paired_urls(&trusted.device_id, &trusted.spki_sha256),
+        ["https://192.168.1.10:56000"]
+    );
 }
 
 #[cfg(target_os = "macos")]
 #[tokio::test]
 #[ignore = "requires access to local multicast networking"]
 async fn system_bonjour_and_portable_mdns_discover_rename_and_remove_each_other() {
-    let apple_host = Arc::new(RecordingHost::default());
-    let portable_host = Arc::new(RecordingHost::default());
-    let apple = LanPeerDiscovery::new(apple_host.clone());
-    let portable = LanPeerDiscovery::new(portable_host.clone());
+    let apple = LanPeerDiscovery::new(Arc::new(RecordingHost::default()));
     let apple_device = announcement("Apple discovery test");
     let mut portable_device = announcement("Portable discovery test");
-    let (mut backend, receiver) = mdns::start(Arc::downgrade(&portable.inner)).unwrap();
-
+    let mut portable = mdns::start().unwrap();
     apple.set_local_device(apple_device.clone()).await.unwrap();
-    backend.announce(&portable_device).await.unwrap();
-    wait_for_device(
-        &apple,
-        &apple_host,
-        &portable_device.device_id,
-        Some(&portable_device.device_name),
-    )
-    .await;
-    wait_for_device(
-        &portable,
-        &portable_host,
-        &apple_device.device_id,
-        Some(&apple_device.device_name),
-    )
-    .await;
-
-    portable_device.device_name = "🦀".repeat(64);
-    backend.announce(&portable_device).await.unwrap();
-    wait_for_device(
-        &apple,
-        &apple_host,
-        &portable_device.device_id,
-        Some(&portable_device.device_name),
-    )
-    .await;
-    apple.set_device_name("已改名的 Apple 设备").await.unwrap();
-    wait_for_device(
-        &portable,
-        &portable_host,
-        &apple_device.device_id,
-        Some("已改名的 Apple 设备"),
-    )
-    .await;
+    portable.announce(&portable_device).await.unwrap();
+    for (apple_name, portable_name) in [
+        (
+            apple_device.device_name.clone(),
+            portable_device.device_name.clone(),
+        ),
+        ("已改名的 Apple 设备".into(), "🦀".repeat(64)),
+    ] {
+        apple.set_device_name(&apple_name).await.unwrap();
+        portable_device.device_name = portable_name.clone();
+        portable.announce(&portable_device).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let scan = Scan::new(Some(portable_device.device_id.clone()));
+                let (nearby, ()) =
+                    tokio::try_join!(apple.discover_devices(), portable.browse(&scan)).unwrap();
+                if nearby.iter().any(|d| {
+                    d.device_id == portable_device.device_id && d.device_name == portable_name
+                }) && scan
+                    .snapshot()
+                    .iter()
+                    .any(|d| d.device_id == apple_device.device_id && d.device_name == apple_name)
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("device discovery update");
+    }
     apple.stop().await.unwrap();
-    wait_for_device(&portable, &portable_host, &apple_device.device_id, None).await;
-
-    apple.discover_devices().await.unwrap();
-    wait_for_device(
-        &apple,
-        &apple_host,
-        &portable_device.device_id,
-        Some(&portable_device.device_name),
-    )
-    .await;
-    receiver.abort();
-    let _ = receiver.await;
-    backend.stop().await.unwrap();
-    wait_for_device(&apple, &apple_host, &portable_device.device_id, None).await;
+    let scan = Scan::new(Some(portable_device.device_id.clone()));
+    portable.browse(&scan).await.unwrap();
+    assert!(
+        !scan
+            .snapshot()
+            .iter()
+            .any(|d| d.device_id == apple_device.device_id)
+    );
+    assert!(
+        apple
+            .discover_devices()
+            .await
+            .unwrap()
+            .iter()
+            .any(|d| d.device_id == portable_device.device_id)
+    );
+    portable.stop().await.unwrap();
+    assert!(
+        !apple
+            .discover_devices()
+            .await
+            .unwrap()
+            .iter()
+            .any(|d| d.device_id == portable_device.device_id)
+    );
     apple.stop().await.unwrap();
 }

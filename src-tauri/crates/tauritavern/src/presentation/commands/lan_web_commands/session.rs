@@ -1,7 +1,7 @@
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     net::Ipv4Addr,
     time::{Duration, Instant},
 };
@@ -21,6 +21,8 @@ pub(super) struct Session {
     pub running: Option<WebServer>,
     pub origin: Option<String>,
     pub qr: Option<String>,
+    pub devices: super::devices::Devices,
+    pub paused: Option<String>,
     pub browsers: BTreeMap<Ipv4Addr, Browser>,
     pub lease: Option<Lease>,
     pub error: Option<String>,
@@ -32,22 +34,37 @@ pub(super) struct Session {
 
 pub(super) struct Browser {
     pub token: Uuid,
+    pub device: Option<String>,
+    pub name: String,
+    pub issue: Option<Uuid>,
     pub tab: Uuid,
     pub csrf: Uuid,
     pub pending: Option<(String, Instant)>,
     pub denied: bool,
+    pub full_frontend: bool,
     seen: Instant,
     requested: Option<Instant>,
 }
 
 impl Browser {
+    pub fn remembered(&self, devices: &super::devices::Devices) -> bool {
+        self.full_frontend
+            && self
+                .device
+                .as_ref()
+                .is_some_and(|id| devices.contains_key(id))
+    }
     fn new(tab: Uuid, now: Instant, requested: Option<Instant>) -> Self {
         Self {
             token: Uuid::new_v4(),
+            device: None,
+            name: "Web".into(),
+            issue: None,
             tab,
             csrf: Uuid::new_v4(),
             pending: None,
             denied: false,
+            full_frontend: false,
             seen: now,
             requested,
         }
@@ -80,9 +97,31 @@ pub(super) struct Job {
     pub return_to: oneshot::Sender<WebResponse>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum CommitKind {
+    Chat,
+    World,
+}
+
+#[derive(Clone)]
+pub(super) struct BrowserCommit {
+    pub kind: CommitKind,
+    pub id: Uuid,
+    pub native_id: String,
+    pub expected_size: u64,
+    pub offset: u64,
+}
 pub(super) struct Lease {
     pub ip: Ipv4Addr,
     pub writer: Uuid,
+    pub full_frontend: bool,
+    pub full_ready: bool,
+    pub full_mutating: bool,
+    pub provider_profile: Option<(Uuid, Value)>,
+    pub browser_stream: Option<Uuid>,
+    pub browser_extensions: HashSet<String>,
+    pub browser_commit: Option<BrowserCommit>,
+    pub browser_previews: HashMap<Uuid, (Instant, String)>,
     pub since: Instant,
     pub seen: Instant,
     pub releasing: Option<bool>,
@@ -133,9 +172,16 @@ pub(crate) struct Status {
     busy: bool,
     pub(super) error: Option<String>,
     writer: Option<Uuid>,
+    full_frontend: bool,
 }
 
 impl Session {
+    pub fn secure(&self) -> bool {
+        self.origin
+            .as_deref()
+            .is_some_and(|s| s.starts_with("https://"))
+    }
+
     /// A status poll can bootstrap a browser but cannot grant access. Never let
     /// a different tab or a reassigned IP replace a pending or approved browser.
     pub fn browser_status(
@@ -177,7 +223,7 @@ impl Session {
                 .filter_map(|(ip, b)| {
                     b.pending
                         .as_ref()
-                        .map(|(code, _)| json!({"ip":ip,"code":code}))
+                        .map(|(code, _)| json!({"ip":ip,"code":code,"remembered":b.remembered(&self.devices),"name":b.name}))
                 })
                 .collect(),
             owner: self.lease.as_ref().map(|l| l.ip),
@@ -188,6 +234,7 @@ impl Session {
                     .is_some_and(|l| l.releasing.is_some() || l.pending.is_some()),
             error: self.error.clone(),
             writer: self.lease.as_ref().map(|l| l.writer),
+            full_frontend: self.lease.as_ref().is_some_and(|l|l.full_frontend),
         }
     }
 
@@ -206,7 +253,8 @@ impl Session {
         if self.lease.as_ref().is_some_and(|l| {
             l.releasing.is_none()
                 && (now.duration_since(l.seen) >= Duration::from_secs(90)
-                    || now.duration_since(l.since) >= Duration::from_secs(3600))
+                    || (!l.full_frontend
+                        && now.duration_since(l.since) >= Duration::from_secs(3600)))
         }) {
             self.release(true);
         }
@@ -233,15 +281,25 @@ impl Session {
         if gate.is_some() && self.commits != 0 {
             return Err("Finish saving on the computer first".into());
         }
+        let full_frontend = self.browsers.get(&ip).is_some_and(|b| b.full_frontend);
         for (peer, b) in &mut self.browsers {
             if *peer == ip || gate.is_some() {
                 b.denied = b.pending.take().is_some() && (*peer != ip || gate.is_none());
             }
         }
         if let Some(permit) = gate {
+            self.paused = None;
             self.lease = Some(Lease {
                 ip,
                 writer: Uuid::new_v4(),
+                full_frontend,
+                full_ready: false,
+                full_mutating: false,
+                provider_profile: None,
+                browser_stream: None,
+                browser_extensions: HashSet::new(),
+                browser_commit: None,
+                browser_previews: HashMap::new(),
                 since: now,
                 seen: now,
                 releasing: None,
@@ -273,6 +331,7 @@ impl Session {
         self.origin = None;
         self.qr = None;
         self.browsers.clear();
+        self.paused = None;
         self.error = error;
         if let Some(server) = self.running.take() {
             server.stop();

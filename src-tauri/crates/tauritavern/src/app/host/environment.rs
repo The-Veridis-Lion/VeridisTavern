@@ -12,6 +12,7 @@ use tt_adapter_http::HttpClientPool;
 use tt_adapter_storage_core::commit_stage::PageGeneration;
 
 pub(crate) fn host_environment(app_handle: &AppHandle) -> HostEnvironment {
+    let lan_events = sync_host::lan_server_events(app_handle.clone());
     HostEnvironment {
         http_client_pool: app_handle.state::<Arc<HttpClientPool>>().inner().clone(),
         page_generation: app_handle.state::<Arc<PageGeneration>>().inner().clone(),
@@ -26,7 +27,8 @@ pub(crate) fn host_environment(app_handle: &AppHandle) -> HostEnvironment {
         sync_job_events: sync_host::sync_job_events(app_handle),
         pairing_approval: sync_host::pairing_approval(app_handle),
         lan_discovery_host: sync_host::lan_discovery_host(app_handle),
-        lan_server_events: sync_host::lan_server_events(app_handle),
+        lan_server_events: lan_events.clone(),
+        continuity_events: lan_events,
         sync_automation_events: sync_host::sync_automation_events(app_handle),
     }
 }

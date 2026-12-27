@@ -8328,20 +8328,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tauri-plugin-barcode-scanner"
-version = "2.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7aa564791fd94fa0a00d2c6a1200b8af551b178c831d0842fc2e407f0d8444d"
-dependencies = [
- "log",
- "serde",
- "serde_json",
- "tauri",
- "tauri-plugin",
- "thiserror 2.0.20",
-]
-
-[[package]]
 name = "tauri-plugin-clipboard-manager"
 version = "2.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8605,7 +8591,7 @@ dependencies = [
 
 [[package]]
 name = "tauritavern"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -8620,6 +8606,7 @@ dependencies = [
  "libc",
  "mime_guess",
  "objc2",
+ "objc2-app-kit",
  "objc2-background-tasks",
  "objc2-foundation",
  "objc2-ui-kit",
@@ -8633,7 +8620,6 @@ dependencies = [
  "sha2 0.11.1",
  "tauri",
  "tauri-build",
- "tauri-plugin-barcode-scanner",
  "tauri-plugin-clipboard-manager",
  "tauri-plugin-dialog",
  "tauri-plugin-fs",
@@ -9279,6 +9265,7 @@ version = "0.1.0"
 dependencies = [
  "axum-server",
  "bytes",
+ "flate2",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -9434,11 +9421,14 @@ dependencies = [
  "futures-util",
  "if-addrs",
  "mdns-sd",
+ "png 0.18.1",
  "rand 0.10.3",
  "reqwest",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tempfile",
  "tokio",
  "tracing",

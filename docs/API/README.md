@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README.en.md)
 
-本页索引当前公开版本的前端扩展 API。首次开发扩展，请先阅读[插件开发指南](../ExtensionDEV.md)；从 SillyTavern 迁移现有扩展，请阅读[迁移指南](Migration.md)。
+本页索引 VeridisTavern 1.0.4 的前端扩展 API。首次开发扩展，请先阅读[插件开发指南](../ExtensionDEV.md)；从 SillyTavern 迁移现有扩展，请阅读[迁移指南](Migration.md)。
 
 | API | 用途 |
 | --- | --- |

@@ -1,11 +1,6 @@
 // @ts-check
 
-import {
-    normalizeEmbeddedRuntimeProfileName,
-    resolveEffectiveEmbeddedRuntimeProfileName,
-} from '../../../../tauri/main/services/embedded-runtime/embedded-runtime-profile-state.js';
-
-export const PROMPT_CACHE_TTL_VALUES = ['off', '5m', '1h'];
+const PROMPT_CACHE_TTL_VALUES = ['off', '5m', '1h'];
 
 function requireChatBackupLimit(value, field) {
     if (!Number.isSafeInteger(value) || value < -1) {
@@ -52,23 +47,6 @@ export function arraysEqual(left, right) {
  * @param {Record<string, any>} settings
  */
 export function createTauriTavernSettingsState(settings) {
-    const rawPanelRuntimeProfile = settings.panel_runtime_profile;
-    const panelRuntimeProfile = typeof rawPanelRuntimeProfile === 'string' && rawPanelRuntimeProfile
-        ? rawPanelRuntimeProfile
-        : 'off';
-
-    const configuredEmbeddedRuntimeProfile = normalizeEmbeddedRuntimeProfileName(settings.embedded_runtime_profile);
-    const embeddedRuntimeProfile = resolveEffectiveEmbeddedRuntimeProfileName(configuredEmbeddedRuntimeProfile);
-    const chatVirtualizationEnabled = settings.chat_virtualization_enabled;
-    if (typeof chatVirtualizationEnabled !== 'boolean') {
-        throw new Error('TauriTavern settings: chat virtualization setting missing');
-    }
-
-    const codeMirrorEditorEnabled = settings.codemirror_editor_enabled;
-    if (typeof codeMirrorEditorEnabled !== 'boolean') {
-        throw new Error('TauriTavern settings: CodeMirror editor setting missing');
-    }
-
     const avatarPersonaOriginalImagesEnabled = settings.avatar_persona_original_images_enabled;
     if (typeof avatarPersonaOriginalImagesEnabled !== 'boolean') {
         throw new Error('TauriTavern settings: avatar/persona original images setting missing');
@@ -102,13 +80,6 @@ export function createTauriTavernSettingsState(settings) {
         : 'off';
 
     return {
-        panelRuntimeProfile,
-        panelRuntimeProfileSource: rawPanelRuntimeProfile,
-        configuredEmbeddedRuntimeProfile,
-        embeddedRuntimeProfile,
-        chatVirtualizationEnabled,
-        coldSwipesEnabled: settings.cold_swipes_enabled,
-        codeMirrorEditorEnabled,
         chatBackups: {
             automaticEnabled: chatBackups.automatic_enabled,
             zstdCompressionEnabled: chatBackups.zstd_compression_enabled,

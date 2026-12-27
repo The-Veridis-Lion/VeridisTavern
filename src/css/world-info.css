@@ -364,3 +364,19 @@ select.keyselect+span.select2-container .select2-selection--multiple {
     overflow-y: auto;
     overflow-x: hidden;
 }
+
+.world-character-filter-items {
+    display: grid;
+    gap: 4px;
+    list-style: none;
+    padding: 0;
+    margin: 4px 0 0;
+}
+
+.world-character-filter-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 4px;
+    align-items: center;
+    overflow-wrap: anywhere;
+}

@@ -7,7 +7,7 @@ use ttsync_core::dataset::tauri_tavern_default_selection;
 use tt_contracts::sync::SyncOperationOptions;
 use tt_contracts::sync_automation::{
     SYNC_AUTOMATION_MAX_INTERVAL_MINUTES, SYNC_AUTOMATION_MIN_INTERVAL_MINUTES, ScheduledSyncRule,
-    SyncAutomationConfig,
+    SyncAutomationConfig, SyncAutomationTarget,
 };
 use tt_domain::errors::DomainError;
 
@@ -40,6 +40,12 @@ pub fn default_scheduled_sync_rule() -> ScheduledSyncRule {
 }
 
 pub fn validate_scheduled_sync_rule(rule: &ScheduledSyncRule) -> Result<(), DomainError> {
+    if matches!(rule.target, Some(SyncAutomationTarget::Lan { .. })) {
+        return Err(DomainError::InvalidData(
+            "Scheduled uploads require a TT-Sync server".to_string(),
+        ));
+    }
+
     if rule.interval_minutes < SYNC_AUTOMATION_MIN_INTERVAL_MINUTES
         || rule.interval_minutes > SYNC_AUTOMATION_MAX_INTERVAL_MINUTES
     {

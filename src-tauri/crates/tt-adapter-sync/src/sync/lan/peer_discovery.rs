@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
-use std::sync::{Arc, Mutex, RwLock, Weak};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::sync::Mutex as AsyncMutex;
-use tokio::task::JoinHandle;
+use tokio::time::Instant;
 use tt_contracts::lan_discovery::{LanDiscoveredDevice, LanDiscoveryAnnouncement};
 use tt_domain::errors::DomainError;
 use tt_domain::models::lan_sync::validate_device_name;
@@ -22,68 +22,95 @@ mod backend;
 const SERVICE_TYPE: &str = "_tauritavern._tcp";
 const MAX_DEVICES: usize = 128;
 const MAX_ADDRESSES_PER_DEVICE: usize = 8;
-const DISCOVERY_WINDOW: Duration = Duration::from_millis(500);
+const DISCOVERY_WINDOW: Duration = Duration::from_millis(1200);
 
 #[derive(Clone)]
 pub struct LanPeerDiscovery {
     inner: Arc<DiscoveryInner>,
+    #[cfg(test)]
+    disable_multicast: bool,
 }
 
 struct DiscoveryInner {
-    local_device: RwLock<Option<LanDiscoveryAnnouncement>>,
-    peers: Mutex<PeerDirectory>,
-    runtime: AsyncMutex<Option<DiscoveryRuntime>>,
+    peers: Mutex<Vec<LanDiscoveredDevice>>,
+    runtime: AsyncMutex<DiscoveryRuntime>,
     host: Arc<dyn LanDiscoveryHost>,
 }
 
+// An HTTPS listener owns only its announcement. Browsers and address resolvers
+// are scoped to a single query, even when that announcement stays registered.
+#[derive(Default)]
 struct DiscoveryRuntime {
-    backend: backend::Backend,
-    receiver: JoinHandle<Result<(), DomainError>>,
+    local: Option<LanDiscoveryAnnouncement>,
+    backend: Option<backend::Backend>,
+    last_scan: Option<Instant>,
 }
 
 impl DiscoveryRuntime {
-    async fn stop(mut self) -> Result<(), DomainError> {
-        self.receiver.abort();
-        let received = (&mut self.receiver).await;
-        let stopped = self.backend.stop().await;
-        match received {
-            Ok(result) => result.and(stopped),
-            Err(error) if error.is_cancelled() => stopped,
-            Err(error) => Err(discovery_error(error)),
+    fn backend(&mut self) -> Result<&mut backend::Backend, DomainError> {
+        if self.backend.is_none() {
+            self.backend = Some(backend::start()?);
         }
+        Ok(self.backend.as_mut().expect("started discovery backend"))
     }
-}
 
-impl Drop for DiscoveryRuntime {
-    fn drop(&mut self) {
-        self.receiver.abort();
+    async fn release(&mut self, host: &dyn LanDiscoveryHost) -> Result<(), DomainError> {
+        let stopped = match self.backend.take() {
+            Some(mut running) => running.stop().await,
+            None => Ok(()),
+        };
+        stopped.and(host.set_enabled(false).await)
+    }
+
+    async fn announce(&mut self, host: &dyn LanDiscoveryHost) -> Result<(), DomainError> {
+        let Some(device) = self.local.clone() else {
+            return Ok(());
+        };
+        host.set_enabled(true).await?;
+        let result = match self.backend() {
+            Ok(backend) => backend.announce(&device).await,
+            Err(error) => Err(error),
+        };
+        if result.is_err() {
+            // Keep the desired registration so a mobile resume can retry it.
+            return result.and(self.release(host).await);
+        }
+        Ok(())
     }
 }
 
 impl LanPeerDiscovery {
     pub fn new(host: Arc<dyn LanDiscoveryHost>) -> Self {
         Self {
+            #[cfg(test)]
+            disable_multicast: false,
             inner: Arc::new(DiscoveryInner {
-                local_device: RwLock::new(None),
-                peers: Mutex::new(PeerDirectory::default()),
-                runtime: AsyncMutex::new(None),
+                peers: Mutex::new(Vec::new()),
+                runtime: AsyncMutex::new(DiscoveryRuntime::default()),
                 host,
             }),
         }
     }
 
-    /// Announcing requires a running HTTPS listener; browsing does not.
+    /// Keep loopback tests on the paired endpoint, even when a connection fails.
+    #[cfg(test)]
+    pub(super) fn without_multicast(mut self) -> Self {
+        self.disable_multicast = true;
+        self
+    }
+
     pub async fn set_local_device(
         &self,
         device: LanDiscoveryAnnouncement,
     ) -> Result<(), DomainError> {
         validate_announcement(&device)?;
-        *self
-            .inner
-            .local_device
-            .write()
-            .expect("LAN discovery local device lock") = Some(device);
-        self.refresh().await
+        #[cfg(test)]
+        if self.disable_multicast {
+            return Ok(());
+        }
+        let mut runtime = self.inner.runtime.lock().await;
+        runtime.local = Some(device);
+        runtime.announce(self.inner.host.as_ref()).await
     }
 
     pub fn snapshot(&self) -> Vec<LanDiscoveredDevice> {
@@ -91,163 +118,170 @@ impl LanPeerDiscovery {
             .peers
             .lock()
             .expect("LAN discovery peer lock")
-            .snapshot()
+            .clone()
     }
 
     pub fn candidate_urls(&self, device_id: &DeviceId) -> Vec<String> {
-        self.snapshot()
-            .into_iter()
-            .find(|device| &device.device_id == device_id)
-            .map(|device| device.base_urls)
+        self.urls(device_id, None)
+    }
+
+    pub(super) fn paired_urls(&self, device_id: &DeviceId, pin: &str) -> Vec<String> {
+        self.urls(device_id, Some(pin))
+    }
+
+    fn urls(&self, device_id: &DeviceId, pin: Option<&str>) -> Vec<String> {
+        self.inner
+            .peers
+            .lock()
+            .expect("LAN discovery peer lock")
+            .iter()
+            .find(|device| {
+                &device.device_id == device_id && pin.is_none_or(|pin| device.spki_sha256 == pin)
+            })
+            .map(|device| device.base_urls.clone())
             .unwrap_or_default()
     }
 
     pub async fn stop(&self) -> Result<(), DomainError> {
         let mut runtime = self.inner.runtime.lock().await;
-        let stopped = match runtime.take() {
-            Some(running) => running.stop().await,
-            None => Ok(()),
-        };
-        *self
-            .inner
-            .local_device
-            .write()
-            .expect("LAN discovery local device lock") = None;
-        self.inner.clear_peers();
-        let released = self.inner.host.set_enabled(false).await;
-        stopped.and(released)
+        runtime.local = None;
+        // A query queued before shutdown must not restart multicast afterward.
+        runtime.last_scan = Some(Instant::now());
+        self.inner.publish(Vec::new());
+        runtime.release(self.inner.host.as_ref()).await
     }
 
+    /// Refresh the advertisement and Android multicast access after resume.
     pub async fn refresh(&self) -> Result<(), DomainError> {
-        self.refresh_runtime(false).await
+        self.inner
+            .runtime
+            .lock()
+            .await
+            .announce(self.inner.host.as_ref())
+            .await
     }
 
-    async fn refresh_runtime(&self, only_if_started: bool) -> Result<(), DomainError> {
-        let mut runtime = self.inner.runtime.lock().await;
-        if only_if_started && runtime.is_none() {
+    pub(super) async fn browse_once(&self) -> Result<(), DomainError> {
+        #[cfg(test)]
+        if self.disable_multicast {
             return Ok(());
         }
-        if runtime
-            .as_ref()
-            .is_some_and(|running| running.receiver.is_finished())
-        {
-            if let Err(error) = runtime
-                .take()
-                .expect("finished discovery runtime")
-                .stop()
-                .await
-            {
-                tracing::warn!("Restarting LAN discovery after failure: {error}");
-            }
-            self.inner.clear_peers();
-        }
-        if runtime.is_none() {
-            let (backend, receiver) = backend::start(Arc::downgrade(&self.inner))?;
-            *runtime = Some(DiscoveryRuntime { backend, receiver });
-        }
-        self.inner.host.set_enabled(true).await?;
-        let local = self
-            .inner
-            .local_device
-            .read()
-            .expect("LAN discovery local device lock")
-            .clone();
-        if let Some(device) = local {
-            runtime
-                .as_mut()
-                .expect("started discovery runtime")
-                .backend
-                .announce(&device)
-                .await?;
-        }
-        Ok(())
+        let requested = Instant::now();
+        let inner = self.inner.clone();
+        // The caller's deadline can expire mid-query. Finish cleanup even then,
+        // including stop_browse and releasing a browse-only Android lock.
+        tokio::spawn(async move { inner.scan(requested).await })
+            .await
+            .map_err(discovery_error)?
     }
 }
 
 #[async_trait]
 impl LanDeviceDiscovery for LanPeerDiscovery {
     async fn refresh_if_started(&self) -> Result<(), DomainError> {
-        self.refresh_runtime(true).await
+        self.refresh().await
     }
 
     async fn set_device_name(&self, name: &str) -> Result<(), DomainError> {
         validate_device_name(name)?;
-        let announcing = {
-            let mut local = self
-                .inner
-                .local_device
-                .write()
-                .expect("LAN discovery local device lock");
-            if let Some(device) = local.as_mut() {
-                device.device_name = name.to_string();
-            }
-            local.is_some()
-        };
-        if announcing {
-            self.refresh().await?;
+        let mut runtime = self.inner.runtime.lock().await;
+        if let Some(device) = runtime.local.as_mut() {
+            device.device_name = name.to_string();
+            runtime.announce(self.inner.host.as_ref()).await?;
         }
         Ok(())
     }
 
     async fn discover_devices(&self) -> Result<Vec<LanDiscoveredDevice>, DomainError> {
-        self.refresh().await?;
-        tokio::time::sleep(DISCOVERY_WINDOW).await;
-        let mut runtime = self.inner.runtime.lock().await;
-        if runtime
-            .as_ref()
-            .is_some_and(|running| running.receiver.is_finished())
-        {
-            let result = runtime
-                .take()
-                .expect("finished discovery runtime")
-                .stop()
-                .await;
-            self.inner.clear_peers();
-            let released = self.inner.host.set_enabled(false).await;
-            result.and(released)?;
-            return Err(discovery_error(
-                "Device discovery stopped; refresh to try again",
-            ));
-        }
+        self.browse_once().await?;
         Ok(self.snapshot())
     }
 }
 
 impl DiscoveryInner {
-    fn clear_peers(&self) {
+    async fn scan(&self, requested: Instant) -> Result<(), DomainError> {
+        let mut runtime = self.runtime.lock().await;
+        if runtime.last_scan.is_some_and(|end| end >= requested) {
+            // Concurrent callers can share the query that just finished.
+            return Ok(());
+        }
+        let temporary = runtime.backend.is_none();
+        let scan = Scan::new(
+            runtime
+                .local
+                .as_ref()
+                .map(|device| device.device_id.clone()),
+        );
+        self.host.set_enabled(true).await?;
+        let result = match runtime.backend() {
+            Ok(backend) => backend.browse(&scan).await,
+            Err(error) => Err(error),
+        };
+        let result = if temporary || result.is_err() {
+            // A failed stop_browse must never leave a background query running.
+            let released = runtime.release(self.host.as_ref()).await;
+            if !temporary {
+                runtime.announce(self.host.as_ref()).await?;
+            }
+            result.and(released)
+        } else {
+            result
+        };
+        result?;
+        runtime.last_scan = Some(Instant::now());
+        self.publish(scan.snapshot());
+        Ok(())
+    }
+
+    fn publish(&self, devices: Vec<LanDiscoveredDevice>) {
         let mut peers = self.peers.lock().expect("LAN discovery peer lock");
-        if !peers.devices.is_empty() {
-            peers.devices.clear();
-            self.host.publish_changed(Vec::new());
+        if *peers != devices {
+            *peers = devices.clone();
+            drop(peers);
+            self.host.publish_changed(devices);
         }
     }
 }
 
-fn update_peer(
-    inner: &Weak<DiscoveryInner>,
-    source: &str,
-    device: Option<(LanDiscoveryAnnouncement, Vec<Ipv4Addr>)>,
-) {
-    let Some(inner) = inner.upgrade() else { return };
-    let local_id = inner
-        .local_device
-        .read()
-        .expect("LAN discovery local device lock")
-        .as_ref()
-        .map(|device| device.device_id.clone());
-    let mut peers = inner.peers.lock().expect("LAN discovery peer lock");
-    let previous = peers.snapshot();
-    peers.remove_source(source);
-    if let Some((device, addresses)) = device
-        && local_id.as_ref() != Some(&device.device_id)
-    {
-        peers.record(source, device, addresses);
+// Build each snapshot from scratch. Silent peers disappear on the next query,
+// and a fresh scan never emits an intermediate "all gone"/"arrived" cycle.
+struct Scan {
+    local_id: Option<DeviceId>,
+    peers: Mutex<PeerDirectory>,
+}
+
+impl Scan {
+    fn new(local_id: Option<DeviceId>) -> Self {
+        Self {
+            local_id,
+            peers: Mutex::new(PeerDirectory::default()),
+        }
     }
-    let devices = peers.snapshot();
-    if devices != previous {
-        // Serialize publication with mutations, including callbacks from different interfaces.
-        inner.host.publish_changed(devices);
+
+    fn update(&self, source: &str, device: Option<(LanDiscoveryAnnouncement, Vec<Ipv4Addr>)>) {
+        let mut peers = self.peers.lock().expect("LAN discovery scan lock");
+        peers.remove_source(source);
+        if let Some((device, addresses)) = device
+            && self.local_id.as_ref() != Some(&device.device_id)
+        {
+            peers.record(source, device, addresses);
+        }
     }
+
+    fn snapshot(&self) -> Vec<LanDiscoveredDevice> {
+        self.peers
+            .lock()
+            .expect("LAN discovery scan lock")
+            .snapshot()
+    }
+}
+
+async fn within_window(
+    browser: impl Future<Output = Result<(), DomainError>>,
+) -> Result<(), DomainError> {
+    tokio::time::timeout(DISCOVERY_WINDOW, browser)
+        .await
+        .unwrap_or(Ok(()))
 }
 
 fn discovery_error(error: impl std::fmt::Display) -> DomainError {
@@ -360,6 +394,11 @@ impl PeerDirectory {
                 spki_sha256: device.spki_sha256.clone(),
                 sources: HashMap::new(),
             });
+        if peer.spki_sha256 != device.spki_sha256 {
+            // Never merge an address advertised under a different pin into
+            // the candidates for a paired device with the same public ID.
+            peer.sources.clear();
+        }
         peer.device_name = device.device_name;
         peer.platform = device.platform;
         peer.spki_sha256 = device.spki_sha256;

@@ -16,6 +16,7 @@ export async function initLanWeb() {
         read: readLanStatus,
         pick: kind => invoke('lan_web_pick_file', { kind }),
         prepare: address => invoke('lan_web_prepare_certificate', { address }),
+        lookup: address => invoke('lan_web_lookup_certificate', { address }),
         exportRoot: address => invoke('lan_web_export_certificate', { address }),
         start: config => invoke('lan_web_start', { config }),
         approve: approvePhone,

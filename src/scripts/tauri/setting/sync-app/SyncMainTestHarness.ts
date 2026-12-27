@@ -1,8 +1,10 @@
-import { act, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, waitFor, within } from '@testing-library/react';
 import { afterEach, expect } from '@rstest/core';
 
 import { mountTauriTavernSyncApp } from './SyncApp';
 import type {
+    ContinuityClient,
+    ContinuityStatus,
     SyncActions,
     SyncClient,
     SyncJobReport,
@@ -95,18 +97,47 @@ export function createFakes() {
     const automationSaves: Array<{ config: unknown; selection: unknown }> = [];
     const nearbyListeners = new Set<(devices: SyncNearbyDevice[]) => void>();
     let pushReport: SyncJobReport = { result: { status: 'remote_request_accepted' } };
+    let continuityStatus: ContinuityStatus = {
+        enabled: false, state: 'off', lastSyncMs: null,
+        deviceIds: [], chats: true, characters: true,
+    };
+    const statusListeners = new Set<() => void>();
+    const continuity: ContinuityClient = {
+        getContinuityStatus: () => Promise.resolve(continuityStatus),
+        setContinuityEnabled: enabled => {
+            continuityStatus = { ...continuityStatus, enabled, state: enabled ? 'idle' : 'off' };
+            return Promise.resolve(continuityStatus);
+        },
+        setContinuitySelection: selection => {
+            continuityStatus = { ...continuityStatus, ...selection };
+            return Promise.resolve(continuityStatus);
+        },
+        syncContinuityNow: () => {
+            events.push('syncContinuityNow');
+            continuityStatus = { ...continuityStatus, state: 'syncing' };
+            return Promise.resolve(continuityStatus);
+        },
+        subscribeContinuity: notify => {
+            statusListeners.add(notify);
+            return () => { statusListeners.delete(notify); };
+        },
+    };
 
     const client: SyncClient = {
         loadState: () => {
             events.push('loadState');
             return Promise.resolve(structuredClone(snapshot));
         },
-        startLanServer: () => Promise.resolve(),
+        startLanServer: () => {
+            snapshot.status.running = true;
+            events.push('startLanServer');
+            return Promise.resolve();
+        },
         stopLanServer: () => Promise.resolve(),
-        getLanPairingInfo: () => Promise.resolve({
-            pairUri: 'tauritavern://lan-sync/pair?v=2&url=https%3A%2F%2F127.0.0.1%3A4567&spki=test-pin',
-            qrSvg: '<svg xmlns="http://www.w3.org/2000/svg"/>',
-        }),
+        createPairingCode: () => {
+            events.push('createPairingCode');
+            return Promise.resolve({ code: '012345', expiresAtMs: Date.now() + 300000 });
+        },
         discoverLanDevices: () => {
             events.push('discoverLanDevices');
             return Promise.resolve([]);
@@ -157,13 +188,11 @@ export function createFakes() {
     const actions: SyncActions = {
         connectLanAddress: () => Promise.resolve(false),
         renameLocalDevice: () => Promise.resolve(false),
-        copyText: () => Promise.resolve(),
-        scanPairUri: () => Promise.resolve(null),
+        addRemoteServer: () => Promise.resolve(false),
         changeSyncMode: () => Promise.resolve(false),
         editSyncScope: () => Promise.resolve(null),
         showOverwritePolicyHelp: () => Promise.resolve(),
         renameTarget: () => Promise.resolve(false),
-        connectPairUri: () => Promise.resolve(),
         notifyLanPushRequested: () => {
             events.push('notifyLanPushRequested');
         },
@@ -184,6 +213,11 @@ export function createFakes() {
         reports,
         automationSaves,
         client,
+        continuity,
+        publishContinuity(next: Partial<ContinuityStatus>) {
+            continuityStatus = { ...continuityStatus, ...next };
+            for (const notify of statusListeners) notify();
+        },
         actions,
         nearbyListeners,
         publishNearby(devices: SyncNearbyDevice[]) {
@@ -199,6 +233,17 @@ export function createFakes() {
 
 type Fakes = ReturnType<typeof createFakes>;
 
+export function selectTab(container: HTMLElement, tab: 'continuity' | 'manual' | 'remote') {
+    const button = within(container).getAllByRole('tab').find(element => element.dataset.tab === tab);
+    if (!button) throw new Error(`Missing sync tab: ${tab}`);
+    if (button.getAttribute('aria-selected') !== 'true') fireEvent.click(button);
+}
+
+export function scheduleInterval(container: HTMLElement) {
+    selectTab(container, 'remote');
+    return within(container).getByRole<HTMLSelectElement>('combobox', { name: 'Interval' });
+}
+
 export async function mountMain(fakes: Fakes, options?: Partial<SyncMainOptions>): Promise<{
     container: HTMLElement;
     handle: SyncMainHandle;
@@ -211,6 +256,7 @@ export async function mountMain(fakes: Fakes, options?: Partial<SyncMainOptions>
     await act(async () => {
         handle = mountTauriTavernSyncApp(container, {
             client: fakes.client,
+            continuity: fakes.continuity,
             actions: fakes.actions,
             tr,
             ...options,
@@ -222,8 +268,8 @@ export async function mountMain(fakes: Fakes, options?: Partial<SyncMainOptions>
 
     // Settle the mount-owned initial refresh before assertions.
     await waitFor(() => expect(fakes.events).toContain('loadState'));
-    await waitFor(() => {
-        expect(within(container).queryByText('Running') ?? within(container).queryByText('Stopped')).toBeTruthy();
-    });
+    await waitFor(() => expect(within(container).getByRole<HTMLButtonElement>('button', {
+        name: 'Show my verification code',
+    }).disabled).toBe(false));
     return { container, handle };
 }

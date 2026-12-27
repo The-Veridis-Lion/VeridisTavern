@@ -61,7 +61,7 @@ export function AppIconPicker({ resolve, tr }: Props) {
                     </button>
                 ))}
             </div>
-            <small className="tt-settings-section-note">{tr('Applies immediately on this device.')}</small>
+            <small className="tt-settings-section-note">{tr('Only on this device. The default theme and background match the icon.')}</small>
             {error && <span role="alert">{tr(error)}</span>}
         </>
     );

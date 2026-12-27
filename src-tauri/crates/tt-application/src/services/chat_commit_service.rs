@@ -4,7 +4,7 @@ use tt_contracts::byte_commit::CommitBegin;
 use tt_domain::errors::DomainError;
 use tt_ports::byte_reader::ByteReader;
 use tt_ports::repositories::chat_commit_repository::{
-    ChatCommitOperation, ChatCommitRepository, ChatCommitTarget, ChatSwipeSource,
+    ChatCommitOperation, ChatCommitRepository, ChatCommitTarget,
 };
 
 use crate::dto::chat_history_dto::{ChatHistoryLocator, CurrentCommitReason};
@@ -71,20 +71,6 @@ impl ChatCommitService {
         found(
             self.repository
                 .open_payload_json(target_from_locator(locator))
-                .await,
-            allow_not_found,
-        )
-    }
-
-    pub async fn open_swipe_source(
-        &self,
-        locator: ChatHistoryLocator,
-        allow_not_found: bool,
-    ) -> Result<Option<Arc<dyn ChatSwipeSource>>, ApplicationError> {
-        validate_chat_history_locator(&locator)?;
-        found(
-            self.repository
-                .open_swipe_source(target_from_locator(locator))
                 .await,
             allow_not_found,
         )

@@ -92,34 +92,3 @@ export function setSyncDatasetSelection(selection, catalog) {
     localStorage.removeItem(LEGACY_SYNC_DATASET_SELECTION_STORAGE_KEY);
     return normalized;
 }
-
-export function parseLanSyncPairUri(pairUri, tr = (key) => key) {
-    const parsed = new URL(String(pairUri || '').trim());
-    if (parsed.protocol.toLowerCase() !== 'tauritavern:') {
-        throw new Error(tr('Pair URI must start with tauritavern://'));
-    }
-
-    const host = parsed.hostname.toLowerCase();
-    const path = parsed.pathname.toLowerCase();
-    if (host !== 'lan-sync' || path !== '/pair') {
-        throw new Error(tr('Pair URI is not a LAN Sync pairing link'));
-    }
-
-    const version = parsed.searchParams.get('v') || '';
-    if (version !== '2') {
-        throw new Error(tr('LAN Sync Pair URI must be v=2'));
-    }
-
-    const baseUrl = parsed.searchParams.get('url') || '';
-    if (!baseUrl) {
-        throw new Error(tr('Pair URI missing url'));
-    }
-
-    const spki = parsed.searchParams.get('spki') || '';
-    if (!spki) {
-        throw new Error(tr('Pair URI missing spki'));
-    }
-
-    const deviceId = parsed.searchParams.get('device_id') || null;
-    return { baseUrl, spki, deviceId };
-}

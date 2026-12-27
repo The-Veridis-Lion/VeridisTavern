@@ -12,10 +12,7 @@ use tt_domain::models::update::UpdateChannel;
 pub struct TauriTavernSettingsDto {
     pub updates: TauriTavernUpdateSettingsDto,
     pub perf_profile: String,
-    pub panel_runtime_profile: String,
     pub embedded_runtime_profile: String,
-    pub chat_virtualization_enabled: bool,
-    pub cold_swipes_enabled: bool,
     pub codemirror_editor_enabled: bool,
     pub chat_backups: ChatBackupSettingsDto,
     pub close_to_tray_on_close: bool,
@@ -44,10 +41,9 @@ pub struct StartupUpdatePopupSettingsDto {
 pub struct UpdateTauriTavernSettingsDto {
     pub updates: Option<TauriTavernUpdateSettingsDto>,
     pub perf_profile: Option<String>,
-    pub panel_runtime_profile: Option<String>,
+    #[serde(skip_deserializing)]
     pub embedded_runtime_profile: Option<String>,
-    pub chat_virtualization_enabled: Option<bool>,
-    pub cold_swipes_enabled: Option<bool>,
+    #[serde(skip_deserializing)]
     pub codemirror_editor_enabled: Option<bool>,
     pub chat_backups: Option<UpdateChatBackupSettingsDto>,
     pub close_to_tray_on_close: Option<bool>,
@@ -244,10 +240,7 @@ impl From<TauriTavernSettings> for TauriTavernSettingsDto {
         Self {
             updates: TauriTavernUpdateSettingsDto::from(settings.updates),
             perf_profile: settings.perf_profile,
-            panel_runtime_profile: settings.panel_runtime_profile,
             embedded_runtime_profile: settings.embedded_runtime_profile,
-            chat_virtualization_enabled: settings.chat_virtualization_enabled,
-            cold_swipes_enabled: settings.cold_swipes_enabled,
             codemirror_editor_enabled: settings.codemirror_editor_enabled,
             chat_backups: ChatBackupSettingsDto::from(settings.chat_backups),
             close_to_tray_on_close: settings.close_to_tray_on_close,

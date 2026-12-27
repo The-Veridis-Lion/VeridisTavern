@@ -6,8 +6,9 @@ use tt_ports::database::DatabaseFileAccess;
 use async_trait::async_trait;
 use tokio::sync::Mutex;
 
+use crate::sync::lan::continuity::Continuity;
 use crate::sync::lan::peer_discovery::LanPeerDiscovery;
-use crate::sync::lan::server::{LanSyncServerHandle, spawn_lan_sync_server};
+use crate::sync::lan::server::{LanSyncServerHandle, spawn_with_continuity};
 use crate::sync::lan::store::LanPeerStore;
 use tt_contracts::lan_discovery::LanDiscoveryAnnouncement;
 use tt_domain::errors::DomainError;
@@ -23,6 +24,7 @@ pub struct AxumLanServerControl {
     discovery: LanPeerDiscovery,
     server: Mutex<Option<LanSyncServerHandle>>,
     database: Arc<dyn DatabaseFileAccess>,
+    continuity: Option<Arc<Continuity>>,
 }
 
 impl AxumLanServerControl {
@@ -42,7 +44,13 @@ impl AxumLanServerControl {
             events,
             discovery,
             server: Mutex::new(None),
+            continuity: None,
         }
+    }
+
+    pub fn with_continuity(mut self, continuity: Arc<Continuity>) -> Self {
+        self.continuity = Some(continuity);
+        self
     }
 }
 
@@ -56,13 +64,14 @@ impl LanServerControl for AxumLanServerControl {
 
         let addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
         let identity = self.store.load_or_create_identity().await?;
-        let handle = spawn_lan_sync_server(
+        let handle = spawn_with_continuity(
             addr,
             self.sync_root.clone(),
             self.store.clone(),
             self.inbound.clone(),
             self.events.clone(),
             self.database.clone(),
+            self.continuity.clone(),
         )
         .await?;
         let info = handle.info();

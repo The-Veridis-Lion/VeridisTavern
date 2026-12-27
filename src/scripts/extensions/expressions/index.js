@@ -105,7 +105,6 @@ let lastServerResponseTime = 0;
 /** @type {{[characterName: string]: string}} */
 export let lastExpression = {};
 
-// The settings subtree may be parked outside document while its drawer is closed.
 /** @type {HTMLSelectElement} */
 let fallbackPicker;
 

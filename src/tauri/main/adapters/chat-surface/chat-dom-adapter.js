@@ -10,99 +10,27 @@ function directMessages(root) {
     return /** @type {HTMLElement[]} */ ([...root.querySelectorAll(':scope > .mes')]);
 }
 
-/** A direct child of the bounded chat that ChatSurface does not own, named by its tag, id and classes. */
-export class ChatSurfaceForeignChildError extends Error {
-    /** @param {Element} child */
-    constructor(child) {
-        const selector = child.localName
-            + (child.id ? `#${child.id}` : '')
-            + [...child.classList].map(name => `.${name}`).join('');
-        super(`Bounded ChatSurface contains a foreign direct child: ${selector}`);
-        this.name = 'ChatSurfaceForeignChildError';
-        this.selector = selector;
-    }
-}
-
 /**
  * Owns only direct `.mes` children. Auxiliary children such as style pins,
  * welcome content and the static Show More control keep their existing owners.
  *
- * The mutation guard remains opt-in because unmodified ecosystem plugins still
- * write message roots. Production enables it only after the matching participant
- * adapters are active.
- *
  * @param {{
  *   root: HTMLElement;
- *   onUnauthorizedMutation: (error: Error) => void;
  *   onExternalRemoval?: (elements: HTMLElement[]) => void;
- *   guardUnauthorizedMutations?: boolean;
  * }} deps
  */
 export function createChatDomAdapter({
     root,
-    onUnauthorizedMutation,
     onExternalRemoval,
-    guardUnauthorizedMutations = false,
 }) {
     if (!(root instanceof HTMLElement)) {
         throw new TypeError('ChatSurface root must be an HTMLElement');
-    }
-    if (typeof onUnauthorizedMutation !== 'function') {
-        throw new TypeError('ChatSurface onUnauthorizedMutation must be a function');
     }
     if (onExternalRemoval !== undefined && typeof onExternalRemoval !== 'function') {
         throw new TypeError('ChatSurface onExternalRemoval must be a function');
     }
 
-    /** @type {DomProjectionEntry[]} */
-    let committed = [];
-    let mutationGuardEnabled = guardUnauthorizedMutations;
-    /** @type {HTMLElement | null} */
-    let topSpacer = null;
-    /** @type {HTMLElement | null} */
-    let middleSpacer = null;
-    let bounded = false;
-
-    /** @param {'top' | 'middle'} kind */
-    function requireSpacer(kind) {
-        const current = kind === 'top' ? topSpacer : middleSpacer;
-        if (current) {
-            return current;
-        }
-        const element = document.createElement('tt-chat-spacer');
-        element.setAttribute('data-tt-chat-spacer', kind);
-        element.setAttribute('aria-hidden', 'true');
-        if (kind === 'top') {
-            topSpacer = element;
-        } else {
-            middleSpacer = element;
-        }
-        return element;
-    }
-
     const observer = new MutationObserver((records) => {
-        const projectionChanged = records.some(record => (
-            record.type === 'attributes'
-            && record.target instanceof HTMLElement
-            && record.target.parentElement === root
-            && record.target.matches('.mes')
-        ) || (
-            record.target === root
-            && [...(record.addedNodes ?? []), ...(record.removedNodes ?? [])]
-                .some(node => node instanceof HTMLElement && node.matches('.mes'))
-        ));
-        if (mutationGuardEnabled) {
-            if (!projectionChanged) {
-                return;
-            }
-            try {
-                assertCommitted(committed);
-            } catch (error) {
-                onUnauthorizedMutation(error instanceof Error ? error : new Error(String(error)));
-            }
-            return;
-        }
-
         /** @type {HTMLElement[]} */
         const externalRemovals = [];
         for (const record of records) {
@@ -116,18 +44,11 @@ export function createChatDomAdapter({
             }
         }
         if (externalRemovals.length > 0) {
-            const removed = new Set(externalRemovals);
-            committed = committed.filter(entry => !removed.has(entry.element));
             onExternalRemoval?.(externalRemovals);
         }
     });
 
-    function observe() {
-        observer.observe(root, mutationGuardEnabled
-            ? { childList: true, attributes: true, attributeFilter: ['mesid'], subtree: true }
-            : { childList: true });
-    }
-    observe();
+    observer.observe(root, { childList: true });
 
     /** @param {DomProjectionEntry[]} entries */
     function remove(entries) {
@@ -283,7 +204,6 @@ export function createChatDomAdapter({
 
         reorderRetained(desired);
         insertDetachedRuns(desired);
-        committed = desired.slice();
     }
 
     /** @param {number} finalMessageId */
@@ -301,131 +221,14 @@ export function createChatDomAdapter({
         for (const element of discarded) {
             element.remove();
         }
-        committed = committed.filter(entry => !discarded.has(entry.element));
     }
 
     function clearMessages() {
         discard(directMessages(root));
     }
 
-    function enableBoundedLayout() {
-        if (bounded) {
-            return;
-        }
-        if (root.querySelector('#show_more_messages')) {
-            throw new Error('Bounded ChatSurface cannot adopt the static Show More control');
-        }
-        bounded = true;
-        root.setAttribute('data-tt-chat-surface', 'bounded');
-    }
-
-    /** @param {any} layout */
-    function commitBoundedLayout(layout) {
-        if (!bounded) {
-            throw new Error('ChatSurface bounded layout is not enabled');
-        }
-        if (!layout?.projection || !Array.isArray(layout.projection.indices)) {
-            throw new TypeError('ChatSurface bounded layout is malformed');
-        }
-        const messages = directMessages(root);
-        const byMessageId = new Map(messages.map(element => [
-            Number(element.getAttribute('mesid')),
-            element,
-        ]));
-        if (
-            messages.length !== layout.projection.indices.length
-            || layout.projection.indices.some(/** @param {number} messageId */ messageId => !byMessageId.has(messageId))
-        ) {
-            throw new Error('ChatSurface bounded layout and committed messages diverged');
-        }
-        for (const child of root.children) {
-            if (
-                child.matches('.mes')
-                || child.matches('tt-chat-spacer[data-tt-chat-spacer]')
-                || child.matches('.style-pins')
-            ) {
-                continue;
-            }
-            throw new ChatSurfaceForeignChildError(child);
-        }
-
-        for (const messageId of layout.projection.indices) {
-            const element = byMessageId.get(messageId);
-            if (!element) {
-                throw new Error(`ChatSurface bounded layout is missing message ${messageId}`);
-            }
-            element.setAttribute('data-tt-virtual-index', String(messageId));
-        }
-
-        const firstMessage = byMessageId.get(layout.projection.indices[0]);
-        /** @param {'top' | 'middle'} kind @param {{ present: boolean; height: number }} definition @param {HTMLElement | null} before */
-        const commitSpacer = (kind, definition, before) => {
-            const existing = kind === 'top' ? topSpacer : middleSpacer;
-            if (!definition.present) {
-                existing?.remove();
-                return;
-            }
-            const element = requireSpacer(kind);
-            element.style.height = `${definition.height}px`;
-            root.insertBefore(element, before);
-        };
-        commitSpacer('top', layout.topSpacer, firstMessage ?? null);
-
-        const tail = layout.tailMessageId === null ? null : byMessageId.get(layout.tailMessageId);
-        commitSpacer('middle', layout.middleSpacer, tail ?? null);
-        assertBoundedLayout(layout);
-    }
-
-    /** @param {any} layout */
-    function assertBoundedLayout(layout) {
-        const flow = [...root.children].filter(child => !child.matches('.style-pins'));
-        const expected = [];
-        if (layout.topSpacer.present) {
-            expected.push(topSpacer);
-        }
-        const viewportIds = new Set(layout.viewportMessageIds);
-        for (const messageId of layout.projection.indices) {
-            if (layout.middleSpacer.present && messageId === layout.tailMessageId && !viewportIds.has(messageId)) {
-                expected.push(middleSpacer);
-            }
-            expected.push(root.querySelector(`:scope > .mes[mesid="${messageId}"]`));
-        }
-        if (
-            flow.length !== expected.length
-            || expected.some((element, index) => element === null || flow[index] !== element)
-        ) {
-            /** @param {Element | null | undefined} element */
-            const describe = element => element
-                ? `${element.tagName.toLowerCase()}:${element.getAttribute('mesid') ?? element.getAttribute('data-tt-chat-spacer') ?? ''}`
-                : 'null';
-            throw new Error(
-                `ChatSurface bounded DOM order is inconsistent; actual=[${flow.map(describe).join(',')}], `
-                + `expected=[${expected.map(describe).join(',')}]`,
-            );
-        }
-        if (topSpacer && topSpacer.isConnected !== layout.topSpacer.present) {
-            throw new Error('ChatSurface top spacer presence diverged');
-        }
-        if (middleSpacer && middleSpacer.isConnected !== layout.middleSpacer.present) {
-            throw new Error('ChatSurface middle spacer presence diverged');
-        }
-    }
-
-    function disableBoundedLayout() {
-        topSpacer?.remove();
-        middleSpacer?.remove();
-        topSpacer = null;
-        middleSpacer = null;
-        bounded = false;
-        root.removeAttribute('data-tt-chat-surface');
-        for (const element of directMessages(root)) {
-            element.removeAttribute('data-tt-virtual-index');
-        }
-    }
-
     function clearAll() {
         clearMessages();
-        disableBoundedLayout();
         root.replaceChildren();
     }
 
@@ -437,21 +240,7 @@ export function createChatDomAdapter({
         clearMessages,
         clearAll,
         discard,
-        directMessages: () => directMessages(root),
         syncChatEnd,
-        enableBoundedLayout,
-        commitBoundedLayout,
-        disableBoundedLayout,
-        isMutationGuardEnabled: () => mutationGuardEnabled,
-        /** @param {boolean} enabled */
-        setMutationGuardEnabled(enabled) {
-            mutationGuardEnabled = Boolean(enabled);
-            observer.disconnect();
-            if (mutationGuardEnabled) {
-                assertCommitted(committed);
-            }
-            observe();
-        },
         dispose: () => observer.disconnect(),
     });
 }

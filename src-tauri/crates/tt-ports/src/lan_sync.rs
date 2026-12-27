@@ -21,6 +21,7 @@ pub struct LanPairingApprovalRequest {
     pub peer_device_id: String,
     pub peer_device_name: String,
     pub peer_ip: String,
+    pub code_verified: bool,
     pub expires_at_ms: u64,
 }
 
@@ -86,6 +87,7 @@ pub trait LanPairingClient: Send + Sync {
         expected_device_id: Option<&DeviceId>,
         local_device: &LanDiscoveryAnnouncement,
         device_pubkey: &str,
+        verification_code: Option<&str>,
     ) -> Result<(LanPairCompleteResponse, String), DomainError>;
 }
 

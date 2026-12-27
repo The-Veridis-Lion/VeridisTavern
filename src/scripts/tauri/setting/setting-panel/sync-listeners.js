@@ -1,4 +1,5 @@
 import { listen } from '../../../../tauri-bridge.js';
+import { installContinuity } from './continuity.js';
 import { t, translate } from '../../../i18n.js';
 import {
     SYNC_AUTOMATION_CHANGED_EVENT,
@@ -29,6 +30,7 @@ function ensureSyncStyle() {
 
 export async function installSyncListeners(appReady) {
     await Promise.all([
+        installContinuity(appReady),
         listen('sync:job', async (event) => {
             await appReady;
             await handleSyncJobEvent(event.payload);

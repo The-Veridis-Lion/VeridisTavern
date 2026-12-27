@@ -2,6 +2,12 @@
 
 [简体中文](ChatSurface.md) · **English**
 
+## VeridisTavern 1.0.4 development build
+
+This host returns `false` from `isManagedOwnershipRequired()`. Keep ordinary rendering active. Register a participant only on a host that explicitly returns `true`. The participant lifecycle below describes that optional path. It does not describe the default scroll behavior in this build.
+
+For asynchronous content, call `registerContentProcessor({ id, prepare })` before the first projection. Respect the abort signal if chat navigation invalidates the request. Call the registration’s `refresh()` when an external template dependency changes. Keep durable state separate from temporary DOM nodes.
+
 First check whether `api.chatSurface` is available. The rendering, observation, and cleanup functions in the following examples are implemented by the extension itself. Page elements corresponding to messages may be mounted or removed while scrolling, so release resources according to the component lifecycle.
 
 ```js

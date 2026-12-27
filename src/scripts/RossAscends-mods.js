@@ -32,9 +32,6 @@ import {
     getChatScrollHeight,
     getChatScrollTop,
     offsetChatScrollTop,
-    chat_metadata,
-    isBoundedChatSurfaceView,
-    jumpBoundedChatSurfaceToMessage,
 } from '../script.js';
 
 import {
@@ -1041,10 +1038,6 @@ export function initRossMods() {
         //ctrl+shift+up to scroll to context line
         if (event.shiftKey && event.ctrlKey && event.key == 'ArrowUp') {
             event.preventDefault();
-            if (isBoundedChatSurfaceView() && Number.isInteger(chat_metadata.lastInContextMessageId)) {
-                jumpBoundedChatSurfaceToMessage(chat_metadata.lastInContextMessageId);
-                return;
-            }
             let contextLine = $('.lastInContext');
             if (contextLine.length !== 0) {
                 animateChatScrollTop(

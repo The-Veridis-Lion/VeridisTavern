@@ -6,9 +6,12 @@ let lastWallpaper = null;
 let lastColor = null;
 
 /** First-party background writers use this entry, including chat locks and generated images. */
-export function applyWindowBackdrop({ image, fitting } = {}) {
+export function applyWindowBackdrop({ image, fitting, veridisDefault = false } = {}) {
     const background = document.getElementById('bg1');
-    if (image !== undefined) background.style.backgroundImage = image;
+    if (image !== undefined) {
+        background.toggleAttribute('data-veridis-default', veridisDefault);
+        background.style.backgroundImage = image;
+    }
     if (fitting !== undefined) {
         for (const option of ['cover', 'contain', 'stretch', 'center']) {
             background.classList.toggle(option, option === fitting);
@@ -29,7 +32,8 @@ export function installWindowBackdrop(context) {
 
 async function publishBackdrop() {
     const windowSnapshot = getWindowSnapshot();
-    const style = getComputedStyle(document.getElementById('bg1'));
+    const background = document.getElementById('bg1');
+    const style = getComputedStyle(background);
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 1;
     const paint = canvas.getContext('2d');
@@ -45,9 +49,14 @@ async function publishBackdrop() {
         const url = match && new URL(match[1], location.href);
         if (url?.origin === location.origin) resourcePath = url.pathname;
     }
+    // The native host draws only the narrow strips outside the WebView.
+    // Read the actual filter so the stylesheet owns the palette angles.
+    const hueDegrees = resourcePath && background.hasAttribute('data-veridis-default')
+        ? Number(/^hue-rotate\((-?[\d.]+)deg\)$/.exec(style.filter)?.[1]) || undefined
+        : undefined;
     // Keep the source URL in the key: a cache-busting query can replace bytes at the same path.
     const wallpaperKey = JSON.stringify([
-        windowSnapshot.revision, visible, style.backgroundImage, style.backgroundSize, style.backgroundPosition,
+        windowSnapshot.revision, visible, style.backgroundImage, style.backgroundSize, style.backgroundPosition, hueDegrees,
     ]);
     const colorKey = color.join(',');
     const replaceWallpaper = wallpaperKey !== lastWallpaper?.key;
@@ -57,7 +66,7 @@ async function publishBackdrop() {
         windowRevision: windowSnapshot.revision,
         color,
         wallpaper: replaceWallpaper
-            ? { resourcePath, size: style.backgroundSize, position: style.backgroundPosition }
+            ? { resourcePath, size: style.backgroundSize, position: style.backgroundPosition, hueDegrees }
             : undefined,
     };
     if (replaceWallpaper) {

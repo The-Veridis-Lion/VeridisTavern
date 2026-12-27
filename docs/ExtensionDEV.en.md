@@ -10,7 +10,7 @@ Place `manifest.json` at the root of the extension directory, using the `js` fie
 
 ```json
 {
-  "display_name": "阅读助手",
+  "display_name": "Reading Helper",
   "version": "1.0.0",
   "js": "index.js"
 }
@@ -34,7 +34,7 @@ if (api?.extension?.store) {
     namespace: 'reading-helper', key: 'settings'
   });
   const enabled = settings.found ? settings.value.enabled : true;
-  // 在这里按 enabled 初始化扩展。
+  // Initialize the extension here when enabled.
 }
 ```
 
@@ -59,7 +59,7 @@ if (api?.agent?.tools?.register) {
   await api.agent.tools.register({
     extensionId: 'reading-helper',
     name: 'read_settings',
-    description: '读取阅读助手的启用状态。',
+    description: 'Read whether Reading Helper is enabled.',
     inputSchema: { type: 'object', properties: {} },
     contexts: ['chat', 'session']
   }, async () => {
@@ -72,3 +72,9 @@ if (api?.agent?.tools?.register) {
 ```
 
 Tool callbacks should return only the data needed for the call. Registering the same tool twice throws an error. When extension settings change, use `api.agent.tools.setEnabled('extension/reading-helper:read_settings', false)` to disable subsequent calls.
+
+## LAN browser in 1.0.4
+
+The paired browser runs the same frontend on a limited Web Host. Use the regular SillyTavern context and events first. Existing one-on-one chats and World Info can be saved on the computer. Settings, themes and extension storage changes last for the current page. Use the app for native database queries, extension installation, new chats or group chat writes. Check the host capabilities you need and handle unsupported operations. A compatibility interface can be present in the browser while an operation returns `Unsupported`.
+
+Ship script dependencies with your extension. The main page restricts cross-origin requests. Tavern Helper's dedicated rendering frame permits only resources that match its source rules, such as scripts from specific jsDelivr paths. The built-in HTML preview runs in an isolated frame with network and native API access disabled. Test your extension both enabled and disabled, and use the card's actual scripts and resources to test its browser behavior. Start the service under LAN web access → Manage phone access on the desktop. Match the six digits on both screens before approving a pairing request.

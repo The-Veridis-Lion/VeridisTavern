@@ -26,36 +26,6 @@
                     <span class="ttv-label" data-i18n="ttv_version.upstream_label">Based on</span>
                     <a href="{{upstreamUrl}}" target="_blank" rel="noopener noreferrer">Darkatse/TauriTavern</a>
                 </div>
-                {{#if showAppUpdates}}
-                <div id="ttv-channel-row" class="ttv-channel-block">
-                    <button id="ttv-channel-toggle" class="ttv-row ttv-channel-toggle" type="button" aria-expanded="false" aria-controls="ttv-channel-body">
-                        <span class="ttv-label" data-i18n="ttv_version.channel_label">Update Channel</span>
-                        <span class="ttv-channel-current">
-                            <!-- JS-owned dynamic text: no data-i18n, or the i18n observer would reset it
-                                 whenever the panel subtree is re-attached (extensions drawer park/hydrate). -->
-                            <strong id="ttv-channel-current-name">Stable</strong>
-                            <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
-                        </span>
-                    </button>
-                    <div id="ttv-channel-body" class="ttv-channel-body">
-                        <div class="ttv-channel-group" role="radiogroup" aria-label="Update Channel" data-i18n="[aria-label]ttv_version.channel_label">
-                            <label class="ttv-channel-option">
-                                <input type="radio" name="tauritavern_update_channel" value="stable">
-                                <span class="ttv-channel-pill">
-                                    <span data-i18n="ttv_version.channel_stable">Stable</span>
-                                </span>
-                            </label>
-                            <label class="ttv-channel-option">
-                                <input type="radio" name="tauritavern_update_channel" value="canary">
-                                <span class="ttv-channel-pill">
-                                    <span data-i18n="ttv_version.channel_canary">Canary</span>
-                                </span>
-                            </label>
-                        </div>
-                        <small id="ttv-channel-hint" class="ttv-channel-hint"></small>
-                    </div>
-                </div>
-                {{/if}}
             </div>
 
             {{#if showAppUpdates}}
@@ -85,10 +55,17 @@
 
                 <div id="tauritavern_update_changelog" class="ttv-update-changelog"></div>
 
-                <a id="tauritavern_update_download" class="menu_button menu_button_icon" href="{{repositoryUrl}}" target="_blank" rel="noopener noreferrer">
-                    <i class="fa-solid fa-download"></i>
-                    <span data-i18n="ttv_version.go_to_download">Go to Download</span>
-                </a>
+                <p id="tauritavern_update_status" role="status" hidden></p>
+                <div class="ttv-actions">
+                    <a id="tauritavern_update_download" class="menu_button menu_button_icon" target="_blank" rel="noopener noreferrer" hidden>
+                        <i class="fa-solid fa-download" aria-hidden="true"></i>
+                        <span data-i18n="ttv_version.download_installer">Download installer</span>
+                    </a>
+                    <a id="tauritavern_update_release" class="menu_button menu_button_icon" target="_blank" rel="noopener noreferrer">
+                        <i class="fa-brands fa-github" aria-hidden="true"></i>
+                        <span data-i18n="ttv_version.view_release">View release</span>
+                    </a>
+                </div>
             </div>
 
             {{/if}}
@@ -113,8 +90,8 @@
                         href="{{discordUrl}}"
                         target="_blank"
                         rel="noopener noreferrer"
-                        title="TauriTavern Discord"
-                        aria-label="TauriTavern Discord"
+                        title="Upstream Discord"
+                        aria-label="Upstream Discord"
                         data-i18n="[title]ttv_version.discord_updates;[aria-label]ttv_version.discord_updates"
                     >
                         <i class="fa-brands fa-discord" aria-hidden="true"></i>
@@ -125,8 +102,8 @@
                         href="{{telegramUrl}}"
                         target="_blank"
                         rel="noopener noreferrer"
-                        title="TauriTavern Telegram"
-                        aria-label="TauriTavern Telegram"
+                        title="Upstream Telegram"
+                        aria-label="Upstream Telegram"
                         data-i18n="[title]ttv_version.telegram;[aria-label]ttv_version.telegram"
                     >
                         <i class="fa-brands fa-telegram" aria-hidden="true"></i>

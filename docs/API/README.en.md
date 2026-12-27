@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**
 
-This index covers the frontend extension APIs in the currently public version. If you are building an extension for the first time, start with the [extension development guide](../ExtensionDEV.en.md). To port an existing SillyTavern extension, see the [migration guide](Migration.en.md).
+This index covers the frontend extension APIs in VeridisTavern 1.0.4. If you are building an extension for the first time, start with the [extension development guide](../ExtensionDEV.en.md). To port an existing SillyTavern extension, see the [migration guide](Migration.en.md).
 
 | API | Purpose |
 | --- | --- |

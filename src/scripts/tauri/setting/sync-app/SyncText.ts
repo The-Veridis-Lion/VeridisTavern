@@ -7,6 +7,7 @@ import {
     type SyncScopeDatasetCatalog,
     type SyncTarget,
     type SyncTranslate,
+    type SyncTtSyncServer,
 } from './SyncContract';
 
 /**
@@ -87,19 +88,11 @@ export function targetDisplayName(target: SyncTarget): string {
 }
 
 export function automationTargetOptions(
-    targets: SyncTarget[],
+    targets: SyncTtSyncServer[],
     config: SyncAutomationConfig,
 ): AutomationTargetOption[] {
     const automationMirror = config.syncMode === 'Mirror';
     return targets.map((target) => {
-        if (target.type === 'lan') {
-            return {
-                value: automationTargetValue(target),
-                label: `LAN · ${targetDisplayName(target)}`,
-                disabled: false,
-            };
-        }
-
         const canWrite = Boolean(target.permissions.write);
         const canMirror = Boolean(target.permissions.mirror_delete);
         return {

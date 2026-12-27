@@ -192,12 +192,6 @@ async fn full_commit_leaves_body_validation_to_readers_and_failed_reads_cannot_r
             .await
             .unwrap();
         assert_format_error(read_chat_stream_bytes(reader).await.unwrap_err());
-        let cold = repository.open_swipe_source(target.clone()).await.unwrap();
-        assert_format_error(
-            read_chat_stream_bytes(cold.projection(1))
-                .await
-                .unwrap_err(),
-        );
         assert_format_error(
             repository
                 .get_chat_payload("alice", "format")

@@ -7,6 +7,12 @@ pub enum UpdateChannel {
     Canary,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdatePackage {
+    pub name: String,
+    pub download_url: String,
+}
+
 /// GitHub Release 中与更新相关的核心字段。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReleaseInfo {
@@ -26,12 +32,15 @@ pub struct ReleaseInfo {
     pub prerelease: bool,
     /// 发布时间（ISO 8601）。
     pub published_at: String,
+    /// 当前安装架构对应的正式附件。
+    #[serde(default)]
+    pub package: Option<UpdatePackage>,
 }
 
 /// 更新检查结果。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateCheckResult {
-    /// 是否有可用更新。
+    /// 是否有更新的版本，安装包可用性单独由 Release 信息提供。
     pub has_update: bool,
     /// 当前版本。
     pub current_version: String,

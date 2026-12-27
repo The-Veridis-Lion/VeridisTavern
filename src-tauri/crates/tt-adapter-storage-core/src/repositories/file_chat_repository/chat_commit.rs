@@ -1,7 +1,6 @@
 use crate::chat_jsonl::{parse_header_integrity, read_header_record_async};
 use crate::commit_stage::{CommitSession, CommitStage};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use crate::file_system::persist_file;
 use async_trait::async_trait;
@@ -10,8 +9,7 @@ use tokio::fs;
 use tt_contracts::byte_commit::CommitBegin;
 use tt_domain::errors::DomainError;
 use tt_ports::repositories::chat_commit_repository::{
-    ChatCommitOperation, ChatCommitRepository, ChatCommitTarget, ChatSwipeSource,
-    ColdSwipeCommitSource,
+    ChatCommitOperation, ChatCommitRepository, ChatCommitTarget,
 };
 
 use super::integrity::verify_integrity_match;
@@ -99,9 +97,7 @@ impl FileChatRepository {
         &self,
         target_path: &Path,
         stage: CommitStage,
-        publish_path: &Path,
         force: bool,
-        cold_source: Option<ColdSwipeCommitSource>,
         content_hasher: Option<(u64, Sha256)>,
     ) -> Result<(), DomainError> {
         let CommitStage {
@@ -122,38 +118,12 @@ impl FileChatRepository {
             parse_header_integrity(&header)?
         };
 
-        let expands_cold_swipes = cold_source.is_some();
-        let (file, completed_path, size, digest) = if let Some(cold) = cold_source {
-            drop(file);
-            let restored = cold
-                .source
-                .restore_payload(cold.id, &path, publish_path, content_hasher.is_some())
-                .await?;
-            let file = fs::OpenOptions::new()
-                .write(true)
-                .open(publish_path)
-                .await
-                .map_err(|error| {
-                    DomainError::InternalError(format!(
-                        "Failed to open chat publication stage {}: {error}",
-                        publish_path.display()
-                    ))
-                })?;
-            (file, publish_path, restored.size, restored.sha256)
-        } else {
-            (file, path.as_path(), accepted_offset, None)
-        };
         let content_signature = content_hasher.map(|(epoch, hasher)| {
-            let sha256 = if expands_cold_swipes {
-                digest.expect("cold restoration computes the requested digest")
-            } else {
-                hasher.finalize().into()
-            };
             (
                 epoch,
                 ContentSignature {
-                    byte_len: size,
-                    sha256,
+                    byte_len: accepted_offset,
+                    sha256: hasher.finalize().into(),
                 },
             )
         });
@@ -163,7 +133,7 @@ impl FileChatRepository {
             let existing_integrity = self.read_chat_integrity_if_exists(target_path).await?;
             verify_integrity_match(existing_integrity.as_deref(), incoming_integrity.as_deref())?;
         }
-        persist_file(file, completed_path, target_path).await?;
+        persist_file(file, &path, target_path).await?;
         if let Some((epoch, signature)) = content_signature {
             self.record_current_content_signature(target_path, epoch, signature)
                 .await;
@@ -188,14 +158,6 @@ impl ChatCommitRepository for FileChatRepository {
     ) -> Result<Box<dyn tt_ports::byte_reader::ByteReader>, DomainError> {
         let path = self.resolve_chat_commit_target(&target).await?;
         super::payload_reader::open_json_array(&path).await
-    }
-
-    async fn open_swipe_source(
-        &self,
-        target: ChatCommitTarget,
-    ) -> Result<Arc<dyn ChatSwipeSource>, DomainError> {
-        let path = self.resolve_chat_commit_target(&target).await?;
-        super::cold_swipes::FileSwipeSource::open(&path).await
     }
 
     async fn begin(
@@ -244,14 +206,7 @@ impl ChatCommitRepository for FileChatRepository {
     ) -> Result<u64, DomainError> {
         self.chat_commit_sessions
             .append(session_id, offset, bytes, |metadata| {
-                if matches!(
-                    metadata.operation,
-                    ChatCommitOperation::Payload {
-                        cold_source: None,
-                        ..
-                    }
-                ) && let Some((_, hasher)) = metadata.content_hasher.as_mut()
-                {
+                if let Some((_, hasher)) = metadata.content_hasher.as_mut() {
                     hasher.update(bytes);
                 }
             })
@@ -275,16 +230,9 @@ impl ChatCommitRepository for FileChatRepository {
                 let stage_path = stage.path.clone();
                 let publish_path = stage.publish_path();
                 match operation {
-                    ChatCommitOperation::Payload { force, cold_source } => {
-                        self.commit_payload_stage(
-                            &target_path,
-                            stage,
-                            &publish_path,
-                            force,
-                            cold_source,
-                            content_hasher,
-                        )
-                        .await?
+                    ChatCommitOperation::Payload { force } => {
+                        self.commit_payload_stage(&target_path, stage, force, content_hasher)
+                            .await?
                     }
                     ChatCommitOperation::Metadata => {
                         drop(stage.file);

@@ -60,6 +60,7 @@ body.hideChatAvatars .welcomePanel .recentChatList .recentChat .avatar {
 }
 
 .welcomePanel .welcomeHeaderLogo {
+    border-radius: 23%;
     width: 30px;
     height: 30px;
 }

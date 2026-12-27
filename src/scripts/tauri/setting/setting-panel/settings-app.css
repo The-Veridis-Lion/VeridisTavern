@@ -1,18 +1,24 @@
+@import url("./continuity.css");
+
 .tt-settings-root {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px 20px;
     width: min(100%, 820px);
     color: var(--SmartThemeBodyColor);
     text-align: left;
+}
+
+.tt-settings-root > * {
+    grid-column: 1 / -1;
+    min-width: 0;
 }
 
 .tt-settings-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 2px 0 4px;
+    gap: 6px;
 }
 
 .tt-settings-header b {
@@ -22,8 +28,8 @@
 .tt-settings-section {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding-top: 12px;
+    gap: 3px;
+    padding-top: 5px;
     border-top: 1px solid color-mix(in srgb, var(--SmartThemeBorderColor) 82%, transparent);
 }
 
@@ -35,8 +41,8 @@
 .tt-settings-section-title {
     display: flex;
     align-items: center;
-    gap: 8px;
-    min-height: 24px;
+    gap: 5px;
+    min-height: 22px;
 }
 
 .tt-settings-section-title i {
@@ -48,20 +54,47 @@
 .tt-settings-section-body {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 2px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.tt-settings-section-body:has(> .tt-settings-disclosure) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 21em), 1fr));
+    column-gap: 20px;
+    align-items: start;
+}
+
+.tt-settings-disclosure[open] {
+    grid-column: 1 / -1;
 }
 
 .tt-settings-row {
     display: grid;
-    grid-template-columns: minmax(190px, 0.9fr) minmax(240px, 1.1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 40%);
     align-items: center;
-    gap: 12px;
-    min-height: 34px;
+    gap: 1px 5px;
+    min-height: 28px;
+    min-width: 0;
+}
+
+.tt-settings-row:has(.tt-settings-switch) {
+    grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.tt-settings-row:has(.tt-settings-number-with-unit) {
+    grid-template-columns: minmax(0, 1fr) minmax(min(100%, 9em), 40%);
 }
 
 /* Long hints read better spanning the full row below label and control. */
 .tt-settings-row > .tt-settings-hint {
     grid-column: 1 / -1;
+}
+
+.tt-settings-hint,
+.tt-settings-section-note {
+    text-wrap: pretty;
 }
 
 .tt-settings-row-copy {
@@ -74,7 +107,7 @@
 .tt-settings-label-line {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 3px;
     min-width: 0;
 }
 
@@ -118,9 +151,9 @@
 
 .tt-settings-number-with-unit {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(82px, 0.34fr);
+    grid-template-columns: minmax(0, 1fr) minmax(4.5em, 0.34fr);
     align-items: center;
-    gap: 8px;
+    gap: 4px;
     width: 100%;
 }
 
@@ -191,6 +224,7 @@
     justify-content: center;
     width: 24px;
     height: 24px;
+    flex: none;
     padding: 0;
     border: 0;
     border-radius: 6px;
@@ -213,8 +247,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 8px 0;
+    gap: 6px;
+    padding: 5px 4px;
     cursor: pointer;
     user-select: none;
 }
@@ -229,6 +263,13 @@
 
 .tt-settings-disclosure > summary:hover {
     background: var(--black10a);
+}
+
+.tt-settings-disclosure > summary > span:first-child {
+    flex-shrink: 0;
+    max-width: 65%;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
 }
 
 .tt-settings-summary-meta {
@@ -257,8 +298,8 @@
 .tt-settings-disclosure-body {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 0 0 10px;
+    gap: 3px;
+    padding: 0 4px 5px;
 }
 
 .tt-settings-path-row {
@@ -282,10 +323,16 @@
 .tt-settings-action-grid {
     display: flex;
     flex-wrap: wrap;
-    gap: 10px;
+    align-items: center;
+    gap: 4px 6px;
+}
+
+.tt-settings-action-grid > span {
+    flex: 1 1 18em;
 }
 
 .tt-settings-action-button {
+    max-width: 100%;
     margin: 0;
 }
 
@@ -385,40 +432,23 @@
     text-align: left;
 }
 
+@media (min-width: 760px) {
+    .tt-settings-section:has(> .tt-settings-section-body > .tt-settings-row:only-child),
+    .tt-settings-section:has(.tt-settings-action-grid) {
+        display: grid;
+        grid-template-columns: 9em minmax(0, 1fr);
+        align-items: center;
+        column-gap: 8px;
+    }
+}
+
 @media (max-width: 640px) {
-    .tt-settings-row {
-        grid-template-columns: 1fr;
-        align-items: start;
-        gap: 8px;
+    .tt-settings-row:has(.tt-settings-path-row, .tt-settings-wallpaper-button, input[type="text"], textarea) {
+        grid-template-columns: minmax(0, 1fr);
     }
 
-    .tt-settings-control {
-        justify-content: flex-start;
-        width: 100%;
-    }
-
-    .tt-settings-row:has(.tt-settings-switch) {
-        grid-template-columns: minmax(0, 1fr) auto;
-        align-items: start;
-        column-gap: 10px;
-    }
-
-    .tt-settings-row:has(.tt-settings-switch) .tt-settings-control {
-        width: auto;
-        justify-content: flex-end;
-    }
-
-    .tt-settings-row:has(.tt-settings-switch) .tt-settings-label-line {
-        min-height: 24px;
-    }
-
-    .tt-settings-path-row {
-        grid-template-columns: 1fr;
-    }
-
-    .tt-settings-action-grid,
-    .tt-settings-action-button {
-        width: 100%;
+    .tt-settings-action-grid > .tt-settings-action-button {
+        flex: 1 1 auto;
     }
 
     .tt-wallpaper-picker {
@@ -426,24 +456,56 @@
     }
 }
 
+@media (max-width: 360px) {
+    .tt-settings-row:has(> .tt-settings-control > input[type="number"]) {
+        grid-template-columns: minmax(0, 1fr) 28%;
+    }
+}
+
+/* Leave all six options visible and keep the device note beside the title. */
+.tt-settings-section:has(.tt-icon-options) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 6px;
+}
+
+.tt-settings-section-body:has(.tt-icon-options) {
+    display: contents;
+}
+
+.tt-settings-section-body:has(.tt-icon-options) > .tt-settings-section-note {
+    grid-area: 1 / 2;
+    text-align: end;
+    text-wrap: balance;
+}
+
+.tt-settings-section-body:has(.tt-icon-options) > [role="alert"],
+.tt-icon-options {
+    grid-column: 1 / -1;
+}
+
 .tt-icon-options {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px;
+    gap: 2px;
 }
 
 .tt-icon-options button {
-    display: flex;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
-    flex-direction: column;
-    gap: 8px;
-    padding: 8px 2px;
+    min-height: 42px;
+    gap: 3px;
+    padding: 2px;
     border: 2px solid transparent;
     border-radius: 12px;
     background: transparent;
     color: inherit;
     font: inherit;
     font-size: 0.85em;
+    text-align: start;
+    overflow-wrap: anywhere;
     cursor: pointer;
 }
 
@@ -452,5 +514,13 @@
 }
 
 .tt-icon-options img {
+    width: clamp(28px, 9vw, 36px);
+    height: auto;
     border-radius: 22%;
+}
+
+@media (min-width: 760px) {
+    .tt-icon-options {
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
 }

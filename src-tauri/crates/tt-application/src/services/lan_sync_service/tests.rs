@@ -246,6 +246,7 @@ impl LanPairingClient for NoopPairingClient {
         _expected_device_id: Option<&DeviceId>,
         _local_device: &LanDiscoveryAnnouncement,
         _device_pubkey: &str,
+        _verification_code: Option<&str>,
     ) -> Result<(LanPairCompleteResponse, String), DomainError> {
         Err(DomainError::InternalError("not used".to_string()))
     }
@@ -283,6 +284,7 @@ fn test_identity(device_id: DeviceId, device_name: &str) -> LanSyncIdentity {
 fn peer_request(device_id: DeviceId, device_name: &str) -> LanPairCompleteRequest {
     let seed = ttsync_core::crypto::random_base64url(32);
     LanPairCompleteRequest {
+        verification_code: None,
         device_id,
         device_name: device_name.to_string(),
         device_platform: Some("android".to_string()),
@@ -364,6 +366,26 @@ async fn inbound_pairing_accepts_peer_after_confirmation() {
     assert_eq!(approval_requests.len(), 1);
     assert_eq!(approval_requests[0].peer_device_name, "peer");
     assert_eq!(approval_requests[0].peer_ip, "192.168.1.23");
+    assert!(!approval_requests[0].code_verified);
+    drop(approval_requests);
+    let (code, _) = state.issue_code().await;
+    let mut request = peer_request(peer_id.clone(), "peer");
+    request.verification_code = Some(if code == "000000" { "000001" } else { "000000" }.into());
+    assert!(inbound.complete_pairing(request).await.is_err());
+    assert_eq!(approval.requests.lock().await.len(), 1);
+    let with_code = || {
+        let mut request = peer_request(peer_id.clone(), "peer");
+        request.verification_code = Some(code.clone());
+        request
+    };
+    inbound
+        .complete_pairing(with_code())
+        .await
+        .expect("verified and approved");
+    assert!(inbound.complete_pairing(with_code()).await.is_err());
+    let requests = approval.requests.lock().await;
+    assert_eq!(requests.len(), 2);
+    assert!(requests[1].code_verified);
 }
 
 struct ManualPairingClient {
@@ -392,11 +414,17 @@ impl LanPairingClient for ManualPairingClient {
         expected: Option<&DeviceId>,
         _local: &LanDiscoveryAnnouncement,
         _pubkey: &str,
+        _verification_code: Option<&str>,
     ) -> Result<(LanPairCompleteResponse, String), DomainError> {
         let device = self.device.lock().await;
         assert_eq!(pin, device.spki_sha256);
         assert_eq!(expected, Some(&device.device_id));
-        *self.pairings.lock().await += 1;
+        let mut count = self.pairings.lock().await;
+        *count += 1;
+        assert_eq!(
+            _verification_code,
+            if *count == 3 { Some("018276") } else { None }
+        );
         let identity = test_identity(device.device_id.clone(), &device.device_name);
         Ok((
             LanPairCompleteResponse {
@@ -536,11 +564,20 @@ async fn resolving_a_target_never_contacts_the_peer_and_relocation_preserves_tru
     service.pair(target).await.unwrap();
     assert!(server.running_info().await.is_some());
     service.stop_server().await.unwrap();
-    let uri = build_pair_uri("https://127.0.0.1:50000", &peer_id, "replacement-pin").unwrap();
-    let target = service.link_pair_target(&uri).await.unwrap();
+    let target = service.nearby_pair_target(peer_id.as_str()).await.unwrap();
+    assert!(
+        service
+            .pair_with_code(target, "12345".into())
+            .await
+            .is_err()
+    );
     assert!(server.running_info().await.is_none());
     assert_eq!(*client.pairings.lock().await, 2);
-    service.pair(target).await.unwrap();
+    let target = service.nearby_pair_target(peer_id.as_str()).await.unwrap();
+    service
+        .pair_with_code(target, "018276".into())
+        .await
+        .unwrap();
     assert!(server.running_info().await.is_some());
     assert_eq!(*client.pairings.lock().await, 3);
 }

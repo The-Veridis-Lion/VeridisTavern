@@ -1,8 +1,20 @@
 import { Compartment, EditorState } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap, isolateHistory, undo, redo, undoDepth, redoDepth } from '@codemirror/commands';
-import { EditorView, ViewPlugin, highlightSpecialChars, keymap, placeholder, showPanel } from '@codemirror/view';
+import { Decoration, EditorView, MatchDecorator, ViewPlugin, highlightSpecialChars, keymap, placeholder, showPanel } from '@codemirror/view';
 import { openSearchPanel, closeSearchPanel, searchPanelOpen, searchKeymap, search } from '@codemirror/search';
 import { createSearchPanel, editorIcon } from './editor-search-panel.js';
+
+// Mark complete inline macros in the viewport without expanding them or changing the editable text.
+const macroMatcher = new MatchDecorator({
+    regexp: /\{\{\s*(?:[!?~#/>]*[.$]?[A-Za-z][\w-]*|\/\/)(?:[\s:|][^{}]*)?\}\}/g,
+    decoration: Decoration.mark({ class: 'cm-tt-macro' }),
+});
+const macroHighlight = ViewPlugin.define(view => ({
+    decorations: macroMatcher.createDeco(view),
+    update(update) {
+        this.decorations = macroMatcher.updateDeco(update, this.decorations);
+    },
+}), { decorations: plugin => plugin.decorations });
 
 const theme = EditorView.theme({
     '&': {
@@ -14,6 +26,11 @@ const theme = EditorView.theme({
         outline: '1px solid var(--SmartThemeQuoteColor)',
     },
     '.cm-content': { caretColor: 'var(--SmartThemeBodyColor)' },
+    '.cm-tt-macro': {
+        color: 'var(--SmartThemeQuoteColor, currentColor)',
+        backgroundColor: 'color-mix(in srgb, currentColor 12%, transparent)',
+        borderRadius: '3px',
+    },
     '::selection': {
         backgroundColor: 'color-mix(in srgb, var(--SmartThemeBodyColor) 25%, transparent)',
         color: 'var(--SmartThemeBodyColor)',
@@ -280,6 +297,7 @@ export function createCodeMirrorView(host, { isolated, doc, readOnly, ariaLabel,
         extensions: [
             // No drawSelection: the native caret keeps each keystroke to one frame.
             highlightSpecialChars(),
+            macroHighlight,
             history(),
             keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
             showPanel.of(toolbar),

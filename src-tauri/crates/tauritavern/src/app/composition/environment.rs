@@ -5,6 +5,7 @@ use crate::infrastructure::assets::BundledResources;
 use crate::infrastructure::logging::llm_api_logs::LlmApiLogStore;
 use tt_adapter_http::HttpClientPool;
 use tt_adapter_storage_core::commit_stage::PageGeneration;
+use tt_ports::continuity::ContinuityEvents;
 use tt_ports::data_archive::DataArchiveFileGateway;
 use tt_ports::generation_background::GenerationBackgroundRuntime;
 use tt_ports::lan_discovery::LanDiscoveryHost;
@@ -26,5 +27,6 @@ pub(crate) struct HostEnvironment {
     pub(crate) pairing_approval: Arc<dyn PairingApproval>,
     pub(crate) lan_discovery_host: Arc<dyn LanDiscoveryHost>,
     pub(crate) lan_server_events: Arc<dyn LanServerEvents>,
+    pub(crate) continuity_events: Arc<dyn ContinuityEvents>,
     pub(crate) sync_automation_events: Arc<dyn SyncAutomationEventPublisher>,
 }

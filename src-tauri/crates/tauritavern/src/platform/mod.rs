@@ -1,3 +1,7 @@
+#[cfg(target_os = "android")]
+pub mod android_app_icon;
+#[cfg(any(windows, target_os = "macos"))]
+pub mod desktop_app_icon;
 pub mod file_transfer;
 pub mod generation_background;
 pub mod identity;

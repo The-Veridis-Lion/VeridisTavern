@@ -11,7 +11,7 @@ import {
     default as libs,
     lodash,
 } from './lib.js';
-import { getClientVersion as getBridgeClientVersion, getTauriTavernSettings, invoke, persistCharacterChatSelection, updateTauriTavernSettings } from './tauri-bridge.js';
+import { getClientVersion as getBridgeClientVersion, getTauriTavernSettings, invoke, persistCharacterChatSelection } from './tauri-bridge.js';
 import { SILLYTAVERN_COMPAT_VERSION } from './compat-version.js';
 import { getPromptCacheUsage } from './scripts/util/prompt-cache-usage.js';
 import { formatGenerationTimer, updateMessageGenerationInfo } from './scripts/message-generation-info.js';
@@ -25,26 +25,12 @@ import {
 import { createBlockContent } from './scripts/tauri/message/block-content.js';
 import { splitMessageBlocks } from './scripts/tauri/message/message-blocks.js';
 import { getCodeHighlightCoordinator } from './scripts/tauri/perf/code-highlight-coordinator.js';
-import { ChatSurfaceForeignChildError } from './tauri/main/adapters/chat-surface/chat-dom-adapter.js';
-import { assertRequiredChatSurfaceParticipants, ChatSurfaceMissingParticipantError } from './tauri/main/services/chat-surface/capability-gate.js';
 import { installChatSurfaceRuntime } from './tauri/main/services/chat-surface/install.js';
-import {
-    initializeChatVirtualization,
-    isChatVirtualizationEnabled,
-} from './tauri/main/services/chat-surface/chat-virtualization-state.js';
 import { initDrawers, getTopLevelDrawerPanel, isTopLevelDrawerOpen, setTopLevelDrawerOpen, toggleInlineDrawer } from './scripts/drawers.js';
-import { initializeCodeMirrorEditor } from './scripts/tauri/codemirror-editor.js';
 import { getListThumbnailUrl, initializeListThumbnails } from './scripts/tauri/list-thumbnails.js';
 import { getStreamingRenderInterval, normalizeStreamingFps } from './scripts/tauri/perf/streaming-render-policy.js';
 import {
     CHAT_COMMIT_REASON,
-    initializeColdSwipes,
-    coldSwipesEnabled,
-    acceptColdChatPayload,
-    discardColdChatPayload,
-    releaseCurrentSwipeSource,
-    hydrateMessageSwipes,
-    readColdSwipeRecord,
     loadCharacterChatPayload,
     loadGroupChatPayload,
     normalizeChatFileName,
@@ -53,6 +39,8 @@ import {
 } from './scripts/chat-payload-transport.js';
 import { copyMessageForPrompt } from './scripts/tauri/chat/message-variables.js';
 import { beginChatNavigation, captureChatNavigation, prepareChatNavigation } from './scripts/chat-navigation.js';
+import { beginChatWork, notifyChatActivity } from './scripts/chat-activity.js';
+import { assistantFailures } from './tauri/main/services/ai/ai-error-presenter.js';
 import { forgetReplyDrafts, initReplyRecovery, startReplyDraft } from './scripts/stream-recovery.js';
 import { getActiveChatSnapshot } from './tauri/main/adapters/st/active-chat-ref.js';
 import { composeAuthorsNote, extension_prompt_roles, extension_prompt_types, isWorldInfoInjection } from './scripts/extension-prompts.js';
@@ -293,7 +281,7 @@ import {
 } from './scripts/utils.js';
 import { debounce_timeout, GENERATION_TYPE_TRIGGERS, IGNORE_SYMBOL, inject_ids, MEDIA_DISPLAY, MEDIA_SOURCE, MEDIA_TYPE, OVERSWIPE_BEHAVIOR, SCROLL_BEHAVIOR, SWIPE_DIRECTION, SWIPE_SOURCE, SWIPE_STATE } from './scripts/constants.js';
 
-import { activateDeferredThirdPartyExtensions, activateRequiredChatSurfaceExtensions, activateStartupSystemExtensions, applyExtensionSettings, cancelDebouncedMetadataSave, flushDebouncedMetadataSave, ChatSurfaceRendererConflictError, doDailyExtensionUpdatesCheck, extension_settings, initExtensions, isCodeRenderDelegatedToThirdPartyRenderer, runGenerationInterceptors, startOfflineExtensionsDiscovery } from './scripts/extensions.js';
+import { activateDeferredThirdPartyExtensions, activateChatSurfaceHooks, activateStartupSystemExtensions, applyExtensionSettings, cancelDebouncedMetadataSave, flushDebouncedMetadataSave, doDailyExtensionUpdatesCheck, extension_settings, initExtensions, isCodeRenderDelegatedToThirdPartyRenderer, runGenerationInterceptors, startOfflineExtensionsDiscovery } from './scripts/extensions.js';
 import { CONNECT_API_MAP, executeSlashCommandsOnChatInput, initDefaultSlashCommands, initSlashCommandAutoComplete, isExecutingCommandsFromChatInput, pauseScriptExecution, stopScriptExecution, UNIQUE_APIS } from './scripts/slash-commands.js';
 import { initMacroAutoComplete } from './scripts/autocomplete/MacroAutoComplete.js';
 import {
@@ -392,6 +380,7 @@ import { initBulkEdit } from './scripts/bulk-edit.js';
 import { getContext } from './scripts/st-context.js';
 import { extractReasoningFromData, extractReasoningSignatureFromData, initReasoning, parseReasoningInSwipes, PromptReasoning, ReasoningHandler, removeReasoningFromString, updateReasoningUI } from './scripts/reasoning.js';
 import { accountStorage } from './scripts/util/AccountStorage.js';
+import { checkAssistantImage, defaultAssistantAvatar, showAvatar } from './scripts/tauri/app-icon.js';
 import { initWelcomeScreen, openPermanentAssistantChat, openPermanentAssistantCard, getPermanentAssistantAvatar } from './scripts/welcome-screen.js';
 import { initDataMaid } from './scripts/data-maid.js';
 import { captureItemizedPromptsSaveSnapshot, clearItemizedPrompts, deleteItemizedPromptForMessage, deleteItemizedPrompts, findItemizedPromptSet, hasItemizedPromptForMessage, initItemizedPrompts, itemizedParams, itemizedPrompts, loadItemizedPrompts, promptItemize, replaceItemizedPromptText, saveItemizedPrompts, swapItemizedPrompts, unloadItemizedPrompts, upsertItemizedPromptRecord } from './scripts/itemized-prompts.js';
@@ -608,13 +597,17 @@ export let name1 = default_user_name;
 export let name2 = systemUserName;
 /** @type {ChatMessage[]} */
 export let chat = [];
+// A failed body write or interrupted stream must keep the current view local.
+// A metadata-only commit cannot confirm an uncertain body. Reloading a complete
+// snapshot explicitly replaces the in-memory state, including that uncertainty.
+let unconfirmedChat = null;
 
 /**
  * Keeps the canonical array without expanding the history into function arguments.
  * @param {ChatMessage[]} messages
  */
 export function replaceChatContents(messages) {
-    acceptColdChatPayload(messages);
+    unconfirmedChat = null;
     for (let index = 0; index < messages.length; index++) {
         chat[index] = messages[index];
     }
@@ -647,9 +640,11 @@ export function enqueueChatSave(task) {
     const run = chatSaveQueue.then(() => task());
     pendingChatSaveTasks.add(run);
     isChatSaving = true;
+    notifyChatActivity();
     const settled = () => {
         pendingChatSaveTasks.delete(run);
         isChatSaving = pendingChatSaveTasks.size > 0;
+        notifyChatActivity();
     };
     // Keep the queue usable after errors, but retain each original result for lifecycle flushes.
     chatSaveQueue = run.then(settled, settled);
@@ -684,69 +679,6 @@ let exportPopper = Popper.createPopper(document.getElementById('export_button'),
 const messageTemplate = $('#message_template .mes');
 export const chatElement = $('#chat');
 
-/** @type {Promise<boolean> | null} */
-let chatVirtualizationRecoveryPromise = null;
-
-/**
- * Explains a ChatSurface fault through what the user can change; any other fault comes with details for a report.
- * @param {unknown} fault
- */
-function describeChatVirtualizationFault(fault) {
-    if (fault instanceof ChatSurfaceForeignChildError) {
-        return `<p>${t`Detected an element in the chat, added by an extension or script, that Chat DOM Virtualization cannot manage:`}</p>
-            <pre><code>${escapeHtml(fault.selector)}</code></pre>
-            <p>${t`Its class or ID usually shows which extension it belongs to. Please turn off that extension or its related feature and reload. You may also consider sending the line above to the extension's author.`}</p>`;
-    }
-    if (fault instanceof ChatSurfaceRendererConflictError) {
-        return `<p>${t`Multiple extensions have code block rendering enabled: ${escapeHtml(fault.displayNames.join(', '))}. Chat DOM Virtualization cannot support multiple renderers at once. Please enable rendering in only one extension.`}</p>`;
-    }
-    const help = fault instanceof ChatSurfaceMissingParticipantError
-        ? `<p>${t`Chat DOM Virtualization requires renderer extensions that support ChatSurface. Use the official versions listed below or later:`}</p>
-            <div>${t`JS-Slash-Runner 4.9.1 or later:`} <a href="https://github.com/N0VI028/JS-Slash-Runner" target="_blank" rel="noopener noreferrer">N0VI028/JS-Slash-Runner</a></div>
-            <div>${t`LittleWhiteBox 3.0.4 or later:`} <a href="https://github.com/RT15548/LittleWhiteBox" target="_blank" rel="noopener noreferrer">RT15548/LittleWhiteBox</a></div>
-            <p>${t`If an extension was installed from another repository, reinstall it from the official repository to receive upstream updates.`}</p>`
-        : `<p>${t`Include the details below when you report this problem.`}</p>`;
-    const details = [];
-    for (let error = fault; error !== undefined; error = error instanceof Error ? error.cause : undefined) {
-        details.push(error instanceof Error ? error.message : String(error));
-    }
-    return `${help}<pre><code>${escapeHtml(details.join('\n'))}</code></pre>`;
-}
-
-/** @param {unknown} fault @param {{ startup?: boolean }} [options] */
-function offerChatVirtualizationRecovery(fault, { startup = false } = {}) {
-    if (chatVirtualizationRecoveryPromise) {
-        return chatVirtualizationRecoveryPromise;
-    }
-
-    chatVirtualizationRecoveryPromise = (async () => {
-        try {
-            const result = await Popup.show.confirm(
-                t`Chat DOM Virtualization stopped`,
-                `${describeChatVirtualizationFault(fault)}<p>${t`Your chat history is not affected.`}</p>`,
-                {
-                    okButton: t`Disable virtualization and reload`,
-                    cancelButton: startup ? t`Abort startup` : t`Keep stopped`,
-                    allowVerticalScrolling: true,
-                },
-            );
-            if (result !== POPUP_RESULT.AFFIRMATIVE) {
-                return false;
-            }
-            await updateTauriTavernSettings({ chat_virtualization_enabled: false });
-            window.location.reload();
-            return true;
-        } catch (error) {
-            console.error('Failed to recover from Chat DOM Virtualization fault:', error);
-            toastr.error(t`Could not disable Chat DOM Virtualization. Check the console for details.`);
-            return false;
-        }
-    })().finally(() => {
-        chatVirtualizationRecoveryPromise = null;
-    });
-    return chatVirtualizationRecoveryPromise;
-}
-
 registerHtmlCodePreviewParticipant({
     decorateCodeBlocks: addCopyToCodeBlocks,
     releaseCodeBlocks: element => getCodeHighlightCoordinator().releaseSubtree(element),
@@ -771,11 +703,6 @@ const chatSurface = installChatSurfaceRuntime({
         messageHtml: materializeOptions?.messageHtml,
         transient: materializeOptions?.transient,
     }),
-    syncMountedViewState: syncMountedChatViewState,
-    onFault: error => {
-        console.error('Bounded ChatSurface faulted:', error);
-        void offerChatVirtualizationRecovery(error);
-    },
 });
 
 export const finalizeMessageContent = chatSurface.finishContent;
@@ -791,7 +718,6 @@ let crop_data = undefined;
 let is_delete_mode = false;
 /** @type {{ firstMessage: ChatMessage | null; firstMessageMounted: boolean } | null} */
 let stylePinProjectionState = null;
-let chatSurfaceStructureMutationDepth = 0;
 let fav_ch_checked = false;
 let scrollLock = false;
 export let abortStatusCheck = new AbortController();
@@ -1206,9 +1132,6 @@ async function firstLoadInit() {
         await settleSafeModePrompt();
         await loadUserStylesheet();
         const tauriTavernSettings = await getTauriTavernSettings();
-        initializeChatVirtualization(tauriTavernSettings);
-        initializeColdSwipes(tauriTavernSettings);
-        initializeCodeMirrorEditor(tauriTavernSettings);
         initializeListThumbnails(tauriTavernSettings);
 
         const tokenResponse = await fetch('/csrf-token');
@@ -1322,19 +1245,7 @@ async function firstLoadInit() {
                 await eventSource.emit(event_types.EXTENSION_SETTINGS_LOADED);
                 doDailyExtensionUpdatesCheck();
             }
-        }
-
-        if (isChatVirtualizationEnabled()) {
-            try {
-                const requirements = extensionsEnabled
-                    ? await activateRequiredChatSurfaceExtensions()
-                    : [];
-                assertRequiredChatSurfaceParticipants(requirements);
-                chatSurface.enableMutationGuard();
-            } catch (error) {
-                await offerChatVirtualizationRecovery(error, { startup: true });
-                throw error;
-            }
+            await activateChatSurfaceHooks();
         }
 
         const initialChatLoad = autoloadLastChat().catch((error) => {
@@ -1609,6 +1520,7 @@ export async function selectCharacterById(id, { switchMenu = true, chatFile, nav
     if (selected_group || String(this_chid) !== String(id) || chatFile !== undefined) {
         if (is_send_press) return;
         const { isCurrent, activate } = navigation ?? prepareChatNavigation();
+        const finish = beginChatWork();
         try {
             const chatFiles = chatFile === undefined ? await listPersistedCharacterChats(avatar, { simple: true }) : [];
             if (!isCurrent()) return;
@@ -1659,6 +1571,8 @@ export async function selectCharacterById(id, { switchMenu = true, chatFile, nav
         } catch (error) {
             if (isCurrent()) throw error;
             return;
+        } finally {
+            finish();
         }
     } else {
         //if clicked on character that was already selected
@@ -1717,7 +1631,7 @@ function getCharacterBlock(item, id) {
     // Populate the template
     const template = $('#character_template .character_select').clone();
     template.attr({ 'data-chid': id, 'data-avatar': item.avatar, 'id': `CharID${id}` });
-    template.find('img').attr('src', this_avatar);
+    showAvatar(template.find('img')[0], this_avatar);
     template.find('.avatar').attr('title', `[Character] ${item.name}\nFile: ${item.avatar}`);
     template.find('.ch_name').text(item.name).attr('title', `[Character] ${item.name}`);
     if (power_user.show_card_avatar_urls) {
@@ -1990,7 +1904,7 @@ function keepOpenChatOnCardRefresh(card, activeCard) {
     }
 }
 
-export async function getOneCharacter(avatarUrl) {
+export async function getOneCharacter(avatarUrl, { allowInsert = false, isCurrent = () => true } = {}) {
     const response = await fetch('/api/characters/get', {
         method: 'POST',
         headers: getRequestHeaders(),
@@ -2001,6 +1915,7 @@ export async function getOneCharacter(avatarUrl) {
 
     if (response.ok) {
         const getData = await response.json();
+        if (!isCurrent()) return;
         getData.name = DOMPurify.sanitize(getData.name);
         getData.chat = String(getData.chat);
 
@@ -2009,9 +1924,13 @@ export async function getOneCharacter(avatarUrl) {
         if (indexOf !== -1) {
             keepOpenChatOnCardRefresh(getData, characters[this_chid]);
             characters[indexOf] = getData;
+        } else if (allowInsert) {
+            characters.push(getData);
         } else {
             toastr.error(t`Character ${avatarUrl} not found in the list`, t`Error`, { timeOut: 5000, preventDuplicates: true });
         }
+    } else if (allowInsert) {
+        throw new Error(`Failed to refresh character card: HTTP ${response.status}`);
     }
 }
 
@@ -2063,6 +1982,7 @@ export function getCharacterSource(chId = this_chid) {
 }
 
 async function applyCharactersSnapshot(getData) {
+    void checkAssistantImage(getData.some(character => character.avatar === defaultAssistantAvatar));
     const previousCharacter = characters[this_chid];
     const previousAvatar = previousCharacter?.avatar;
     characters.splice(0, characters.length);
@@ -2209,9 +2129,6 @@ export async function replaceCurrentChat(avatar = characters[this_chid]?.avatar,
 }
 
 export async function showMoreMessages(messagesToLoad = null) {
-    if (shouldUseBoundedChatSurface()) {
-        throw new Error('Show More is unavailable while bounded ChatSurface is active');
-    }
     const mountedMessageIds = chatSurface.getMountedMessageIds();
     const firstDisplayedMesId = mountedMessageIds[0];
     let messageId = Number(firstDisplayedMesId);
@@ -2264,9 +2181,7 @@ export async function printMessages({ frontendSourceHandoffEvent = null, isCurre
     let startIndex = 0;
     const count = power_user.chat_truncation || Number.MAX_SAFE_INTEGER;
 
-    if (shouldUseBoundedChatSurface()) {
-        $('#show_more_messages').remove();
-    } else if (chat.length > count) {
+    if (chat.length > count) {
         startIndex = chat.length - count;
         chatElement.append('<div id="show_more_messages">Show more messages</div>');
     }
@@ -2301,13 +2216,6 @@ export async function redisplayChat({ targetChat = chat, startIndex = 0, fade = 
         isCurrent,
     });
     if (!result || !isCurrent()) return;
-    if (result.bounded) {
-        if (!fade) {
-            refreshSwipeButtons(false, false);
-        }
-        console.info(`Rendered bounded projection (${result.mountedCount}/${targetChat.length}) in ${((performance.now() - t1) / 1000).toFixed(3)} seconds.`);
-        return;
-    }
 
     if (result.replaceMessageIds.length > 0) {
         applyCharacterTagsToMessageDivs({ mesIds: result.replaceMessageIds });
@@ -2364,8 +2272,14 @@ export function cancelDebouncedChatSave() {
         console.debug('Debounced chat save cancelled');
         clearTimeout(chatSaveTimeout);
         chatSaveTimeout = null;
+        notifyChatActivity();
     }
     pendingChatSaveTask = null;
+}
+
+export function hasPendingChatSave() {
+    return isChatSaving || Boolean(pendingChatSaveTask || unconfirmedChat)
+        || (!selected_group && chat.at(-1)?.extra?.veridis_incomplete === true);
 }
 
 /**
@@ -2375,6 +2289,7 @@ export function cancelDebouncedChatSave() {
  * @param {() => boolean} [options.isCurrent] Owner of this clear operation.
  */
 export async function clearChat({ clearData = false, isCurrent = beginChatNavigation() } = {}) {
+    notifyChatActivity();
     cancelDebouncedChatSave();
     cancelDebouncedMetadataSave();
     closeMessageEditor();
@@ -2396,7 +2311,6 @@ export async function clearChat({ clearData = false, isCurrent = beginChatNaviga
 
     if (clearData) {
         chat.length = 0;
-        releaseCurrentSwipeSource();
     }
 }
 
@@ -2461,7 +2375,7 @@ export async function deleteMessage(id, swipeDeletionIndex = undefined, askConfi
 
     if (this_edit_mes_id === index) {
         this_edit_mes_id = undefined;
-        syncChatSurfaceProjectionHold();
+        notifyChatActivity();
     }
 
     refreshActiveSwipeButtons();
@@ -3025,10 +2939,18 @@ export function updateMessageBlock(messageId, message, { rerenderMessage = true 
         return;
     }
     if (rerenderMessage) {
-        replaceMesTextHtmlWithRuntimePolicy(
-            /** @type {HTMLElement} */ (messageElement[0]),
-            getMessageTextHTML(message, { messageId }),
-        );
+        const row = /** @type {HTMLElement} */ (messageElement[0]);
+        const panel = row.querySelector('.mes_text .TH-render');
+        replaceMesTextHtmlWithRuntimePolicy(row, getMessageTextHTML(message, { messageId }));
+        // A legacy caller may omit MESSAGE_UPDATED. Give normal listeners
+        // first claim, then ask only JSR to restore a lost panel.
+        if (panel && !row.contains(panel)) {
+            requestAnimationFrame(() => {
+                if (row.isConnected && chat[messageId] === message && row.querySelector('.mes_text pre:not(.TH-render > pre)')) {
+                    void eventSource.emit('TH_REQUEST_RENDER_MESSAGE', messageId);
+                }
+            });
+        }
     }
 
     const { tokenRate } = formatGenerationTimer(message.gen_started, message.gen_finished, message.extra?.token_count);
@@ -3769,7 +3691,7 @@ export function updateMessageElement(mes, { messageId = chat.length - 1, message
         'type': mes.extra?.type ?? '',
     });
 
-    messageElement.find('.avatar img').attr('src', avatarImg);
+    showAvatar(messageElement.find('.avatar img')[0], avatarImg);
     messageElement.find('.ch_name .name_text').text(mes.name);
     messageElement.find('.timestamp').text(timestamp).attr('title', `${mes.extra?.api ? mes.extra.api + ' - ' : ''}${mes.extra?.model ?? ''}`);
     messageElement.find('.mesIDDisplay').text(`#${messageId}`);
@@ -4722,6 +4644,7 @@ class StreamingProcessor {
             this.sendTextarea.value = '';
             this.sendTextarea.dispatchEvent(new Event('input', { bubbles: true }));
         } else {
+            this.continuesIncomplete = this.type === 'continue' && chat.at(-1)?.extra?.veridis_incomplete === true;
             await saveReply({ type: this.type, getMessage: text, fromStreaming: true });
             messageId = chat.length - 1;
             this.draft = startReplyDraft(messageId, this.type);
@@ -4855,6 +4778,9 @@ class StreamingProcessor {
 
         if (this.type !== 'impersonate') {
             await this.reasoningHandler.finish(messageId);
+            if (!selected_group && !this.continuesIncomplete && !hasAssistantFailure(this.result)) {
+                delete message.extra.veridis_incomplete;
+            }
         }
 
         if (Array.isArray(this.swipes) && this.swipes.length > 0) {
@@ -5458,6 +5384,21 @@ const LEGACY_MCP_GENERATION_CONTEXT = Symbol('legacyMcpGenerationContext');
 let generationInFlightCount = 0;
 let generationHistoryLocator = null;
 
+// Error chunks arrive through the same SSE channel as ordinary replies. Match
+// only the failures produced during this request, never a localized text prefix.
+const generationFailures = new Set();
+assistantFailures.addEventListener('failure', ({ detail }) => {
+    if (generationInFlightCount > 0) generationFailures.add(detail);
+});
+
+function hasAssistantFailure(text) {
+    if (typeof text !== 'string') return false;
+    for (const failure of generationFailures) {
+        if (text.includes(failure)) return true;
+    }
+    return false;
+}
+
 export function waitForGenerationIdle() {
     return generationIdleGate.wait();
 }
@@ -5470,6 +5411,7 @@ async function enterGeneration(dryRun) {
 
         // Prompt-assembly dry runs do not define a chat-history transaction.
         if (dryRun) return;
+        notifyChatActivity();
 
         try {
             generationHistoryLocator = getActiveChatSnapshot().ref;
@@ -5497,6 +5439,7 @@ async function exitGeneration() {
 
     generationInFlightCount -= 1;
     if (generationInFlightCount === 0) {
+        generationFailures.clear();
         const locator = generationHistoryLocator;
         generationHistoryLocator = null;
         try {
@@ -5507,6 +5450,7 @@ async function exitGeneration() {
             console.error('Failed to report chat-history generation finish', error);
         } finally {
             generationIdleGate.markIdle();
+            if (locator) notifyChatActivity();
         }
     }
 }
@@ -6916,6 +6860,7 @@ async function GenerateInternal(type, { automatic_trigger, force_name2, quiet_pr
         //const getData = await response.json();
         const requestContext = data.requestContext;
         let getMessage = extractMessageFromData(data, requestContext?.mainApi);
+        const incomplete = hasAssistantFailure(getMessage);
         let title = extractTitleFromData(data);
         let reasoning = extractReasoningFromData(data, requestContext);
         const toolReasoning = extractReasoningFromData(data, {
@@ -6969,9 +6914,9 @@ async function GenerateInternal(type, { automatic_trigger, force_name2, quiet_pr
         } else {
             // Without streaming we'll be having a full message on continuation. Treat it as a last chunk.
             if (originalType !== 'continue') {
-                ({ type, getMessage } = await saveReply({ type, getMessage, title, swipes, reasoning, imageUrls, reasoningSignature, native, providerReplay, promptCache, hasToolCalls }));
+                ({ type, getMessage } = await saveReply({ type, getMessage, title, swipes, reasoning, imageUrls, reasoningSignature, native, providerReplay, promptCache, hasToolCalls, incomplete }));
             } else {
-                ({ type, getMessage } = await saveReply({ type: 'appendFinal', getMessage, title, swipes, reasoning: promptReasoning.formatContinuation(reasoning), imageUrls, reasoningSignature, native, providerReplay, promptCache, hasToolCalls }));
+                ({ type, getMessage } = await saveReply({ type: 'appendFinal', getMessage, title, swipes, reasoning: promptReasoning.formatContinuation(reasoning), imageUrls, reasoningSignature, native, providerReplay, promptCache, hasToolCalls, incomplete }));
             }
             toolTurnOwner = chat.at(-1) ?? null;
 
@@ -7212,53 +7157,18 @@ function requireAgentPromptAssemblyApi() {
     return promptAssemblyApi;
 }
 
-/** Internal first-party boundary: navigation during the read cancels only the old action. */
-export async function hydrateChatMessageSwipes(messageId) {
-    const message = chat[messageId];
-    if (!message) return false;
-    if (message.tt_swipe_cold) {
-        try {
-            await hydrateMessageSwipes(message);
-        } catch (error) {
-            if (chat[messageId] !== message) return false;
-            toastr.error(t`Could not load this message's swipes.`, t`Swipe Load Failed`);
-            throw error;
-        }
-    }
-    return chat[messageId] === message;
-}
-
 /** Ancillary cleanup never delays deletion and always targets the chat captured before its first await. */
 async function cleanupDeletedMessageStates(messages, saved) {
     try {
         if (selected_group || this_chid === undefined) return;
-        if (!messages.some(message => message.tt_swipe_cold || collectAgentPersistStateIdsFromMessage(message).length)) return;
+        const ids = messages.flatMap(collectAgentPersistStateIdsFromMessage);
+        if (!ids.length) return;
         const chatRef = getActiveChatSnapshot().ref;
-        const [ids] = await Promise.all([
-            collectDeletedAgentStateIds(messages),
-            saved ?? flushDebouncedChatSave(),
-        ]);
+        await (saved ?? flushDebouncedChatSave());
         await pruneAgentPersistentStatesAfterDeletion(ids, chatRef);
     } catch (error) {
         console.warn('Skipped persistent-state cleanup for deleted messages', error);
     }
-}
-
-async function collectDeletedAgentStateIds(messages) {
-    const ids = [];
-    for (const message of messages) {
-        ids.push(...collectAgentPersistStateIdsFromMessage(message));
-        if (message.tt_swipe_cold) {
-            try {
-                const original = await readColdSwipeRecord(message.tt_swipe_cold);
-                ids.push(...collectAgentPersistStateIdsFromMessage(original));
-            } catch (error) {
-                // State-file cleanup is ancillary to deleting the message; the chat save still validates its remaining cold records.
-                console.warn('Skipped persistent-state cleanup for a deleted cold message', error);
-            }
-        }
-    }
-    return ids;
 }
 
 function collectAgentPersistStateIdsFromMessage(message) {
@@ -7812,7 +7722,7 @@ function setInContextMessages(msgInContextCount, type) {
     // Update last id to chat. No metadata save on purpose, gets hopefully saved via another call
     const lastMessageId = Math.max(0, chat.length - msgInContextCount);
     chat_metadata.lastInContextMessageId = lastMessageId;
-    if (!syncLastInContextMessageMarker() && !shouldUseBoundedChatSurface()) {
+    if (!syncLastInContextMessageMarker()) {
         const firstMessageId = getFirstDisplayedMessageId();
         chatElement.find(`.mes[mesid="${firstMessageId}"]`).addClass('lastInContext');
     }
@@ -8377,12 +8287,13 @@ async function processImageAttachment(message, { imageUrls }) {
  * @property {object?} [providerReplay] Original response text and request connection for provider replay
  * @property {{ input_tokens: number, cached_tokens: number }?} [promptCache] Prompt cache usage for this request
  * @property {boolean} [hasToolCalls] Whether the message owns tool calls
+ * @property {boolean} [incomplete] Host failure delivered as assistant text
  *
  * @typedef {object} SaveReplyResult
  * @property {string} type Type of generation
  * @property {string} getMessage Generated message
  */
-export async function saveReply({ type, getMessage, fromStreaming = false, title = '', swipes = [], reasoning = '', imageUrls = [], reasoningSignature = null, native = null, providerReplay = null, promptCache = null, hasToolCalls = false }) {
+export async function saveReply({ type, getMessage, fromStreaming = false, title = '', swipes = [], reasoning = '', imageUrls = [], reasoningSignature = null, native = null, providerReplay = null, promptCache = null, hasToolCalls = false, incomplete = false }) {
     // Backward compatibility
     if (arguments.length > 1 && typeof arguments[0] !== 'object') {
         console.trace('saveReply called with positional arguments. Please use an object instead.');
@@ -8413,6 +8324,12 @@ export async function saveReply({ type, getMessage, fromStreaming = false, title
     }
 
     const replayMetadata = native || reasoningSignature || hasToolCalls ? providerReplay : undefined;
+
+    // Extensions can commit during MESSAGE_RECEIVED, before the final checkpoint.
+    // Mark even the interim version, and clear it only on successful completion.
+    const keepLocal = !selected_group && (fromStreaming || incomplete);
+    if (keepLocal && ['swipe', 'append', 'appendFinal', 'continue'].includes(type)) lastMessage.extra.veridis_incomplete = true;
+    else if (!selected_group && type === 'swipe') delete lastMessage.extra.veridis_incomplete;
 
     let oldMessage = '';
     const generationFinished = new Date();
@@ -8523,6 +8440,7 @@ export async function saveReply({ type, getMessage, fromStreaming = false, title
                 ...(promptCache ? { prompt_cache: promptCache } : {}),
                 ...(native !== null && native !== undefined ? { native } : {}),
                 ...(replayMetadata ? { provider_replay: replayMetadata } : {}),
+                ...(keepLocal ? { veridis_incomplete: true } : {}),
             },
         };
 
@@ -8606,7 +8524,6 @@ export async function saveReply({ type, getMessage, fromStreaming = false, title
  */
 export function ensureSwipes(message) {
     let updated = false;
-    if (message?.tt_swipe_cold) return updated;
 
     if (!message || typeof message !== 'object') {
         console.trace(`[ensureSwipes] failed. '${message}' is not an object.`);
@@ -8933,7 +8850,7 @@ export function setOnlineStatus(value) {
 
 export function setEditedMessageId(value) {
     this_edit_mes_id = value;
-    syncChatSurfaceProjectionHold();
+    notifyChatActivity();
 }
 
 export function setSendButtonState(value) {
@@ -9144,6 +9061,7 @@ export function saveChatDebounced() {
         pendingChatSaveTask = null;
         await task?.();
     }, DEFAULT_SAVE_EDIT_TIMEOUT);
+    notifyChatActivity();
 }
 
 export function flushDebouncedChatSave() {
@@ -9236,6 +9154,14 @@ export function persistedChatMetadata(overrides) {
     return metadata;
 }
 
+async function confirmCurrentWrite(write, body) {
+    const attempt = { body: body || unconfirmedChat?.body };
+    unconfirmedChat = attempt;
+    const result = await write;
+    if (result !== false && attempt === unconfirmedChat && (body || !attempt.body)) unconfirmedChat = null;
+    return result;
+}
+
 async function saveChatUnsafe({ chatName, withMetadata, mesId, force = false, chatData = undefined, commitReason = CHAT_COMMIT_REASON.MUTATION } = {}) {
     if (arguments.length > 0 && typeof arguments[0] !== 'object') {
         console.trace('saveChat called with positional arguments. Please use an object instead.');
@@ -9270,7 +9196,7 @@ async function saveChatUnsafe({ chatName, withMetadata, mesId, force = false, ch
     };
     const payload = [chatHeader, ...trimmedChat];
 
-    return await runChatSave({
+    const write = runChatSave({
         title: t`Chat could not be saved`,
         save: () => saveCharacterChatPayload({
             characterName: characters[this_chid].name,
@@ -9283,6 +9209,8 @@ async function saveChatUnsafe({ chatName, withMetadata, mesId, force = false, ch
         // A forced save skips the integrity check, so nothing is left to recover.
         recover: force ? undefined : () => saveChatUnsafe({ chatName, withMetadata, mesId, force: true, chatData, commitReason }),
     });
+    if (fileName !== getCurrentChatId() || mesId !== undefined || Array.isArray(chatData)) return write;
+    return confirmCurrentWrite(write, true);
 }
 
 /**
@@ -9344,6 +9272,7 @@ export function getThumbnailUrl(type, file, t = false) {
  * @param {string} avatarKey Character avatar filename
  */
 export async function refreshCharacterAvatarImages(avatarKey) {
+    if (avatarKey === defaultAssistantAvatar) await checkAssistantImage(true);
     const urls = new Set([
         getThumbnailUrl('avatar', avatarKey),
         getListThumbnailUrl('avatar', avatarKey),
@@ -9458,12 +9387,12 @@ export async function unshallowCharacter(characterId) {
 }
 
 export async function getChat({ allowNewChat = false, isCurrent = beginChatNavigation() } = {}) {
+    const finish = beginChatWork();
     const startedChid = this_chid;
     const startedSelectedGroup = selected_group;
     const isStillSelected = () => isCurrent() && startedSelectedGroup === selected_group && startedChid === this_chid;
     let startedCharacter;
     let startedChatFile;
-    let data;
 
     try {
         await unshallowCharacter(startedChid);
@@ -9475,8 +9404,7 @@ export async function getChat({ allowNewChat = false, isCurrent = beginChatNavig
         startedChatFile = startedCharacter?.chat;
         const isStillActive = () => isStillSelected() && characters[startedChid]?.chat === startedChatFile
             && characters[startedChid]?.avatar === startedCharacter?.avatar;
-        data = await loadCharacterChatPayload({
-            coldSwipes: coldSwipesEnabled(),
+        const data = await loadCharacterChatPayload({
             characterName: startedCharacter?.name,
             avatarUrl: startedCharacter?.avatar,
             fileName: startedChatFile,
@@ -9512,7 +9440,7 @@ export async function getChat({ allowNewChat = false, isCurrent = beginChatNavig
         toastr.error(t`Chat could not be loaded.`, t`Chat Load Failed`);
         throw error;
     } finally {
-        discardColdChatPayload(data);
+        finish();
     }
 }
 
@@ -10062,6 +9990,7 @@ function setMessageText(messageId, text) {
     const message = chat[messageId];
     message.extra ??= {};
     if (message.mes !== text) {
+        delete message.extra.veridis_incomplete;
         delete message.extra.reasoning_signature;
         delete message.extra.native;
     }
@@ -10079,6 +10008,7 @@ function openMessageDelete(fromSlashCommand) {
         hideSwipeButtons();
         this_del_mes = -1;
         is_delete_mode = true;
+        notifyChatActivity();
         $('#dialogue_del_mes').css('display', 'block');
         $('#send_form').css('display', 'none');
         syncMountedDeleteState(chatSurface.getMountedMessageIds());
@@ -10113,7 +10043,7 @@ function removeMessageEditor(message, messageId) {
     message.find('.edit_textarea').remove();
     if (messageId === this_edit_mes_id) {
         this_edit_mes_id = undefined;
-        syncChatSurfaceProjectionHold();
+        notifyChatActivity();
     }
 }
 
@@ -10159,7 +10089,7 @@ export async function messageEdit(editMessageId) {
     }
 
     this_edit_mes_id = editMessageId;
-    syncChatSurfaceProjectionHold();
+    notifyChatActivity();
     this_edit_mes_chname = editMessage.name || (editMessage.is_user ? name1 : name2);
 
     refreshActiveSwipeButtons();
@@ -11340,8 +11270,6 @@ export async function deleteSwipe(swipeId = null, messageId = chat.length - 1) {
         return;
     }
 
-    if (!await hydrateChatMessageSwipes(messageId)) return;
-
     let newSwipeId;
     if (swipeId < currentSwipeId) {
         newSwipeId = currentSwipeId - 1;
@@ -11404,7 +11332,7 @@ export async function saveMetadata() {
         return;
     }
 
-    return enqueueChatSave(() => runChatSave({
+    return enqueueChatSave(() => confirmCurrentWrite(runChatSave({
         title: t`Chat could not be saved`,
         save: () => {
             const character = characters[this_chid];
@@ -11416,7 +11344,7 @@ export async function saveMetadata() {
             });
         },
         recover: () => saveChatUnsafe({ force: true }),
-    }));
+    }), false));
 }
 
 export async function saveChatConditional(commitReason = CHAT_COMMIT_REASON.MUTATION) {
@@ -11472,6 +11400,22 @@ export function updateViewMessageIds() {
     updateEditArrowClasses();
 }
 
+/** Reconcile a new snapshot of the same chat without clearing its mounted messages. */
+export function reconcileLoadedChat({ singleAppend }) {
+    if (singleAppend) {
+        addOneMessage(chat.at(-1), { scroll: false });
+        return finalizeMessageContent(chat.length - 1);
+    }
+    // Keep the user's expanded history, including rows loaded via Show More.
+    const first = chatSurface.getMountedMessageIds()[0];
+    const start = first < chat.length ? first : Math.max(0, chat.length - (power_user.chat_truncation || chat.length));
+    const ids = Array.from({ length: chat.length - start }, (_, index) => start + index);
+    reconcileMountedChatSurface({ includeMessageIds: ids });
+    if (!start) $('#show_more_messages').remove();
+    syncMountedChatViewState(ids);
+    return Promise.all(chatSurface.getMountedMessageIds().map(id => finalizeMessageContent(id)));
+}
+
 /** @param {readonly number[]} messageIds */
 function syncMountedDeleteState(messageIds) {
     for (const messageId of messageIds) {
@@ -11521,10 +11465,6 @@ function syncMountedChatViewState(messageIds) {
     updateEditArrowClasses();
 }
 
-function shouldUseBoundedChatSurface() {
-    return chatSurface.isBoundedView();
-}
-
 function reconcileMountedChatSurface(options = {}) {
     return withMessageDepths(() => chatSurface.reconcileMounted(options));
 }
@@ -11539,25 +11479,8 @@ export function rerenderChatMessage(messageId) {
     return chatSurface.rerenderMessage(messageId);
 }
 
-export function isBoundedChatSurfaceView() {
-    return shouldUseBoundedChatSurface();
-}
-
-export function jumpBoundedChatSurfaceToMessage(messageId) {
-    return chatSurface.jumpToMessage(messageId);
-}
-
-export function syncChatSurfaceProjectionHold() {
-    chatSurface.setProjectionHeld(
-        chatSurfaceStructureMutationDepth > 0
-        || Number.isInteger(this_edit_mes_id)
-        || document.querySelector('.reasoning_edit_textarea') !== null,
-    );
-}
-
 /**
- * Keeps geometry projection out of an upstream event-before-render structure write.
- * The callback must reconcile the final chat structure before it returns.
+ * Reconcile the mounted rows if an event fails after changing the chat.
  * @template T
  * @param {() => Promise<T>} callback
  * @returns {Promise<T>}
@@ -11566,16 +11489,14 @@ export async function withChatSurfaceStructureMutation(callback) {
     if (typeof callback !== 'function') {
         throw new TypeError('ChatSurface structure mutation requires a callback');
     }
-    chatSurfaceStructureMutationDepth++;
-    syncChatSurfaceProjectionHold();
+    notifyChatActivity();
     try {
         return await callback();
     } catch (error) {
         reconcileMountedChatSurface();
         throw error;
     } finally {
-        chatSurfaceStructureMutationDepth--;
-        syncChatSurfaceProjectionHold();
+        notifyChatActivity();
     }
 }
 
@@ -11847,6 +11768,7 @@ export async function createOrEditCharacter(e) {
             toastr.error(t`Cannot create characters while generating. Stop the request and try again.`, t`Creation aborted`);
             return;
         }
+        const finish = beginChatWork();
         try {
             //if the character name text area isn't empty (only posible when creating a new character)
             let url = '/api/characters/create';
@@ -11944,8 +11866,11 @@ export async function createOrEditCharacter(e) {
         } catch (error) {
             console.error('Error creating character', error);
             toastr.error(t`Failed to create character`);
+        } finally {
+            finish();
         }
     } else {
+        const finish = beginChatWork();
         try {
             let url = '/api/characters/edit';
 
@@ -12011,6 +11936,8 @@ export async function createOrEditCharacter(e) {
         } catch (error) {
             console.log(error);
             toastr.error(t`Something went wrong while saving the character, or the image file provided was in an invalid format. Double check that the image is not a webp.`);
+        } finally {
+            finish();
         }
     }
 }
@@ -12418,8 +12345,9 @@ export async function swipe(event, direction, { source, repeated, message = chat
     }
 
     swipeState = SWIPE_STATE.SWIPING;
+    notifyChatActivity();
     try {
-        if (!await hydrateChatMessageSwipes(mesId)) return;
+        if (!chat[mesId]) return;
         if (mesId === Number(this_edit_mes_id)) {
             closeMessageEditor();
         }
@@ -12522,6 +12450,7 @@ export async function swipe(event, direction, { source, repeated, message = chat
         }
     } finally {
         swipeState = SWIPE_STATE.NONE;
+        notifyChatActivity();
         delete document.body.dataset.swiping;
         showSwipeButtons();
     }
@@ -13822,6 +13751,7 @@ jQuery(async function () {
         $('#send_form').css('display', css_send_form_display);
         this_del_mes = -1;
         is_delete_mode = false;
+        notifyChatActivity();
         syncMountedDeleteState(chatSurface.getMountedMessageIds());
         showSwipeButtons();
         document.getElementById('options_button').focus({ preventScroll: true });
@@ -13836,6 +13766,7 @@ jQuery(async function () {
         const deleteFrom = this_del_mes;
         this_del_mes = -1;
         is_delete_mode = false;
+        notifyChatActivity();
         syncMountedDeleteState(chatSurface.getMountedMessageIds());
 
         try {

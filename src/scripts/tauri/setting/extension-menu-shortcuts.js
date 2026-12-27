@@ -9,8 +9,8 @@ const DEFAULT_SHORTCUT_IDS = ['sync'];
 const SHORTCUTS = [
     {
         id: 'sync',
-        label: 'Sync Panel',
-        icon: 'fa-rotate',
+        label: 'Cross-device continuity',
+        icon: 'fa-right-left',
         available: () => getActiveIosPolicyCapabilities()?.sync?.lan !== false,
         open: async () => {
             const { openSyncPopup } = await import('./setting-panel/sync-popup.js');

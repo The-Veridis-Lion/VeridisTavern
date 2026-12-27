@@ -3,6 +3,7 @@ import { eventSource, event_types } from './events.js';
 import { debounce_timeout } from './constants.js';
 import { debounce, cancelDebounce } from './utils.js';
 import { StructuredCloneMap } from './util/StructuredCloneMap.js';
+import { migrateCharacterFilter } from './world-info-character-filter.js';
 import { registerLifecycleFlushHandler } from '../tauri/main/services/lifecycle/lifecycle-flush-service.js';
 
 /** Working documents, including edits awaiting persistence. API reads still read disk. */
@@ -33,6 +34,12 @@ async function requireSuccess(response, name, operation) {
     throw new Error(`World info ${operation} failed for "${name}" (${response.status}): ${message}`);
 }
 
+function normalizeCharacterFilters(data) {
+    for (const entry of Object.values(data?.entries ?? {})) {
+        if (entry?.characterFilter != null) entry.characterFilter = migrateCharacterFilter(entry.characterFilter);
+    }
+}
+
 export async function loadWorldInfo(name) {
     name = String(name ?? '');
     if (name === '') return;
@@ -48,6 +55,7 @@ export async function loadWorldInfo(name) {
         });
         await requireSuccess(response, name, 'read');
         const data = await response.json();
+        normalizeCharacterFilters(data);
         if (reads.get(name) === pending) worldInfoCache.set(name, data);
         return data;
     })();
@@ -113,6 +121,7 @@ export async function flushWorldInfoSaves(reason = 'worldinfo_flush', names = nu
 export async function saveWorldInfo(name, data, immediately = false) {
     name = String(name ?? '');
     if (name === '' || !data) return;
+    normalizeCharacterFilters(data);
     reads.delete(name);
     worldInfoCache.set(name, data);
     dirty.set(name, { data, revision: ++revision });

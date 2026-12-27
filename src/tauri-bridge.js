@@ -92,11 +92,6 @@ export function getCurrentWindow() {
     return getCurrentWindow();
 }
 
-// Optional plugin: absence is a valid state, not an error.
-export function getBarcodeScanner() {
-    return getTauri()?.barcodeScanner;
-}
-
 export const convertFileSrc = (path, protocol) => {
     const fn = getTauri()?.core?.convertFileSrc;
     if (typeof fn !== 'function') {

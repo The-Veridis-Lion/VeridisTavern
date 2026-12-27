@@ -7,7 +7,6 @@ import {
 import { syncElementAttributes } from './mes-text-content.js';
 import { isEmbeddedRuntimeTakeoverDisabled } from '../../../tauri/main/services/embedded-runtime/embedded-runtime-profile-state.js';
 import { getInstalledChatSurfaceController } from '../../../tauri/main/services/chat-surface/runtime.js';
-import { isChatVirtualizationEnabled } from '../../../tauri/main/services/chat-surface/chat-virtualization-state.js';
 import { morphdom } from '../../../lib.js';
 import { segmentExistingTextInElement } from '../../util/stream-fadein.js';
 
@@ -21,10 +20,7 @@ function commitTransaction(messageElement, transaction, transient) {
 }
 
 /**
- * Replaces `.mes_text` HTML using the active TauriTavern runtime policy.
- *
- * - `embedded_runtime_profile = off`: restore upstream SillyTavern write semantics
- * - otherwise: delegate to the embedded-runtime render transaction
+ * Commits prepared message HTML through the active ChatSurface and embedded runtime.
  *
  * @param {HTMLElement} messageElement `.mes` element.
  * @param {string} html New HTML for `.mes_text`.
@@ -104,7 +100,7 @@ export function writeStreamingMesText(messageElement, content, blocks, { fadeIn 
  * @param {{ frontendSourceHandoffEvent?: string | null }} [options]
  */
 export function prepareMesTextHtmlWithRuntimePolicy(messageElement, html, { frontendSourceHandoffEvent = null } = {}) {
-    if (!isChatVirtualizationEnabled() && !isEmbeddedRuntimeTakeoverDisabled()) {
+    if (!isEmbeddedRuntimeTakeoverDisabled()) {
         return prepareMesTextHtmlPreservingEmbeddedRuntimes(messageElement, html, { frontendSourceHandoffEvent });
     }
 

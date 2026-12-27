@@ -67,8 +67,6 @@ import {
     this_chid,
     updateSwipeCounter,
     rerenderChatMessage,
-    isBoundedChatSurfaceView,
-    jumpBoundedChatSurfaceToMessage,
     withChatSurfaceStructureMutation,
 } from '../script.js';
 import { extension_prompt_roles, extension_prompt_types } from './extension-prompts.js';
@@ -3329,9 +3327,6 @@ export function initDefaultSlashCommands() {
         name: 'chat-render',
         helpString: t`Renders a specified number of messages into the chat window. Displays all messages if no argument is provided.`,
         callback: async (args, number) => {
-            if (isBoundedChatSurfaceView()) {
-                throw new Error(t`/chat-render is unavailable while chat virtualization is enabled. Use /chat-jump to navigate to a message.`);
-            }
             await showMoreMessages(number && !isNaN(Number(number)) ? Number(number) : Number.MAX_SAFE_INTEGER);
             if (isTrueBoolean(String(args?.scroll ?? ''))) {
                 setChatScrollTop(0);
@@ -3516,12 +3511,6 @@ export function initDefaultSlashCommands() {
             if (isNaN(messageIndex) || messageIndex < 0 || messageIndex >= chat.length) {
                 toastr.warning(t`Invalid message index: ${index}. Please enter a number between 0 and ${chat.length}.`);
                 console.warn(`WARN: Invalid message index provided for /chat-jump: ${index}. Max index: ${chat.length}`);
-                return '';
-            }
-
-            if (isBoundedChatSurfaceView()) {
-                const messageElement = jumpBoundedChatSurfaceToMessage(messageIndex);
-                flashHighlight($(messageElement), 2000);
                 return '';
             }
 

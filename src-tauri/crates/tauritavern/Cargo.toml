@@ -1,6 +1,6 @@
 [package]
 name = "tauritavern"
-version = "1.0.3"
+version = "1.0.4"
 description = "SillyTavern backend rebuilt with Tauri and Rust"
 authors = ["TauriTavern Team"]
 edition = "2024"
@@ -52,7 +52,6 @@ url = { workspace = true }
 percent-encoding = "2"
 zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 mime_guess = "2.0.5"
-qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 dunce = "1"
 rayon = "1.10"
 tt-domain = { path = "../tt-domain" }
@@ -86,9 +85,14 @@ tempfile = { workspace = true }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+
 # Cargo dependency selection cannot see tauri-build's desktop/mobile cfg aliases.
 [target.'cfg(any(target_os = "macos", windows, all(target_os = "linux", not(target_env = "ohos"))))'.dependencies]
+sha2 = { workspace = true }
 tt-adapter-http = { path = "../tt-adapter-http", features = ["lan-web"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 tauri-plugin-pilot = { version = "0.8.1", optional = true }
 tauri-plugin-single-instance = "2.5.3"
 tauri-plugin-window-state = "2.5.0"
@@ -99,14 +103,11 @@ tauri-plugin-window-state = "2.5.0"
 tauri = { workspace = true, features = ["tray-icon"] }
 tauri-winrt-notification = "0.8.1"
 webview2-com = "0.39.1"
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies]
 webkit2gtk = "2.0.2"
 cairo-rs = { version = "0.18.5", features = ["png"] }
-
-[target.'cfg(any(target_os = "android", target_os = "ios", target_env = "ohos"))'.dependencies]
-tauri-plugin-barcode-scanner = "2.5.2"
 
 # Mobile builds must not enable the desktop-only `press` feature.
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
@@ -126,6 +127,7 @@ objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std",
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.4"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSImage"] }
 block2 = "0.6.2"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSData", "NSError", "NSString", "NSGeometry", "objc2-core-foundation"] }
 

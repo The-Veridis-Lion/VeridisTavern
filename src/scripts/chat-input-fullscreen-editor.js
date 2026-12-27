@@ -269,9 +269,15 @@ export function installChatInputFullscreenEditor({ sendTextArea, sendMessage, ca
 
     // Capture before CodeMirror handles Mod-Enter as an editor command.
     dialog.addEventListener('keydown', (event) => {
+        // Some IMEs report 229 after compositionend. Leave candidate confirmation
+        // and cancellation to the browser, without also running editor shortcuts.
+        if ((event.key === 'Enter' || event.key === 'Escape') && (event.isComposing || event.keyCode === 229)) {
+            event.stopPropagation();
+            return;
+        }
         const origin = event.composedPath()[0];
         if (origin !== textarea && !origin.closest('.cm-content')) return;
-        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && !event.isComposing) {
+        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
             event.preventDefault();
             event.stopPropagation();
             void sendFromEditor();
@@ -280,7 +286,7 @@ export function installChatInputFullscreenEditor({ sendTextArea, sendMessage, ca
 
     dialog.addEventListener('keydown', (event) => {
         event.stopPropagation();
-        if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) {
+        if (event.key === 'Escape' && !event.defaultPrevented) {
             event.preventDefault();
             closeEditor({ focusSource: !isMobileHost(), reason: 'cancel' });
         }

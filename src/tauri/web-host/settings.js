@@ -11,6 +11,25 @@ function mergeDefaults(defaults, saved) {
     return result;
 }
 
+/** Match the native host's startup migration while preserving other session data.
+ * @param {Record<string, any>} value @param {Record<string, any>} defaults */
+function normalizeRuntimeSettings(value, defaults) {
+    let changed = false;
+    for (const key of ['panel_runtime_profile', 'chat_virtualization_enabled', 'cold_swipes_enabled']) {
+        if (Object.hasOwn(value, key)) {
+            delete value[key];
+            changed = true;
+        }
+    }
+    for (const key of ['embedded_runtime_profile', 'codemirror_editor_enabled']) {
+        if (value[key] !== defaults[key]) {
+            value[key] = defaults[key];
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 /** @param {import('./install.js').HostStatePart} store @param {() => Promise<any>} loadDefaults */
 export function createSettings(store, loadDefaults) {
     /** Option fields ignore null; arrays and scalar values replace, objects update declared fields. @param {any} target @param {any} patch @param {any} shape */
@@ -26,7 +45,12 @@ export function createSettings(store, loadDefaults) {
     /** @param {any} initial */
     const read = initial => structuredClone(mergeDefaults(initial, store.load() ?? {}));
     return {
-        async get() { return read(await loadDefaults()); },
+        async get() {
+            const initial = await loadDefaults();
+            const value = read(initial);
+            if (normalizeRuntimeSettings(value, initial)) store.save(structuredClone(value));
+            return value;
+        },
         /** @param {any} patch */
         async update(patch) {
             patch = structuredClone(patch);
@@ -35,6 +59,7 @@ export function createSettings(store, loadDefaults) {
             // Not in the update DTO; each has its own command.
             const { updates, allow_keys_exposure: _keys, request_proxy: _proxy, ...options } = patch;
             applyOptions(value, options, initial);
+            normalizeRuntimeSettings(value, initial);
             // This DTO contains required fields rather than nested Option patches.
             if (updates != null) {
                 if (updates.channel != null) value.updates.channel = updates.channel;

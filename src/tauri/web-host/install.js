@@ -21,7 +21,10 @@ import { TAURI_GRACEFUL_EXIT_EVENT } from '../main/services/lifecycle/lifecycle-
  * @typedef {{ status: number, headers: Record<string, string>, body: string | ReadableStream<Uint8Array> | null }} BackendResponse
  * @typedef {{
  *   identity: import('../../scripts/util/host-identity.js').HostIdentity,
- *   backend: { handle: (request: BackendRequest) => BackendResponse },
+ *   backend: {
+ *     handle: (request: BackendRequest) => BackendResponse | Promise<BackendResponse>,
+ *     commitChatPayload?: (address: {avatar_url: string, file_name: string}, text: string, force: boolean) => Promise<void>,
+ *   },
  *   store: { load: () => Record<string, any> | null, save: (value: Record<string, any>) => void },
  * }} WebHostOptions
  * @typedef {Record<string, (args: any, options: any) => any>} CommandHandlers

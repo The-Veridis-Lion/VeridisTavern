@@ -114,3 +114,7 @@ Promise<{ opened: boolean }>
   - The target lorebook or entry does not exist.
 - Other exceptions are thrown directly.
   - This is intentional, so issues surface promptly during development.
+
+## Entry filters in the 1.0.4 development build
+
+The persisted entry field `characterFilter` uses a list of `{ type, name, state }` records. A type is `character`, `tag` or `persona`. Preserve the stored identifier even if the current device cannot resolve it. A matching `excluded` item blocks the entry. Every `required` item must match. If any `oneOf` items exist, at least one must match. An empty list adds no condition. Legacy filters with both included names and tags migrate to `oneOf` names and `required` tags. A character uses its avatar filename without the extension, a tag uses its tag ID, and a persona uses its avatar filename. An activation reference contains only the lorebook name and entry ID.

@@ -18,7 +18,6 @@ import { createDetachedParticipantContext } from './participant-lifecycle.js';
  *   root: HTMLElement;
  *   residencies: ReturnType<import('./message-residency-index.js').createMessageResidencyIndex>;
  *   participants: ReturnType<import('./participant-lifecycle.js').createChatSurfaceParticipantLifecycle>;
- *   runtimeAdmission: ReturnType<import('./runtime-admission.js').createRuntimeAdmission>;
  *   discard: (elements: Iterable<HTMLElement>) => void;
  *   assertHealthy: () => void;
  *   setFault: (error: unknown) => Error;
@@ -31,7 +30,6 @@ export function createMessageContentReconciler({
     root,
     residencies,
     participants,
-    runtimeAdmission,
     discard,
     assertHealthy,
     setFault,
@@ -154,7 +152,7 @@ export function createMessageContentReconciler({
         if (notifyParticipants) {
             try {
                 participants.connected(prepared, ['didCommitContent']);
-                runtimeAdmission.register(participants.runtimeCandidates(prepared));
+                participants.activateRuntimes(prepared);
                 assertLiveContent(record, liveContent);
             } catch (error) {
                 throw setFault(error);

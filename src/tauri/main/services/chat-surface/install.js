@@ -1,21 +1,14 @@
 // @ts-check
 
-import libs from '../../../../lib.js';
 import { createChatDomAdapter } from '../../adapters/chat-surface/chat-dom-adapter.js';
 import { createChatScrollAdapter } from '../../adapters/chat-surface/chat-scroll-adapter.js';
 import { installFrontendSourceHandoff } from '../../adapters/chat-surface/frontend-source-handoff.js';
-import { createTanStackVirtualAdapter } from '../../adapters/chat-surface/tanstack-virtual-adapter.js';
-import { DYNAMIC_THEME_CHANGED_EVENT } from '../dynamic-theme/constants.js';
-import { createBoundedChatSurface } from './bounded-chat-surface.js';
 import { createChatSurfaceController } from './chat-surface-controller.js';
-import { isChatVirtualizationEnabled } from './chat-virtualization-state.js';
 import { createContentPreparation } from './content-preparation.js';
 import {
     getChatSurfaceParticipantRegistry,
     installChatSurfaceController,
 } from './runtime.js';
-
-export const CHAT_LAYOUT_CHANGED_EVENT = 'sillytavern:chat-layout-changed';
 
 /**
  * Concrete ChatSurface composition root for the SillyTavern frontend.
@@ -30,8 +23,6 @@ export const CHAT_LAYOUT_CHANGED_EVENT = 'sillytavern:chat-layout-changed';
  *   refreshMessageDetails: (element: HTMLElement) => void;
  *   prepareContentTransaction: (element: HTMLElement, html: string) => { content: HTMLElement; commit: () => unknown };
  *   emitEvent: (event: string, messageId: number, ...args: any[]) => Promise<void>;
- *   syncMountedViewState: (messageIds: readonly number[]) => void;
- *   onFault: (error: Error) => void;
  * }} deps
  */
 export function installChatSurfaceRuntime({
@@ -44,35 +35,29 @@ export function installChatSurfaceRuntime({
     refreshMessageDetails,
     prepareContentTransaction,
     emitEvent,
-    syncMountedViewState,
-    onFault,
 }) {
     if (!(root instanceof HTMLElement) || typeof prepareMaterializeOptions !== 'function') {
         throw new TypeError('ChatSurface install requires a root element and materialization preparer');
     }
     installFrontendSourceHandoff(root);
 
-    /** @type {ReturnType<typeof createChatSurfaceController> | null} */
-    let controller = null;
     const contentPreparation = createContentPreparation({
         getMessages,
         formatMessage: formatMessageContent,
         commit(messageId, html) {
-            const element = activeController.getMessageElement(messageId);
+            const element = controller.getMessageElement(messageId);
             if (element) {
                 const transaction = prepareContentTransaction(element, html);
                 transaction.content.removeAttribute('aria-busy');
-                activeController.commitContent(element, transaction);
+                controller.commitContent(element, transaction);
             }
         },
         refresh: refreshContent,
-        onFault: error => activeController.fault(error),
+        onFault: error => controller.fault(error),
     });
     const domAdapter = createChatDomAdapter({
         root,
-        guardUnauthorizedMutations: false,
-        onUnauthorizedMutation: error => controller?.fault(error),
-        onExternalRemoval: elements => controller?.reconcileExternalRemovals(elements),
+        onExternalRemoval: elements => controller.reconcileExternalRemovals(elements),
     });
     const scrollAdapter = createChatScrollAdapter(root, {
         animateTop(top, duration) {
@@ -84,7 +69,7 @@ export function installChatSurfaceRuntime({
             jquery(root).animate({ scrollTop: top }, duration);
         },
     });
-    controller = createChatSurfaceController({
+    const controller = createChatSurfaceController({
         getMessages,
         materializeMessage,
         domAdapter,
@@ -93,22 +78,13 @@ export function installChatSurfaceRuntime({
         contentPreparation,
     });
     installChatSurfaceController(controller, contentPreparation);
-    const activeController = controller;
-    const bounded = createBoundedChatSurface({
-        controller: activeController,
-        domAdapter,
-        getMessages,
-        createVirtualAdapter: options => createTanStackVirtualAdapter({ ...options, virtualCore: libs }),
-        onProjectionCommitted: syncMountedViewState,
-        onFault,
-    });
 
     /** @param {number} messageId */
     function updateContent(messageId) {
-        const element = activeController.getMessageElement(messageId);
+        const element = controller.getMessageElement(messageId);
         if (element) {
             const html = formatMessageContent(getMessages()[messageId], messageId);
-            activeController.updateContent(element, prepareContentTransaction(element, html));
+            controller.updateContent(element, prepareContentTransaction(element, html));
         }
     }
 
@@ -117,17 +93,17 @@ export function installChatSurfaceRuntime({
         const canRefresh = (/** @type {any} */ message, /** @type {HTMLElement | null} */ element) => element
             && !contentPreparation.isTransient(message)
             && !element.querySelector('.reasoning_edit_textarea');
-        const entries = activeController.getMountedMessageIds()
+        const entries = controller.getMountedMessageIds()
             .map(messageId => ({ messageId, message: messages[messageId] }))
-            .filter(({ messageId, message }) => canRefresh(message, activeController.getMessageElement(messageId)));
+            .filter(({ messageId, message }) => canRefresh(message, controller.getMessageElement(messageId)));
         const messageIds = entries.map(entry => entry.messageId);
         const contents = await prepareMaterializeOptions({ messages, messageIds });
         withFormattingBatch(() => {
             for (const { messageId, message } of entries) {
-                const element = activeController.getMessageElement(messageId);
+                const element = controller.getMessageElement(messageId);
                 // A display refresh never replaces an editor or a superseded message.
                 if (getMessages()[messageId] !== message || !canRefresh(message, element)) continue;
-                activeController.updateContent(element, prepareContentTransaction(element, contents.get(messageId).messageHtml));
+                controller.updateContent(element, prepareContentTransaction(element, contents.get(messageId).messageHtml));
                 refreshMessageDetails(element);
             }
         });
@@ -145,42 +121,6 @@ export function installChatSurfaceRuntime({
         if (event && getMessages()[messageId] === message) await emitEvent(event, messageId, ...args);
     }
 
-    let lastLayoutWidth = root.clientWidth;
-    let layoutFrame = 0;
-    const scheduleLayoutRefresh = () => {
-        if (layoutFrame) {
-            return;
-        }
-        layoutFrame = requestAnimationFrame(() => {
-            layoutFrame = 0;
-            lastLayoutWidth = root.clientWidth;
-            const { state } = bounded.snapshot();
-            if (state === 'settled' || state === 'gesture-scrolling') {
-                bounded.refreshLayoutMetrics();
-            }
-        });
-    };
-    window.addEventListener(CHAT_LAYOUT_CHANGED_EVENT, scheduleLayoutRefresh);
-    window.addEventListener(DYNAMIC_THEME_CHANGED_EVENT, scheduleLayoutRefresh);
-    window.addEventListener('resize', () => {
-        if (root.clientWidth !== lastLayoutWidth) {
-            scheduleLayoutRefresh();
-        }
-    }, { passive: true });
-    document.fonts?.addEventListener?.('loadingdone', scheduleLayoutRefresh);
-
-    function isBoundedView() {
-        return isChatVirtualizationEnabled()
-            && root.querySelector(':scope > .welcomePanel') === null;
-    }
-
-    /** @param {boolean} managed */
-    function prepareRuntimeAdmission(managed) {
-        if (activeController.getMountedMessageIds().length === 0) {
-            activeController.configureRuntimeAdmission({ mode: managed ? 'managed' : 'eager' });
-        }
-    }
-
     /**
      * @param {{ messages?: any[]; startIndex?: number; frontendSourceHandoffEvent?: string | null; isCurrent?: () => boolean }} [options]
      */
@@ -190,113 +130,44 @@ export function installChatSurfaceRuntime({
         frontendSourceHandoffEvent = null,
         isCurrent = () => true,
     } = {}) {
-        const managed = isBoundedView();
-        const mountedBefore = activeController.getMountedMessageIds();
-        const replaceMessageIds = mountedBefore.filter(
-            messageId => messageId >= startIndex && messageId < messages.length,
-        );
-
-        if (managed) {
-            const materializeOptionsByMessageId = await prepareMaterializeOptions({
-                messages,
-                messageIds: [...new Set([
-                    ...replaceMessageIds,
-                    ...bounded.materializationCandidates(messages.length),
-                ])],
-            });
-            if (!isCurrent()) return null;
-            prepareRuntimeAdmission(managed);
-            withFormattingBatch(() => {
-                if (bounded.snapshot().state === 'inactive') {
-                    bounded.open({ messages, materializeOptionsByMessageId });
-                } else {
-                    bounded.reconcile({ messages, replaceMessageIds, materializeOptionsByMessageId });
-                }
-            });
-            await contentPreparation.ready(activeController.getMountedMessageIds());
-            return Object.freeze({
-                bounded: true,
-                mountedCount: activeController.getMountedMessageIds().length,
-                replaceMessageIds,
-            });
-        }
-
-        const mountedIds = activeController.getMountedMessageIds();
+        const mountedIds = controller.getMountedMessageIds();
         const nextIds = mountedIds.length === 0
             ? Array.from({ length: Math.max(0, messages.length - startIndex) }, (_value, index) => startIndex + index)
             : mountedIds.filter(messageId => messageId < messages.length);
         const replacements = nextIds.filter(messageId => messageId >= startIndex);
         const materializeOptionsByMessageId = await prepareMaterializeOptions({ messages, messageIds: replacements });
         if (!isCurrent()) return null;
-        prepareRuntimeAdmission(managed);
-        withFormattingBatch(() => activeController.reconcile({
+        withFormattingBatch(() => controller.reconcile({
             indices: nextIds,
             messages,
             replaceMessageIds: replacements,
             frontendSourceHandoffEvent,
             materializeOptionsByMessageId,
         }));
-        await contentPreparation.ready(activeController.getMountedMessageIds());
+        await contentPreparation.ready(controller.getMountedMessageIds());
         return Object.freeze({
-            bounded: false,
             replaceMessageIds: replacements,
         });
     }
 
-    function reconcileMounted(options = {}) {
-        const managed = isBoundedView();
-        prepareRuntimeAdmission(managed);
-        return managed ? bounded.reconcile(options) : activeController.reconcileMounted(options);
-    }
-
-    /** @param {{ includeAuxiliary?: boolean }} [options] */
-    function resetEpoch({ includeAuxiliary = false } = {}) {
-        return isChatVirtualizationEnabled()
-            ? bounded.resetEpoch({ includeAuxiliary })
-            : activeController.resetEpoch({ includeAuxiliary });
-    }
-
     /** @param {number} messageId */
     function rerenderMessage(messageId) {
-        if (!activeController.getMessageElement(messageId)) {
+        if (!controller.getMessageElement(messageId)) {
             return null;
         }
-        if (isBoundedView()) {
-            bounded.reconcile({ replaceMessageIds: [messageId] });
-        } else {
-            activeController.remountMessage(messageId);
-        }
-        return activeController.getMessageElement(messageId);
-    }
-
-    /** @param {number} messageId */
-    function jumpToMessage(messageId) {
-        if (!isBoundedView()) {
-            throw new Error('Bounded ChatSurface is not active');
-        }
-        return bounded.jumpToMessage(messageId);
-    }
-
-    /** @param {boolean} held */
-    function setProjectionHeld(held) {
-        if (isBoundedView() && bounded.snapshot().state !== 'inactive') {
-            bounded.setProjectionHeld(held);
-        }
+        controller.remountMessage(messageId);
+        return controller.getMessageElement(messageId);
     }
 
     return Object.freeze({
-        enableMutationGuard: () => activeController.setMutationGuardEnabled(true),
-        getMessageElement: activeController.getMessageElement,
-        getMountedMessageIds: activeController.getMountedMessageIds,
-        isBoundedView,
+        getMessageElement: controller.getMessageElement,
+        getMountedMessageIds: controller.getMountedMessageIds,
         finishContent,
         refreshContent,
-        jumpToMessage,
-        reconcileMounted,
+        reconcileMounted: controller.reconcileMounted,
         render,
         rerenderMessage,
-        resetEpoch,
-        scroll: activeController.scroll,
-        setProjectionHeld,
+        resetEpoch: controller.resetEpoch,
+        scroll: controller.scroll,
     });
 }

@@ -6,10 +6,12 @@ use async_trait::async_trait;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{Mutex, oneshot};
 
+use tt_contracts::continuity::ContinuityStatus;
 use tt_contracts::sync::SyncJobEvent;
 use tt_contracts::sync_automation::{SyncAutomationStatus, SyncAutomationToastEvent};
 use tt_domain::errors::DomainError;
 use tt_domain::models::lan_sync::LanSyncPairingReviewEvent;
+use tt_ports::continuity::ContinuityEvents;
 use tt_ports::lan_sync::{LanPairingApprovalRequest, LanServerEvents, PairingApproval};
 use tt_ports::sync::SyncJobEventPublisher;
 use tt_ports::sync_automation::SyncAutomationEventPublisher;
@@ -32,10 +34,10 @@ pub(crate) fn pairing_approval(app_handle: &AppHandle) -> Arc<dyn PairingApprova
     Arc::new(TauriPairingApproval::new(app_handle.clone()))
 }
 
-pub(crate) fn lan_server_events(app_handle: &AppHandle) -> Arc<dyn LanServerEvents> {
-    Arc::new(TauriLanServerEvents {
-        app_handle: app_handle.clone(),
-    })
+pub(crate) fn lan_server_events(
+    app_handle: AppHandle,
+) -> Arc<impl LanServerEvents + ContinuityEvents> {
+    Arc::new(TauriLanServerEvents { app_handle })
 }
 
 struct TauriSyncAutomationEventPublisher {
@@ -70,6 +72,21 @@ impl SyncJobEventPublisher for TauriSyncJobEventPublisher {
 
 struct TauriLanServerEvents {
     app_handle: AppHandle,
+}
+
+#[async_trait]
+impl ContinuityEvents for TauriLanServerEvents {
+    fn status(&self, status: ContinuityStatus) {
+        if let Err(error) = self.app_handle.emit("continuity:status", status) {
+            tracing::warn!("Failed to publish continuity status: {error}");
+        }
+    }
+
+    async fn changed(&self, paths: Vec<String>) -> Result<(), DomainError> {
+        self.app_handle
+            .emit("continuity:changed", serde_json::json!({ "paths": paths }))
+            .map_err(|error| DomainError::InternalError(error.to_string()))
+    }
 }
 
 impl LanServerEvents for TauriLanServerEvents {

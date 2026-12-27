@@ -32,6 +32,7 @@ import {
     this_chid,
     unshallowCharacter,
 } from '../script.js';
+import { defaultAssistantAvatar, showAvatar } from './tauri/app-icon.js';
 import { getListThumbnailUrl } from './tauri/list-thumbnails.js';
 import { getRegexedString, regex_placement } from './extensions/regex/engine.js';
 import { ChatInputFocusIntent, focusChatInput } from './chat-input-focus.js';
@@ -48,7 +49,6 @@ import { clamp, flashHighlight, isElementInViewport, sortMoments, timestampToMom
 const assistantAvatarKey = 'assistant';
 const pinnedChatsKey = 'pinnedChats';
 const recentChatsSettingsKey = 'recentChatsSettings';
-const defaultAssistantAvatar = 'default_Assistant.png';
 
 const DEFAULT_MAX_DISPLAYED = 15;
 const DEFAULT_COLLAPSED_DISPLAYED = 3;
@@ -264,6 +264,7 @@ export async function openWelcomeScreen({ force = false, expand = false } = {}) 
         replaceChatContents([]);
         resetChatSurfaceView({ includeAuxiliary: true });
     }
+    showAvatar(panel.querySelector('.welcomeHeaderLogo'), 'img/logo.png');
     document.getElementById('chat').append(panel);
     sendAssistantMessage();
     sendWelcomePrompt();
@@ -380,7 +381,7 @@ async function createWelcomePanel(chats, expand = false) {
             // Re-apply the same src via JS so Tauri thumbnail bridge can normalize /thumbnail URLs.
             const thumbnail = item.getAttribute('data-thumbnail') || image.getAttribute('src') || '';
             if (thumbnail) {
-                image.src = thumbnail;
+                showAvatar(image, thumbnail);
             }
         }
 

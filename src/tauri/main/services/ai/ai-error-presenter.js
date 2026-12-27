@@ -10,6 +10,10 @@ import {
 
 export { asUpstreamFailureDetails };
 
+// The compatibility API intentionally delivers a normal assistant chunk on
+// failure. Keep its wire format intact and identify only host-generated text.
+export const assistantFailures = new EventTarget();
+
 /**
  * @param {unknown} error
  */
@@ -27,7 +31,9 @@ export function translateApiErrorLabel() {
  * @returns {string}
  */
 export function formatAssistantErrorText(message) {
-    return `${translateApiErrorLabel()}\n${message}`;
+    const text = `${translateApiErrorLabel()}\n${message}`;
+    assistantFailures.dispatchEvent(new CustomEvent('failure', { detail: text }));
+    return text;
 }
 
 /**

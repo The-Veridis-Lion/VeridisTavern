@@ -340,7 +340,7 @@ mod tests {
             .load_tauritavern_settings()
             .await
             .unwrap();
-        desired.chat_virtualization_enabled = true;
+        desired.perf_profile = "quality".into();
         let mut core = serde_json::to_value(&desired).unwrap();
         core.as_object_mut().unwrap().remove("dynamic_theme");
         interrupt(
@@ -351,7 +351,7 @@ mod tests {
             ],
         );
         let startup = load_tauritavern_settings_blocking(root, &Default::default()).unwrap();
-        assert!(startup.chat_virtualization_enabled);
+        assert_eq!(startup.perf_profile, "quality");
         assert_eq!(startup.dynamic_theme.day_theme, "Day");
     }
 

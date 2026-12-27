@@ -90,10 +90,14 @@ impl LanInboundRequestHandler for LanInboundService {
         }
 
         let public_key = decode_device_pubkey_b64url(&request.device_pubkey)?;
+        if let Some(code) = request.verification_code.as_deref() {
+            self.state.consume_code(code).await?;
+        }
         let accepted = self
             .approval
             .request(LanPairingApprovalRequest {
                 request_id: new_request_id(),
+                code_verified: request.verification_code.is_some(),
                 peer_device_id: request.device_id.to_string(),
                 peer_device_name: request.device_name.clone(),
                 peer_ip: host_for_pairing_prompt(&request.client_base_url)?,

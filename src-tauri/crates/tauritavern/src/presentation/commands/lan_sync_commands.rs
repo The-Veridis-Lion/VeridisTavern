@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use qrcode::QrCode;
 use serde::Serialize;
 use tauri::{State, WebviewWindow};
 use ttsync_contract::sync::{OverwritePolicy, SyncMode};
@@ -13,6 +12,7 @@ use crate::presentation::commands::sync_pairing::{
     PairingPeer, ask_pairing_consent, ensure_pairing_consent,
 };
 use crate::presentation::errors::CommandError;
+use tt_contracts::continuity::{ContinuitySelection, ContinuityStatus};
 use tt_contracts::lan_discovery::LanDiscoveredDevice;
 use tt_contracts::sync::{SyncJobReport, SyncOperationOptions};
 use tt_domain::models::lan_sync::{LanPairTarget, LanSyncPairedDeviceSummary, LanSyncStatus};
@@ -26,6 +26,78 @@ fn ensure_lan_sync_allowed(app_state: &AppState) -> Result<(), CommandError> {
 }
 
 #[tauri::command]
+pub async fn continuity_status(
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<ContinuityStatus, CommandError> {
+    ensure_lan_sync_allowed(&app_state)?;
+    app_state
+        .services
+        .lan
+        .continuity_status()
+        .await
+        .map_err(map_command_error("Failed to get continuity status"))
+}
+
+#[tauri::command]
+pub async fn continuity_select(
+    app_state: State<'_, Arc<AppState>>,
+    selection: ContinuitySelection,
+) -> Result<ContinuityStatus, CommandError> {
+    ensure_lan_sync_allowed(&app_state)?;
+    app_state
+        .services
+        .lan
+        .continuity
+        .select(selection)
+        .await
+        .map_err(map_command_error("Failed to change continuity selection"))
+}
+
+#[tauri::command]
+pub async fn continuity_enable(
+    app_state: State<'_, Arc<AppState>>,
+    enabled: bool,
+) -> Result<ContinuityStatus, CommandError> {
+    ensure_lan_sync_allowed(&app_state)?;
+    app_state
+        .services
+        .lan
+        .enable_continuity(enabled)
+        .await
+        .map_err(map_command_error("Failed to change continuity settings"))
+}
+
+#[tauri::command]
+pub async fn continuity_sync(
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<ContinuityStatus, CommandError> {
+    ensure_lan_sync_allowed(&app_state)?;
+    app_state
+        .services
+        .lan
+        .continuity
+        .sync_now()
+        .await
+        .map_err(map_command_error("Failed to sync continuity changes"))
+}
+
+#[tauri::command]
+pub async fn continuity_activity(
+    app_state: State<'_, Arc<AppState>>,
+    busy: bool,
+    foreground: bool,
+) -> Result<ContinuityStatus, CommandError> {
+    ensure_lan_sync_allowed(&app_state)?;
+    app_state
+        .services
+        .lan
+        .continuity
+        .activity(busy, foreground)
+        .await
+        .map_err(map_command_error("Failed to update continuity activity"))
+}
+
+#[tauri::command]
 pub async fn lan_sync_get_status(
     app_state: State<'_, Arc<AppState>>,
 ) -> Result<LanSyncStatus, CommandError> {
@@ -34,7 +106,8 @@ pub async fn lan_sync_get_status(
 
     app_state
         .services
-        .lan_sync_service
+        .lan
+        .sync
         .get_status()
         .await
         .map_err(map_command_error("Failed to get LAN sync status"))
@@ -49,7 +122,7 @@ pub async fn lan_sync_start_server(
 
     app_state
         .services
-        .lan_sync_service
+        .lan
         .start_server()
         .await
         .map_err(map_command_error("Failed to start LAN sync server"))
@@ -62,40 +135,37 @@ pub async fn lan_sync_stop_server(app_state: State<'_, Arc<AppState>>) -> Result
 
     app_state
         .services
-        .lan_sync_service
+        .lan
         .stop_server()
         .await
         .map_err(map_command_error("Failed to stop LAN sync server"))
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct LanSyncPairingInfoDto {
-    pub address: String,
-    pub pair_uri: String,
-    pub qr_svg: String,
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanSyncPairingCodeDto {
+    pub code: String,
+    pub expires_at_ms: u64,
 }
 
 #[tauri::command]
-pub async fn lan_sync_get_pairing_info(
+pub async fn lan_sync_create_pairing_code(
     app_state: State<'_, Arc<AppState>>,
-) -> Result<LanSyncPairingInfoDto, CommandError> {
-    log_command("lan_sync_get_pairing_info");
+) -> Result<LanSyncPairingCodeDto, CommandError> {
+    log_command("lan_sync_create_pairing_code");
     ensure_lan_sync_allowed(&app_state)?;
 
     app_state
         .services
-        .lan_sync_service
-        .get_pairing_info()
+        .lan
+        .sync
+        .create_pairing_code()
         .await
-        .and_then(|info| {
-            let qr_svg = generate_qr_svg(&info.pair_uri)?;
-            Ok(LanSyncPairingInfoDto {
-                address: info.address,
-                pair_uri: info.pair_uri,
-                qr_svg,
-            })
+        .map(|(code, expires_at_ms)| LanSyncPairingCodeDto {
+            code,
+            expires_at_ms,
         })
-        .map_err(map_command_error("Failed to get LAN sync pairing info"))
+        .map_err(map_command_error("Failed to create LAN pairing code"))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -120,32 +190,6 @@ impl From<LanSyncPairedDeviceSummary> for LanSyncPairedDeviceDto {
 }
 
 #[tauri::command]
-pub async fn lan_sync_request_pairing(
-    app_state: State<'_, Arc<AppState>>,
-    pair_uri: String,
-    locale: String,
-    window: WebviewWindow,
-) -> Result<LanSyncPairedDeviceDto, CommandError> {
-    log_command("lan_sync_request_pairing");
-    ensure_lan_sync_allowed(&app_state)?;
-
-    let target = app_state
-        .services
-        .lan_sync_service
-        .link_pair_target(&pair_uri)
-        .await
-        .map_err(map_command_error("Failed to request LAN sync pairing"))?;
-    pair_confirmed(
-        &app_state,
-        target,
-        &locale,
-        &window,
-        "Failed to request LAN sync pairing",
-    )
-    .await
-}
-
-#[tauri::command]
 pub async fn lan_sync_discover_devices(
     app_state: State<'_, Arc<AppState>>,
 ) -> Result<Vec<LanDiscoveredDevice>, CommandError> {
@@ -153,7 +197,8 @@ pub async fn lan_sync_discover_devices(
     ensure_lan_sync_allowed(&app_state)?;
     app_state
         .services
-        .lan_sync_service
+        .lan
+        .sync
         .discover_devices()
         .await
         .map_err(map_command_error("Failed to discover LAN sync devices"))
@@ -170,22 +215,23 @@ pub async fn lan_sync_connect_address(
     ensure_lan_sync_allowed(&app_state)?;
     let Some(target) = app_state
         .services
-        .lan_sync_service
+        .lan
+        .sync
         .connect_address(&address)
         .await
         .map_err(map_command_error("Failed to connect to LAN device"))?
     else {
         return Ok(());
     };
-    pair_confirmed(
-        &app_state,
-        target,
-        &locale,
-        &window,
-        "Failed to connect to LAN device",
-    )
-    .await
-    .map(|_| ())
+    ensure_lan_pairing_consent(&window, &locale, &target, false).await?;
+    app_state
+        .services
+        .lan
+        .sync
+        .pair(target)
+        .await
+        .map(|_| ())
+        .map_err(map_command_error("Failed to connect to LAN device"))
 }
 
 #[tauri::command]
@@ -197,7 +243,8 @@ pub async fn lan_sync_set_device_name(
     ensure_lan_sync_allowed(&app_state)?;
     app_state
         .services
-        .lan_sync_service
+        .lan
+        .sync
         .set_device_name(&name)
         .await
         .map_err(map_command_error("Failed to rename this device"))
@@ -207,6 +254,7 @@ pub async fn lan_sync_set_device_name(
 pub async fn lan_sync_pair_device(
     app_state: State<'_, Arc<AppState>>,
     device_id: String,
+    verification_code: String,
     locale: String,
     window: WebviewWindow,
 ) -> Result<LanSyncPairedDeviceDto, CommandError> {
@@ -214,43 +262,38 @@ pub async fn lan_sync_pair_device(
     ensure_lan_sync_allowed(&app_state)?;
     let target = app_state
         .services
-        .lan_sync_service
+        .lan
+        .sync
         .nearby_pair_target(&device_id)
         .await
         .map_err(map_command_error("Failed to pair LAN sync device"))?;
-    pair_confirmed(
-        &app_state,
-        target,
-        &locale,
-        &window,
-        "Failed to pair LAN sync device",
-    )
-    .await
+    ensure_lan_pairing_consent(&window, &locale, &target, true).await?;
+    app_state
+        .services
+        .lan
+        .sync
+        .pair_with_code(target, verification_code)
+        .await
+        .map(LanSyncPairedDeviceDto::from)
+        .map_err(map_command_error("Failed to pair LAN sync device"))
 }
 
-async fn pair_confirmed(
-    app_state: &AppState,
-    target: LanPairTarget,
-    locale: &str,
+async fn ensure_lan_pairing_consent(
     window: &WebviewWindow,
-    failure: &str,
-) -> Result<LanSyncPairedDeviceDto, CommandError> {
+    locale: &str,
+    target: &LanPairTarget,
+    uses_code: bool,
+) -> Result<(), CommandError> {
     ensure_pairing_consent(
         window,
         locale,
         PairingPeer::LanDevice {
             name: target.device_name.as_deref(),
             host: &target.host,
+            uses_code,
         },
     )
-    .await?;
-    app_state
-        .services
-        .lan_sync_service
-        .pair(target)
-        .await
-        .map(LanSyncPairedDeviceDto::from)
-        .map_err(map_command_error(failure))
+    .await
 }
 
 #[tauri::command]
@@ -262,7 +305,7 @@ pub async fn lan_sync_review_pairing(
 ) -> Result<(), CommandError> {
     log_command("lan_sync_review_pairing");
     ensure_lan_sync_allowed(&app_state)?;
-    let service = &app_state.services.lan_sync_service;
+    let service = &app_state.services.lan.sync;
     let request = service
         .claim_pairing_request(&request_id)
         .await
@@ -273,6 +316,7 @@ pub async fn lan_sync_review_pairing(
         PairingPeer::LanDevice {
             name: Some(&request.peer_device_name),
             host: &request.peer_ip,
+            uses_code: request.code_verified,
         },
     )
     .await?;
@@ -291,7 +335,8 @@ pub async fn lan_sync_list_devices(
 
     app_state
         .services
-        .lan_sync_service
+        .lan
+        .sync
         .list_paired_devices()
         .await
         .map(|devices| {
@@ -313,10 +358,19 @@ pub async fn lan_sync_remove_device(
 
     app_state
         .services
-        .lan_sync_service
+        .lan
+        .sync
         .remove_paired_device(&device_id)
         .await
-        .map_err(map_command_error("Failed to remove LAN sync device"))
+        .map_err(map_command_error("Failed to remove LAN sync device"))?;
+    app_state
+        .services
+        .lan
+        .continuity
+        .status()
+        .await
+        .map(|_| ())
+        .map_err(map_command_error("Failed to refresh continuity selection"))
 }
 
 #[tauri::command]
@@ -330,7 +384,8 @@ pub async fn lan_sync_sync_from_device(
 
     app_state
         .services
-        .lan_sync_service
+        .lan
+        .sync
         .sync_from_device(&device_id, options)
         .await
         .map_err(map_command_error("Failed to run LAN sync pull"))
@@ -347,7 +402,8 @@ pub async fn lan_sync_push_to_device(
 
     app_state
         .services
-        .lan_sync_service
+        .lan
+        .sync
         .push_to_device(&device_id, options)
         .await
         .map_err(map_command_error("Failed to request LAN sync push"))
@@ -364,7 +420,8 @@ pub async fn lan_sync_set_sync_mode(
 
     app_state
         .services
-        .lan_sync_service
+        .lan
+        .sync
         .set_sync_mode(mode, persist)
         .await
         .map_err(map_command_error("Failed to set LAN sync mode"))
@@ -377,11 +434,7 @@ pub async fn lan_sync_clear_sync_mode_override(
     log_command("lan_sync_clear_sync_mode_override");
     ensure_lan_sync_allowed(&app_state)?;
 
-    app_state
-        .services
-        .lan_sync_service
-        .clear_sync_mode_override()
-        .await;
+    app_state.services.lan.sync.clear_sync_mode_override().await;
     Ok(())
 }
 
@@ -395,17 +448,9 @@ pub async fn lan_sync_set_overwrite_policy(
 
     app_state
         .services
-        .lan_sync_service
+        .lan
+        .sync
         .set_overwrite_policy(overwrite_policy)
         .await
         .map_err(map_command_error("Failed to set sync overwrite policy"))
-}
-
-fn generate_qr_svg(text: &str) -> Result<String, tt_domain::errors::DomainError> {
-    let code = QrCode::new(text.as_bytes())
-        .map_err(|error| tt_domain::errors::DomainError::InternalError(error.to_string()))?;
-    Ok(code
-        .render::<qrcode::render::svg::Color>()
-        .min_dimensions(200, 200)
-        .build())
 }

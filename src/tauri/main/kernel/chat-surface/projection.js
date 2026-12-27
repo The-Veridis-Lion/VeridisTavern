@@ -1,30 +1,6 @@
 // @ts-check
 
-/**
- * @typedef {{ start: number; end: number }} ProjectionRange
- * @typedef {{
- *   indices: readonly number[];
- *   ranges: readonly ProjectionRange[];
- * }} ChatProjection
- */
-
-/**
- * @param {readonly number[]} indices
- * @returns {ProjectionRange[]}
- */
-function collectRanges(indices) {
-    /** @type {ProjectionRange[]} */
-    const ranges = [];
-    for (const index of indices) {
-        const last = ranges[ranges.length - 1];
-        if (last && index === last.end) {
-            last.end += 1;
-        } else {
-            ranges.push({ start: index, end: index + 1 });
-        }
-    }
-    return ranges;
-}
+/** @typedef {{ indices: readonly number[] }} ChatProjection */
 
 /**
  * Validates a committed projection without silently sorting, deduplicating or
@@ -55,14 +31,5 @@ export function createChatProjection(indices, { count }) {
         previous = index;
     }
 
-    const frozenIndices = Object.freeze([...indices]);
-    const ranges = collectRanges(frozenIndices).map(range => Object.freeze(range));
-    if (ranges.length > 2) {
-        throw new Error(`ChatSurface projection has ${ranges.length} ranges; maximum is 2`);
-    }
-
-    return Object.freeze({
-        indices: frozenIndices,
-        ranges: Object.freeze(ranges),
-    });
+    return Object.freeze({ indices: Object.freeze([...indices]) });
 }

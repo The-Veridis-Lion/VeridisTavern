@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use serde::Deserialize;
-use tauri::{ResourceId, Runtime, State, Webview};
+use tauri::{Runtime, State, Webview};
 
 use crate::app::AppState;
 use crate::presentation::commands::chunk_body::{chunk_bytes_from_request, commit_headers};
@@ -30,17 +30,11 @@ fn admit<R: Runtime>(
 }
 
 #[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ChatCommitOperationDto {
-    Payload {
-        force: bool,
-        #[serde(rename = "coldSourceId")]
-        cold_source_id: Option<ResourceId>,
-    },
+    Payload { force: bool },
     Metadata,
-    MetadataExtension {
-        namespace: String,
-    },
+    MetadataExtension { namespace: String },
 }
 
 #[tauri::command]
@@ -56,15 +50,7 @@ pub async fn begin_chat_commit<R: Runtime>(
     #[cfg(mobile)]
     let _ = (&webview, &request);
     let operation = match operation {
-        ChatCommitOperationDto::Payload {
-            force,
-            cold_source_id,
-        } => ChatCommitOperation::Payload {
-            force,
-            cold_source: cold_source_id
-                .map(|id| super::chat_swipe_commands::commit_source(&webview, id))
-                .transpose()?,
-        },
+        ChatCommitOperationDto::Payload { force } => ChatCommitOperation::Payload { force },
         ChatCommitOperationDto::Metadata => ChatCommitOperation::Metadata,
         ChatCommitOperationDto::MetadataExtension { namespace } => {
             ChatCommitOperation::MetadataExtension { namespace }

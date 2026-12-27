@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use tt_contracts::sync_automation::{
-    ScheduledSyncRule, SyncAutomationStatus, SyncAutomationTarget, SyncAutomationToastEvent,
+    ScheduledSyncRule, SyncAutomationStatus, SyncAutomationToastEvent,
 };
 use tt_domain::errors::DomainError;
 use tt_domain::models::lan_sync::LanServerSettings;
@@ -22,9 +22,9 @@ pub trait SyncAutomationLanSettingsRepository: Send + Sync {
 
 #[async_trait]
 pub trait SyncAutomationEndpointCatalog: Send + Sync {
-    async fn validate_target(
+    async fn validate_server(
         &self,
-        target: &SyncAutomationTarget,
+        server_device_id: &str,
         mode: SyncMode,
     ) -> Result<(), DomainError>;
 }
@@ -33,7 +33,6 @@ pub trait SyncAutomationEndpointCatalog: Send + Sync {
 pub trait SyncAutomationLanServerControl: Send + Sync {
     fn validate_allowed(&self) -> Result<(), DomainError>;
     async fn start(&self) -> Result<(), DomainError>;
-    async fn ensure_running(&self) -> Result<(), DomainError>;
 }
 
 pub trait SyncAutomationEventPublisher: Send + Sync {

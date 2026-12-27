@@ -21,6 +21,7 @@ if (store) {
 
 ## 按功能查阅
 
+- `references/API/README.md` · 插件 API 入口与示例
 - `references/API/Migration.md` · 适配现有的 SillyTavern 扩展
 - `references/API/Chat.md` · 读取、检索聊天记录，保存单个聊天的数据
 - `references/API/Extension.md` · 保存扩展设置和文件

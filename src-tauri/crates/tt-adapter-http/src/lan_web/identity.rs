@@ -242,13 +242,25 @@ fn open_files(
     app_local: PathBuf,
     data_root: PathBuf,
     address: Ipv4Addr,
-) -> Result<PreparedCertificate, String> {
+    create: bool,
+) -> Result<Option<PreparedCertificate>, String> {
     let base = app_local.join("lan-web-certificates");
     if base.starts_with(&data_root) || data_root.starts_with(&base) {
         return Err("HTTPS identity storage must be separate from chat data".into());
     }
-    ensure_dir(&app_local)?;
-    ensure_dir(&base)?;
+    if create {
+        ensure_dir(&app_local)?;
+        ensure_dir(&base)?;
+    } else {
+        // A lookup is read-only, including on a new installation.
+        for path in [&app_local, &base] {
+            match fs::symlink_metadata(path) {
+                Ok(_) => check_path(path)?,
+                Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+                Err(e) => return Err(format!("Cannot inspect certificate directory: {e}")),
+            }
+        }
+    }
     check_private_mode(&base, true)?;
     let base_real = fs::canonicalize(&base).map_err(|e| e.to_string())?;
     let data_real = fs::canonicalize(&data_root).map_err(|e| e.to_string())?;
@@ -264,21 +276,34 @@ fn open_files(
         address,
         root_der: Vec::new(),
     };
-    if ensure_dir(&dir)? {
-        issue(&files)?;
+    if create {
+        if ensure_dir(&dir)? {
+            issue(&files)?;
+        }
+    } else {
+        match fs::symlink_metadata(&dir) {
+            Ok(_) => check_path(&dir)?,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("Cannot inspect certificate directory: {e}")),
+        }
     }
     files.check_storage()?;
-    Ok(files)
+    Ok(Some(files))
 }
 
-async fn prepare_local(
+pub(super) async fn prepare_local(
     app_local: PathBuf,
     data_root: PathBuf,
     address: Ipv4Addr,
-) -> Result<PreparedCertificate, String> {
-    let mut files = tokio::task::spawn_blocking(move || open_files(app_local, data_root, address))
-        .await
-        .map_err(|e| format!("Certificate preparation failed: {e}"))??;
+    create: bool,
+) -> Result<Option<PreparedCertificate>, String> {
+    let Some(mut files) =
+        tokio::task::spawn_blocking(move || open_files(app_local, data_root, address, create))
+            .await
+            .map_err(|e| format!("Certificate preparation failed: {e}"))??
+    else {
+        return Ok(None);
+    };
     let chain = tls::read_pem(&files.certificate, "server certificate").await?;
     let root = tls::read_pem(&files.trusted_ca, "trusted CA").await?;
     let key = tls::read_pem(&files.private_key, "private key").await?;
@@ -289,7 +314,7 @@ async fn prepare_local(
         .map(|byte| format!("{byte:02X}"))
         .collect::<Vec<_>>()
         .join(":");
-    Ok(files)
+    Ok(Some(files))
 }
 
 pub async fn prepare_certificate(
@@ -298,5 +323,18 @@ pub async fn prepare_certificate(
     address: Ipv4Addr,
 ) -> Result<PreparedCertificate, String> {
     selected_interface(address).await?;
-    prepare_local(app_local, data_root, address).await
+    prepare_local(app_local, data_root, address, true)
+        .await?
+        .ok_or("Certificate preparation did not create an identity".into())
+}
+
+/// Inspect only the existing identity for the selected address, validating
+/// storage, chain, IP SAN, validity, private key and public root fingerprint.
+pub async fn lookup_certificate(
+    app_local: PathBuf,
+    data_root: PathBuf,
+    address: Ipv4Addr,
+) -> Result<Option<PreparedCertificate>, String> {
+    selected_interface(address).await?;
+    prepare_local(app_local, data_root, address, false).await
 }

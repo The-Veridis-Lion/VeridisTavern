@@ -7,7 +7,7 @@ publish = false
 
 [features]
 lan-web = [
-    "dep:axum-server", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:if-addrs", "dep:x509-parser",
+    "dep:axum-server", "dep:flate2", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:if-addrs", "dep:x509-parser",
     "dep:rcgen", "dep:sha2", "dep:time", "dep:winapi-util",
     "tokio/fs", "tokio/io-util", "tokio/macros", "tokio/rt", "tokio/sync", "tokio/time",
 ]
@@ -15,6 +15,7 @@ lan-web = [
 [dependencies]
 axum-server = { version = "0.8", optional = true, features = ["tls-rustls"] }
 bytes = "1"
+flate2 = { version = "1", optional = true }
 http-body-util = { version = "0.1", optional = true }
 hyper = { version = "1", optional = true, features = ["http1", "server"] }
 hyper-util = { version = "0.1", optional = true, features = ["tokio"] }

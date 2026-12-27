@@ -768,6 +768,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn old_runtime_choices_migrate_without_replacing_other_native_settings() {
+        let temp = tempfile::tempdir().unwrap();
+        let repository = new_repository(temp.path());
+        let path = temp.path().join("tauritavern-settings.json");
+        let mut saved = json!({
+            "updates": {"startup_popup": {"dismissed_release_token": "keep"}},
+            "perf_profile": "quality",
+            "panel_runtime_profile": "balanced",
+            "chat_virtualization_enabled": true,
+            "cold_swipes_enabled": true,
+            "codemirror_editor_enabled": false,
+            "embedded_runtime_profile": "off",
+            "future_host_option": {"nested": [1, 2]},
+        });
+        fs::write(&path, saved.to_string()).unwrap();
+        let startup = load_tauritavern_settings_blocking(temp.path(), &Default::default()).unwrap();
+        assert_eq!(startup.embedded_runtime_profile, "auto");
+        assert!(startup.codemirror_editor_enabled);
+        let expected = saved.as_object_mut().unwrap();
+        expected.remove("panel_runtime_profile");
+        expected.remove("chat_virtualization_enabled");
+        expected.remove("cold_swipes_enabled");
+        expected.insert("codemirror_editor_enabled".into(), json!(true));
+        expected.insert("embedded_runtime_profile".into(), json!("auto"));
+        let persisted: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(persisted, saved);
+
+        let mut stale = startup;
+        stale.codemirror_editor_enabled = false;
+        stale.embedded_runtime_profile = "off".into();
+        repository.save_tauritavern_settings(&stale).await.unwrap();
+        let persisted: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(persisted["embedded_runtime_profile"], "auto");
+        assert_eq!(persisted["codemirror_editor_enabled"], true);
+        assert_eq!(
+            repository
+                .load_tauritavern_settings()
+                .await
+                .unwrap()
+                .perf_profile,
+            "quality"
+        );
+    }
+
+    #[tokio::test]
     async fn dynamic_theme_migrates_and_preserves_existing_section() {
         let temp = tempfile::tempdir().expect("create temp dir");
         let repository = new_repository(temp.path());

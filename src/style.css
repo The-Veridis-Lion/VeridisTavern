@@ -1248,29 +1248,6 @@ body .panelControlBar {
     }
 }
 
-#chat[data-tt-chat-surface="bounded"] {
-    overflow-anchor: none;
-}
-
-#chat[data-tt-chat-surface="bounded"] > .mes {
-    content-visibility: visible;
-    contain-intrinsic-block-size: none;
-    flex-shrink: 0;
-}
-
-#chat[data-tt-chat-surface="bounded"] > tt-chat-spacer {
-    display: block;
-    width: 100%;
-    min-height: 0;
-    flex: 0 0 auto;
-    pointer-events: none;
-}
-
-#chat[data-tt-chat-surface="bounded"][data-tt-chat-bootstrap="true"] > .mes,
-#chat[data-tt-chat-surface="bounded"][data-tt-chat-bootstrap="true"] > tt-chat-spacer {
-    visibility: hidden;
-}
-
 .mes {
     display: flex;
     align-items: flex-start;
@@ -1910,6 +1887,12 @@ button {
 
 @media screen and (max-width: 1000px) {
     .tt-chat-input-editor {
+        width: 100%;
+        height: var(--doc-height);
+        max-width: none;
+        max-height: 100dvh;
+        padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+            env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
         min-width: 0;
         min-height: 0;
         margin: 0;
@@ -5717,12 +5700,16 @@ body:not(.caption) .mes_img_caption {
 #extensions_settings2 .inline-drawer-toggle.inline-drawer-header,
 #user-settings-block h4,
 .standoutHeader {
-    background-image: linear-gradient(348deg, var(--white30a)2%, var(--grey30a)10%, var(--black70a)95%, var(--SmartThemeQuoteColor)100%);
+    /* Mix a small amount of theme ink into its own panel surface. */
+    background-color: var(--SmartThemeBlurTintColor);
+    background-color: color-mix(in srgb, var(--SmartThemeBlurTintColor) 92%, var(--SmartThemeBodyColor));
+    background-image: none;
+    color: var(--SmartThemeBodyColor);
     margin-bottom: 5px;
     border-radius: 10px;
     padding: 2px 5px;
     border: 1px solid var(--SmartThemeBorderColor);
-    transition: all var(--animation-duration-2x);
+    transition: background-color var(--animation-duration-2x), border-color var(--animation-duration-2x);
 }
 
 .standoutHeader.inline-drawer-header {
@@ -5734,7 +5721,8 @@ body:not(.caption) .mes_img_caption {
     border: 1px solid var(--SmartThemeBorderColor);
     padding: 5px;
     border-radius: 10px;
-    background-color: var(--black30a);
+    background-color: var(--SmartThemeBlurTintColor);
+    background-color: color-mix(in srgb, var(--SmartThemeBlurTintColor) 97%, var(--SmartThemeBodyColor));
 }
 
 #user-settings-block [name="MiscellaneousToggles"],
@@ -5756,7 +5744,21 @@ body:not(.caption) .mes_img_caption {
 #extensions_settings .inline-drawer-toggle.inline-drawer-header:hover,
 #extensions_settings2 .inline-drawer-toggle.inline-drawer-header:hover,
 .standoutHeader.inline-drawer-header:hover {
-    filter: brightness(150%);
+    background-color: color-mix(in srgb, var(--SmartThemeBlurTintColor) 86%, var(--SmartThemeBodyColor));
+}
+
+#extensions_settings .inline-drawer-toggle.inline-drawer-header:focus-visible,
+#extensions_settings2 .inline-drawer-toggle.inline-drawer-header:focus-visible,
+.standoutHeader.inline-drawer-header:focus-visible {
+    outline: 2px solid var(--SmartThemeBodyColor);
+    outline-offset: -2px;
+}
+
+#extensions_settings .inline-drawer-toggle.inline-drawer-header .inline-drawer-icon,
+#extensions_settings2 .inline-drawer-toggle.inline-drawer-header .inline-drawer-icon,
+.standoutHeader.inline-drawer-header .inline-drawer-icon {
+    color: inherit;
+    filter: none;
 }
 
 .menu_button_icon {

@@ -16,6 +16,7 @@ def check_info(info, platform, version):
     expected = {
         "CFBundleIdentifier": "com.veridistavern.client",
         "CFBundleName": "VeridisTavern",
+        "CFBundleExecutable": "VeridisTavern",
         "CFBundleShortVersionString": version,
         "CFBundleVersion": version,
     }

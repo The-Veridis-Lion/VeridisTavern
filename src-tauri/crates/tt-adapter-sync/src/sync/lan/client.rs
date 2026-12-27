@@ -244,6 +244,7 @@ impl LanPairingClient for HttpLanPairingClient {
         expected_device_id: Option<&DeviceId>,
         local_device: &LanDiscoveryAnnouncement,
         device_pubkey: &str,
+        verification_code: Option<&str>,
     ) -> Result<(LanPairCompleteResponse, String), DomainError> {
         let (api, base_url) = tokio::time::timeout(Duration::from_secs(6), async {
             let mut last_error = DomainError::NotFound("No LAN Sync address available".to_string());
@@ -266,6 +267,7 @@ impl LanPairingClient for HttpLanPairingClient {
         .map_err(|_| DomainError::Transient("Timed out locating LAN Sync device".to_string()))??;
         let client_base_url = routed_advertise_address(&base_url, local_device.port).await?;
         let request = LanPairCompleteRequest {
+            verification_code: verification_code.map(str::to_owned),
             device_id: local_device.device_id.clone(),
             device_name: local_device.device_name.clone(),
             device_platform: local_device.platform.clone(),
@@ -274,7 +276,42 @@ impl LanPairingClient for HttpLanPairingClient {
             client_spki_sha256: local_device.spki_sha256.clone(),
         };
         // Once sent, the request may already have been approved. Only address probes are retried.
-        let response = api.pair_complete(&request).await?;
+        let response = if request.verification_code.is_some() {
+            // A peer that predates codes must fail closed instead of ignoring the field.
+            use super::transport::{self, VERIFIED_PAIR_PATH};
+            let endpoint = api.inner.endpoint_url(VERIFIED_PAIR_PATH)?;
+            let response = transport::pinned_client(spki_sha256, &self.product_user_agent)?
+                .post(endpoint)
+                .timeout(Duration::from_secs(310))
+                .json(&request)
+                .send()
+                .await
+                .map_err(|_| DomainError::Transient("Pairing request failed".into()))?;
+            match response.status().as_u16() {
+                401 => {
+                    return Err(DomainError::AuthenticationError(
+                        "Invalid or expired pairing code".into(),
+                    ));
+                }
+                403 => {
+                    return Err(DomainError::AuthenticationError(
+                        tt_contracts::sync::PAIRING_REJECTED_MESSAGE.into(),
+                    ));
+                }
+                404 => {
+                    return Err(DomainError::InvalidData(
+                        "This device does not support pairing codes".into(),
+                    ));
+                }
+                _ => {}
+            }
+            let body = transport::read_limited(response, transport::JSON, transport::CONTROL_LIMIT)
+                .await?;
+            serde_json::from_slice::<LanPairCompleteResponse>(&body)
+                .map_err(|_| DomainError::InvalidData("Unexpected pairing response".into()))?
+        } else {
+            api.pair_complete(&request).await?
+        };
         Ok((response, base_url))
     }
 }
@@ -321,32 +358,47 @@ pub(crate) async fn connect_peer(
     discovery: &LanPeerDiscovery,
     product_user_agent: &str,
 ) -> Result<(LanSyncClient, LanStatusResponse, String), DomainError> {
+    let ((client, status), url) = locate_peer(peer, discovery, true, |url| async move {
+        probe_endpoint(
+            &url,
+            &peer.spki_sha256,
+            Some(&peer.grant.device_id),
+            product_user_agent,
+        )
+        .await
+    })
+    .await?;
+    Ok((client, status, url))
+}
+
+pub(super) async fn locate_peer<T, F: Future<Output = Result<T, DomainError>> + Send>(
+    peer: &LanSyncPairedDevice,
+    discovery: &LanPeerDiscovery,
+    allow_refresh: bool,
+    probe: impl Fn(String) -> F,
+) -> Result<(T, String), DomainError> {
     // Only locating the peer has a short deadline; file transfers keep their existing lifetime.
     tokio::time::timeout(Duration::from_secs(6), async {
         let mut tried = Vec::new();
         let mut last_error = DomainError::NotFound("No LAN Sync address available".to_string());
+        // Continuity already browsed once for the entire sweep. Only ordinary
+        // LAN transfers may refresh when all known addresses fail.
         for refresh in [false, true] {
-            if (refresh || discovery.candidate_urls(&peer.grant.device_id).is_empty())
-                && let Err(error) = discovery.discover_devices().await
-            {
-                tracing::warn!("LAN discovery unavailable; trying known peer addresses: {error}");
+            if refresh && !allow_refresh {
+                break;
             }
-            let mut urls = discovery.candidate_urls(&peer.grant.device_id);
+            if refresh && discovery.discover_devices().await.is_err() {
+                tracing::warn!("LAN discovery unavailable; trying known peer addresses");
+            }
+            let mut urls = discovery.paired_urls(&peer.grant.device_id, &peer.spki_sha256);
             urls.push(peer.base_url.clone());
             for url in urls {
                 if tried.contains(&url) {
                     continue;
                 }
                 tried.push(url.clone());
-                match probe_endpoint(
-                    &url,
-                    &peer.spki_sha256,
-                    Some(&peer.grant.device_id),
-                    product_user_agent,
-                )
-                .await
-                {
-                    Ok((client, status)) => return Ok((client, status, url)),
+                match probe(url.clone()).await {
+                    Ok(result) => return Ok((result, url)),
                     Err(error) => last_error = error,
                 }
             }
@@ -377,6 +429,14 @@ async fn probe_endpoint(
         .map_err(|_| {
             DomainError::Transient(format!("LAN Sync device did not respond at {base_url}"))
         })??;
+    validate_peer_status(&status, expected_device_id)?;
+    Ok((api, status))
+}
+
+pub(super) fn validate_peer_status(
+    status: &LanStatusResponse,
+    expected_device_id: Option<&DeviceId>,
+) -> Result<(), DomainError> {
     if status.status.device_id.is_none()
         || expected_device_id
             .is_some_and(|expected| status.status.device_id.as_ref() != Some(expected))
@@ -390,7 +450,7 @@ async fn probe_endpoint(
             "Device does not support LAN Sync v2".to_string(),
         ));
     }
-    Ok((api, status))
+    Ok(())
 }
 
 fn ensure_pull_request_overwrite_policy(

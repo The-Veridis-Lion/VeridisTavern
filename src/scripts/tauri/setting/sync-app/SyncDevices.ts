@@ -15,12 +15,7 @@ import type {
  *   2. Paired targets — most recently synced first; never synced last, with
  *      the name as the stable tiebreak. Paired cards stay reachable via their
  *      stored address even when the peer is not currently discovered.
- *
- * The view renders at most `VISIBLE_DEVICE_CARD_LIMIT` cards until the user
- * expands the list. No React, no state, no host access.
  */
-
-export const VISIBLE_DEVICE_CARD_LIMIT = 3;
 
 export type SyncNearbyDeviceCard = {
     kind: 'nearby';

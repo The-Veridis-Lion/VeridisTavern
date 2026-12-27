@@ -1,8 +1,7 @@
 // @ts-check
 
 /**
- * The only native `#chat` scroll writer for both upstream calls and the bounded
- * virtualizer. Geometry policy stays outside this adapter.
+ * The only native scroll writer for the main chat.
  *
  * @param {HTMLElement} root
  * @param {{ animateTop?: (top: number, duration: number) => void }} [options]
@@ -32,14 +31,6 @@ export function createChatScrollAdapter(root, { animateTop } = {}) {
         /** @param {ScrollToOptions} options */
         scrollTo(options) {
             root.scrollTo(options);
-        },
-        /** @param {number} offset @param {{ adjustments?: number; behavior?: ScrollBehavior }} options */
-        virtualScrollTo(offset, { adjustments = 0, behavior } = {}) {
-            if (!Number.isFinite(offset) || !Number.isFinite(adjustments)) {
-                throw new TypeError('ChatSurface virtual scroll requires finite offsets');
-            }
-            const top = offset + adjustments;
-            root.scrollTo(behavior === undefined ? { top } : { top, behavior });
         },
         /** @param {number} top @param {number} duration */
         animateTop(top, duration) {

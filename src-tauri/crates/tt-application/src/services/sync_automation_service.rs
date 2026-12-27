@@ -32,6 +32,7 @@ pub struct SyncAutomationService {
     endpoint_catalog: Arc<dyn SyncAutomationEndpointCatalog>,
     lan_server: Arc<dyn SyncAutomationLanServerControl>,
     coordinator: Arc<SyncJobCoordinator>,
+    config_lock: Mutex<()>,
     status: Mutex<SyncAutomationStatus>,
     notify: Notify,
 }
@@ -52,6 +53,7 @@ impl SyncAutomationService {
             endpoint_catalog,
             lan_server,
             coordinator,
+            config_lock: Mutex::new(()),
             status: Mutex::new(SyncAutomationStatus::default()),
             notify: Notify::new(),
         }
@@ -78,8 +80,13 @@ impl SyncAutomationService {
         }
 
         let rule = config.clone().into_rule();
-        self.validate_rule_target(&rule).await?;
+        if let Some(server_device_id) = scheduled_server_id(&rule) {
+            self.endpoint_catalog
+                .validate_server(server_device_id, rule.sync_mode)
+                .await?;
+        }
 
+        let _guard = self.config_lock.lock().await;
         let mut settings = self
             .lan_settings_repository
             .load_or_create_server_settings()
@@ -91,7 +98,7 @@ impl SyncAutomationService {
             .save_server_settings(&settings)
             .await?;
         self.rule_repository.save_rule(&rule).await?;
-        self.notify.notify_waiters();
+        self.notify.notify_one();
 
         Ok(SyncAutomationConfig::from_parts(settings.auto_start, rule))
     }
@@ -103,6 +110,8 @@ impl SyncAutomationService {
     async fn load_rule_and_settings(
         &self,
     ) -> Result<(ScheduledSyncRule, LanServerSettings), DomainError> {
+        // Never let a migration overwrite a concurrently saved TT-Sync rule.
+        let _guard = self.config_lock.lock().await;
         let loaded_settings = self
             .lan_settings_repository
             .load_or_create_server_settings()
@@ -119,7 +128,13 @@ impl SyncAutomationService {
                 .await?;
         }
 
-        if loaded.legacy_missing_sync_mode {
+        // Retire both canonical and pre-migration LAN schedules before validation.
+        // The independent receiver preference still serves manual LAN transfers.
+        if matches!(loaded.rule.target, Some(SyncAutomationTarget::Lan { .. })) {
+            loaded.rule.enabled = false;
+            loaded.rule.target = None;
+            loaded.rewrite_canonical = true;
+        } else if loaded.legacy_missing_sync_mode {
             loaded.rule.sync_mode = self
                 .lan_settings_repository
                 .load_manual_default_sync_mode()
@@ -150,7 +165,7 @@ impl SyncAutomationService {
                 }
             };
 
-            if !rule.enabled || rule.target.is_none() {
+            if scheduled_server_id(&rule).is_none() {
                 self.set_next_run(None).await;
                 tokio::select! {
                     _ = self.notify.notified() => {
@@ -190,36 +205,24 @@ impl SyncAutomationService {
                 }
             };
 
-            let success = if rule.enabled && rule.target.is_some() {
-                self.run_scheduled_upload(rule.clone()).await
-            } else {
-                None
-            };
+            let completed = self.run_scheduled_upload(&rule).await;
             let next_rule = self
                 .load_rule_and_settings()
                 .await
                 .map(|(rule, _settings)| rule)
                 .unwrap_or(rule);
             next_run_at_ms = now_ms() + interval_ms(next_rule.interval_minutes);
-            let scheduled_next_run_at_ms =
-                (next_rule.enabled && next_rule.target.is_some()).then_some(next_run_at_ms);
+            let scheduled_next_run_at_ms = scheduled_server_id(&next_rule).map(|_| next_run_at_ms);
             self.set_next_run(scheduled_next_run_at_ms).await;
 
-            if let Some(success) = success {
-                match scheduled_next_run_at_ms {
-                    Some(next_run_at_ms) => {
-                        self.emit_toast_with_next_run(
-                            SyncAutomationToastLevel::Info,
-                            success.message(),
-                            next_run_at_ms,
-                        )
-                        .await;
-                    }
-                    None => {
-                        self.emit_toast(SyncAutomationToastLevel::Info, success.message())
-                            .await;
-                    }
-                }
+            if completed {
+                self.emit_toast_event(
+                    SyncAutomationToastLevel::Info,
+                    "Auto sync upload has completed as scheduled.",
+                    None,
+                    scheduled_next_run_at_ms,
+                )
+                .await;
             }
         }
     }
@@ -257,7 +260,10 @@ impl SyncAutomationService {
         }
     }
 
-    async fn run_scheduled_upload(&self, rule: ScheduledSyncRule) -> Option<AutomationSuccess> {
+    async fn run_scheduled_upload(&self, rule: &ScheduledSyncRule) -> bool {
+        let Some(server_device_id) = scheduled_server_id(rule) else {
+            return false;
+        };
         let started_at_ms = now_ms();
         self.update_status(|status| {
             status.running = true;
@@ -268,25 +274,18 @@ impl SyncAutomationService {
         })
         .await;
 
-        let result = self.run_upload_job(&rule).await;
+        let result = self.run_upload_job(server_device_id, rule).await;
         match result {
-            Ok(success) => {
+            Ok(()) => {
                 let completed_at_ms = now_ms();
                 self.update_status(|status| {
                     status.running = false;
-                    match success {
-                        AutomationSuccess::Completed => {
-                            status.last_success_at_ms = Some(completed_at_ms);
-                        }
-                        AutomationSuccess::RemoteRequestAccepted => {
-                            status.last_request_accepted_at_ms = Some(completed_at_ms);
-                        }
-                    }
+                    status.last_success_at_ms = Some(completed_at_ms);
                     status.last_error = None;
                     status.last_error_at_ms = None;
                 })
                 .await;
-                Some(success)
+                true
             }
             Err(error) => {
                 let message = error.to_string();
@@ -303,20 +302,20 @@ impl SyncAutomationService {
                     Some(message),
                 )
                 .await;
-                None
+                false
             }
         }
     }
 
     async fn run_upload_job(
         &self,
+        server_device_id: &str,
         rule: &ScheduledSyncRule,
-    ) -> Result<AutomationSuccess, DomainError> {
-        self.validate_rule_target(rule).await?;
-        let target = rule
-            .target
-            .as_ref()
-            .ok_or_else(|| DomainError::InvalidData("Auto sync target is required".to_string()))?;
+    ) -> Result<(), DomainError> {
+        self.endpoint_catalog
+            .validate_server(server_device_id, rule.sync_mode)
+            .await?;
+        let server_device_id = parse_device_id(server_device_id)?;
         let overwrite_policy = self.lan_settings_repository.load_overwrite_policy().await?;
         let options = SyncOperationOptions {
             selection: rule.selection.clone(),
@@ -324,52 +323,24 @@ impl SyncAutomationService {
             require_bundle_zstd: rule.require_bundle_zstd,
         };
 
-        let request = match target {
-            SyncAutomationTarget::Lan { device_id } => {
-                self.lan_server.ensure_running().await?;
-                let device_id = parse_device_id(device_id)?;
-                SyncJobRequest {
-                    endpoint: SyncEndpointRef::LanPeer { device_id },
-                    intent: SyncIntent::ReplicateLocalToRemote,
-                    origin: SyncOrigin::Scheduled,
-                    policy: ResolvedSyncPolicy::RemotePullRequest { options },
-                }
-            }
-            SyncAutomationTarget::Tt { server_device_id } => {
-                let server_device_id = parse_device_id(server_device_id)?;
-                SyncJobRequest {
-                    endpoint: SyncEndpointRef::RemoteServer { server_device_id },
-                    intent: SyncIntent::ReplicateLocalToRemote,
-                    origin: SyncOrigin::Scheduled,
-                    policy: ResolvedSyncPolicy::Transfer {
-                        mode: rule.sync_mode,
-                        options,
-                    },
-                }
-            }
+        let request = SyncJobRequest {
+            endpoint: SyncEndpointRef::RemoteServer { server_device_id },
+            intent: SyncIntent::ReplicateLocalToRemote,
+            origin: SyncOrigin::Scheduled,
+            policy: ResolvedSyncPolicy::Transfer {
+                mode: rule.sync_mode,
+                options,
+            },
         };
 
         let report = self.coordinator.run(request).await;
         match report.result {
-            SyncJobReportResult::Completed { .. } => Ok(AutomationSuccess::Completed),
-            SyncJobReportResult::RemoteRequestAccepted => {
-                Ok(AutomationSuccess::RemoteRequestAccepted)
-            }
+            SyncJobReportResult::Completed { .. } => Ok(()),
+            SyncJobReportResult::RemoteRequestAccepted => Err(DomainError::InvalidData(
+                "TT-Sync did not confirm upload completion".to_string(),
+            )),
             SyncJobReportResult::Failed { message, .. } => Err(DomainError::InvalidData(message)),
         }
-    }
-
-    async fn validate_rule_target(&self, rule: &ScheduledSyncRule) -> Result<(), DomainError> {
-        if !rule.enabled {
-            return Ok(());
-        }
-
-        let Some(target) = &rule.target else {
-            return Ok(());
-        };
-        self.endpoint_catalog
-            .validate_target(target, rule.sync_mode)
-            .await
     }
 
     async fn set_next_run(&self, next_run_at_ms: Option<u64>) {
@@ -411,16 +382,6 @@ impl SyncAutomationService {
         self.emit_toast_event(level, message, detail, None).await;
     }
 
-    async fn emit_toast_with_next_run(
-        &self,
-        level: SyncAutomationToastLevel,
-        message: impl Into<String>,
-        next_run_at_ms: u64,
-    ) {
-        self.emit_toast_event(level, message, None, Some(next_run_at_ms))
-            .await;
-    }
-
     async fn emit_toast_event(
         &self,
         level: SyncAutomationToastLevel,
@@ -438,20 +399,12 @@ impl SyncAutomationService {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-enum AutomationSuccess {
-    Completed,
-    RemoteRequestAccepted,
-}
-
-impl AutomationSuccess {
-    fn message(self) -> &'static str {
-        match self {
-            Self::Completed => "Auto sync upload has completed as scheduled.",
-            Self::RemoteRequestAccepted => {
-                "Auto sync upload request has been accepted as scheduled."
-            }
+fn scheduled_server_id(rule: &ScheduledSyncRule) -> Option<&str> {
+    match &rule.target {
+        Some(SyncAutomationTarget::Tt { server_device_id }) if rule.enabled => {
+            Some(server_device_id)
         }
+        _ => None,
     }
 }
 
@@ -515,15 +468,24 @@ mod tests {
         fn publish_sync_job(&self, _event: SyncJobEvent) {}
     }
 
-    struct NoopRuleRepository;
+    #[derive(Default)]
+    struct MemoryRuleRepository(StdMutex<Vec<ScheduledSyncRule>>);
 
     #[async_trait]
-    impl SyncAutomationRuleRepository for NoopRuleRepository {
+    impl SyncAutomationRuleRepository for MemoryRuleRepository {
         async fn load_or_create_rule(&self) -> Result<LoadedScheduledSyncRule, DomainError> {
-            Ok(LoadedScheduledSyncRule::new(default_scheduled_sync_rule()))
+            let rule = self
+                .0
+                .lock()
+                .unwrap()
+                .last()
+                .cloned()
+                .unwrap_or_else(default_scheduled_sync_rule);
+            Ok(LoadedScheduledSyncRule::new(rule))
         }
 
-        async fn save_rule(&self, _rule: &ScheduledSyncRule) -> Result<(), DomainError> {
+        async fn save_rule(&self, rule: &ScheduledSyncRule) -> Result<(), DomainError> {
+            self.0.lock().unwrap().push(rule.clone());
             Ok(())
         }
     }
@@ -641,9 +603,9 @@ mod tests {
 
     #[async_trait]
     impl SyncAutomationEndpointCatalog for AllowEndpointCatalog {
-        async fn validate_target(
+        async fn validate_server(
             &self,
-            _target: &SyncAutomationTarget,
+            _server_device_id: &str,
             _mode: SyncMode,
         ) -> Result<(), DomainError> {
             Ok(())
@@ -659,10 +621,6 @@ mod tests {
         }
 
         async fn start(&self) -> Result<(), DomainError> {
-            Ok(())
-        }
-
-        async fn ensure_running(&self) -> Result<(), DomainError> {
             Ok(())
         }
     }
@@ -717,7 +675,7 @@ mod tests {
 
     fn service() -> SyncAutomationService {
         service_with_repositories(
-            Arc::new(NoopRuleRepository),
+            Arc::new(MemoryRuleRepository::default()),
             Arc::new(NoopLanSettingsRepository(OverwritePolicy::Exact)),
         )
     }
@@ -753,27 +711,79 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn lan_request_acceptance_does_not_count_as_success() {
-        let service = service();
-        let rule = ScheduledSyncRule {
+    fn old_lan_rule() -> ScheduledSyncRule {
+        ScheduledSyncRule {
             enabled: true,
+            sync_mode: SyncMode::Mirror,
             target: Some(SyncAutomationTarget::Lan {
                 device_id: "11111111-1111-4111-8111-111111111111".to_string(),
             }),
             ..default_scheduled_sync_rule()
-        };
+        }
+    }
 
-        let result = service.run_scheduled_upload(rule).await;
-        let status = service.get_status().await;
+    #[tokio::test]
+    async fn startup_retires_old_lan_mirror_once_without_scheduling_or_toasts() {
+        let rules = Arc::new(MemoryRuleRepository::default());
+        rules.save_rule(&old_lan_rule()).await.unwrap();
+        let events = Arc::new(RecordingEvents::default());
+        let mut service = service();
+        service.rule_repository = rules.clone();
+        service.events = events.clone();
+        let service = Arc::new(service);
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        service.clone().run(cancel).await;
 
-        assert!(matches!(
-            result,
-            Some(AutomationSuccess::RemoteRequestAccepted)
-        ));
-        assert!(status.last_request_accepted_at_ms.is_some());
-        assert!(status.last_success_at_ms.is_none());
-        assert!(status.last_error.is_none());
+        let config = service.get_config().await.unwrap();
+        assert!(!config.auto_sync_enabled);
+        assert!(config.target.is_none());
+        assert_eq!(rules.0.lock().unwrap().len(), 2);
+        let stored = rules.load_or_create_rule().await.unwrap().rule;
+        assert!(!stored.enabled && stored.target.is_none());
+        let statuses = events.statuses.lock().unwrap();
+        assert!(!statuses.is_empty());
+        assert!(statuses.iter().all(|s| !s.running
+            && s.next_run_at_ms.is_none()
+            && s.last_attempt_at_ms.is_none()
+            && s.last_error.is_none()));
+        assert!(events.toasts.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn lan_schedules_are_rejected_before_writing_receiver_or_backup_preferences() {
+        let rules = Arc::new(MemoryRuleRepository::default());
+        let settings = Arc::new(MigratingLanSettingsRepository::new(false));
+        let service = service_with_repositories(rules.clone(), settings.clone());
+        for enabled in [true, false] {
+            let rule = ScheduledSyncRule {
+                enabled,
+                ..old_lan_rule()
+            };
+            let config = SyncAutomationConfig::from_parts(true, rule);
+            assert!(matches!(
+                service.update_config(config).await,
+                Err(DomainError::InvalidData(_))
+            ));
+        }
+        assert!(rules.0.lock().unwrap().is_empty());
+        assert!(settings.saved_settings.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn stale_lan_rule_cannot_start_a_job_or_emit_an_automation_message() {
+        let mut service = service();
+        let events = Arc::new(RecordingEvents::default());
+        service.events = events.clone();
+        for sync_mode in [SyncMode::Mirror, SyncMode::Incremental] {
+            let rule = ScheduledSyncRule {
+                sync_mode,
+                ..old_lan_rule()
+            };
+            assert!(!service.run_scheduled_upload(&rule).await);
+        }
+        assert!(events.statuses.lock().unwrap().is_empty());
+        assert!(events.toasts.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -787,10 +797,13 @@ mod tests {
             ..default_scheduled_sync_rule()
         };
 
-        let result = service.run_scheduled_upload(rule).await;
+        let config = SyncAutomationConfig::from_parts(false, rule);
+        service.update_config(config).await.unwrap();
+        let stored = service.get_config().await.unwrap().into_rule();
+        let result = service.run_scheduled_upload(&stored).await;
         let status = service.get_status().await;
 
-        assert!(matches!(result, Some(AutomationSuccess::Completed)));
+        assert!(result);
         assert!(status.last_success_at_ms.is_some());
         assert!(status.last_request_accepted_at_ms.is_none());
         assert!(status.last_error.is_none());
@@ -801,7 +814,7 @@ mod tests {
         let jobs = Arc::new(StdMutex::new(Vec::new()));
         let service = SyncAutomationService::new(
             Arc::new(RecordingEvents::default()),
-            Arc::new(NoopRuleRepository),
+            Arc::new(MemoryRuleRepository::default()),
             Arc::new(NoopLanSettingsRepository(OverwritePolicy::PreferNewer)),
             Arc::new(AllowEndpointCatalog),
             Arc::new(ReadyLanServer),
@@ -820,11 +833,10 @@ mod tests {
             ..default_scheduled_sync_rule()
         };
 
-        assert!(matches!(
-            service.run_scheduled_upload(rule).await,
-            Some(AutomationSuccess::Completed)
-        ));
+        assert!(service.run_scheduled_upload(&rule).await);
         let job = jobs.lock().unwrap().pop().expect("scheduled job");
+        assert!(matches!(job.endpoint, SyncEndpointRef::RemoteServer { .. }));
+        assert!(matches!(job.origin, SyncOrigin::Scheduled));
         match job.policy {
             ResolvedSyncPolicy::Transfer { options, .. } => {
                 assert_eq!(options.overwrite_policy, OverwritePolicy::PreferNewer);

@@ -1,17 +1,22 @@
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::{
-    Json, Router,
-    extract::{State, rejection::JsonRejection},
-    http::{HeaderMap, StatusCode},
+    Extension, Json, Router,
+    body::{Body, to_bytes},
+    extract::{DefaultBodyLimit, Request, State, rejection::JsonRejection},
+    http::{HeaderMap, StatusCode, header},
+    middleware::{Next, from_fn_with_state},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
 use serde_json::json;
 use ttsync_contract::peer::{DeviceId, PeerGrant};
+use ttsync_contract::session::{HEADER_DEVICE_ID, SessionOpenResponse};
+use ttsync_core::crypto::sha256_base64url;
 use ttsync_core::error::SyncError;
 use ttsync_core::ports::PeerStore;
 use ttsync_core::session::{SessionManager, SessionManagerConfig};
@@ -19,9 +24,12 @@ use ttsync_http::server::{ServerState, build_transfer_router, default_status_res
 use ttsync_http::tls::{SelfManagedTls, TlsProvider};
 
 use super::LanStatusResponse;
+use super::continuity::{Continuity, FileRequest};
+use super::transport::{self, ManifestRequest};
 use crate::sync::http_client::{domain_error_to_sync, sync_error_to_domain};
 use crate::sync::lan::store::LanPeerStore;
 use crate::sync::workspace::TauriTavernSyncWorkspace as LanManifestStore;
+use crate::sync_transfer::now_ms;
 use tt_contracts::sync::PAIRING_REJECTED_MESSAGE;
 use tt_contracts::sync::SyncOperationOptions;
 use tt_domain::errors::DomainError;
@@ -64,6 +72,18 @@ pub async fn spawn_lan_sync_server(
     inbound: Arc<dyn LanInboundRequestHandler>,
     events: Arc<dyn LanServerEvents>,
     database: Arc<dyn DatabaseFileAccess>,
+) -> Result<LanSyncServerHandle, DomainError> {
+    spawn_with_continuity(addr, sync_root, store, inbound, events, database, None).await
+}
+
+pub(super) async fn spawn_with_continuity(
+    addr: SocketAddr,
+    sync_root: PathBuf,
+    store: LanPeerStore,
+    inbound: Arc<dyn LanInboundRequestHandler>,
+    events: Arc<dyn LanServerEvents>,
+    database: Arc<dyn DatabaseFileAccess>,
+    continuity: Option<Arc<Continuity>>,
 ) -> Result<LanSyncServerHandle, DomainError> {
     install_rustls_crypto_provider();
     let identity = store.load_or_create_identity().await?;
@@ -108,14 +128,35 @@ pub async fn spawn_lan_sync_server(
     let app = Router::new()
         .route("/v2/status", get(handle_lan_status))
         .route("/v2/lan/pair/complete", post(handle_lan_pair_complete))
+        .route(
+            transport::VERIFIED_PAIR_PATH,
+            post(handle_lan_pair_complete),
+        )
         .route("/v2/lan/pull-request", post(handle_pull_request))
-        .with_state(lan_state)
-        .fallback_service(build_transfer_router(shared_state));
+        .with_state(lan_state);
+    let transfer = build_transfer_router(shared_state.clone());
+    let app = if let Some(service) = continuity {
+        let state = Arc::new(ContinuityState {
+            shared: shared_state,
+            service,
+            sessions: Default::default(),
+        });
+        let reads = Router::new()
+            .route(transport::MANIFEST_PATH, post(continuity_manifest))
+            .route(transport::FILE_PATH, post(continuity_file))
+            .layer(DefaultBodyLimit::max(transport::CONTROL_LIMIT))
+            .route_layer(from_fn_with_state(state.clone(), authorize_read))
+            .with_state(state.clone());
+        app.merge(reads)
+            .fallback_service(transfer.route_layer(from_fn_with_state(state, bind_session)))
+    } else {
+        app.fallback_service(transfer)
+    };
 
     spawn_router(addr, Arc::new(tls), spki_sha256, app, events).await
 }
 
-fn install_rustls_crypto_provider() {
+pub(super) fn install_rustls_crypto_provider() {
     static INSTALL: std::sync::Once = std::sync::Once::new();
     INSTALL.call_once(|| {
         // LAN TLS can run without the HTTP adapter, so this concrete TLS owner selects the same
@@ -155,7 +196,10 @@ async fn spawn_router(
         .initial_stream_window_size(Some(1024 * 1024));
 
     let task = tokio::spawn(async move {
-        if let Err(error) = server.serve(app.into_make_service()).await {
+        if let Err(error) = server
+            .serve(app.into_make_service_with_connect_info::<SocketAddr>())
+            .await
+        {
             report_server_task_failure(error, events.as_ref());
         }
     });
@@ -253,6 +297,215 @@ struct LanServerState {
     shared: Arc<SharedLanServerState>,
 }
 
+struct ContinuityState {
+    shared: Arc<SharedLanServerState>,
+    service: Arc<Continuity>,
+    sessions: tokio::sync::Mutex<HashMap<DeviceId, VecDeque<SessionGrant>>>,
+}
+
+// Bound only the extra read bindings. TT-Sync remains the sole owner of
+// native session validity, including sessions for ordinary manual transfers.
+const RECENT_SESSIONS_PER_PEER: usize = 16;
+
+struct SessionGrant {
+    digest: String,
+    expires_at_ms: u64,
+    paired_at_ms: u64,
+    public_key: Vec<u8>,
+}
+
+// TT-Sync validates live tokens by device ID. Also bind each successful open
+// to the original pairing so a removed and re-paired ID cannot revive an old
+// token. Retain only the digest of its Authorization value, never the bearer.
+async fn bind_session(
+    State(state): State<Arc<ContinuityState>>,
+    request: Request,
+    next: Next,
+) -> Result<Response, StatusCode> {
+    if request.uri().path() != transport::SESSION_PATH {
+        return Ok(next.run(request).await);
+    }
+    let peer = request
+        .headers()
+        .get(HEADER_DEVICE_ID)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|id| DeviceId::new(id.to_owned()).ok());
+    let Some(peer) = peer else {
+        return Ok(next.run(request).await);
+    };
+    let grant = state.shared.peer_store.get_peer(&peer).await;
+    let response = next.run(request).await;
+    let Ok(grant) = grant else {
+        return Ok(response);
+    };
+    if !response.status().is_success() || !grant.permissions.read {
+        return Ok(response);
+    }
+    let (parts, body) = response.into_parts();
+    let bytes = to_bytes(body, transport::CONTROL_LIMIT)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if let Ok(session) = serde_json::from_slice::<SessionOpenResponse>(&bytes)
+        && session.granted_permissions.read
+    {
+        let bearer = ttsync_http::client::bearer_auth_value(&session.session_token);
+        let now = now_ms();
+        let mut sessions = state.sessions.lock().await;
+        sessions.retain(|_, recent| {
+            recent.retain(|session| session.expires_at_ms > now);
+            !recent.is_empty()
+        });
+        let recent = sessions.entry(peer).or_default();
+        if recent.len() == RECENT_SESSIONS_PER_PEER {
+            recent.pop_front();
+        }
+        recent.push_back(SessionGrant {
+            digest: sha256_base64url(bearer.as_bytes()),
+            expires_at_ms: session.expires_at_ms,
+            paired_at_ms: grant.paired_at_ms,
+            public_key: grant.public_key,
+        });
+    }
+    Ok(Response::from_parts(parts, Body::from(bytes)))
+}
+
+impl ContinuityState {
+    async fn reader(&self, headers: &HeaderMap) -> Result<DeviceId, StatusCode> {
+        let peer = self
+            .shared
+            .authenticate_headers(headers)
+            .await
+            .map_err(|_| StatusCode::UNAUTHORIZED)?;
+        let bearer = headers
+            .get(header::AUTHORIZATION)
+            .ok_or(StatusCode::UNAUTHORIZED)?;
+        let digest = sha256_base64url(bearer.as_bytes());
+        let mut sessions = self.sessions.lock().await;
+        let recent = sessions
+            .get_mut(&peer.device_id)
+            .ok_or(StatusCode::UNAUTHORIZED)?;
+        let session = recent
+            .iter()
+            .position(|entry| entry.digest == digest)
+            .and_then(|position| recent.remove(position))
+            .ok_or(StatusCode::UNAUTHORIZED)?;
+        if !peer.grant.permissions.read
+            || session.paired_at_ms != peer.grant.paired_at_ms
+            || session.public_key != peer.grant.public_key
+            || session.expires_at_ms <= now_ms()
+        {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        // A long file sequence stays recent as other sessions are opened.
+        recent.push_back(session);
+        Ok(peer.device_id)
+    }
+}
+
+async fn authorize_read(
+    State(state): State<Arc<ContinuityState>>,
+    mut request: Request,
+    next: Next,
+) -> Result<Response, StatusCode> {
+    tokio::time::timeout(Duration::from_secs(90), async {
+        let headers = request.headers().clone();
+        let peer = state.reader(&headers).await?;
+        request.extensions_mut().insert(peer);
+        let response = next.run(request).await;
+        // Revoke even an in-flight read before handing buffered bytes to HTTP.
+        state.reader(&headers).await?;
+        Ok(response)
+    })
+    .await
+    .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
+}
+
+async fn continuity_manifest(
+    State(state): State<Arc<ContinuityState>>,
+    Extension(peer): Extension<DeviceId>,
+    request: Result<Json<ManifestRequest>, JsonRejection>,
+) -> Result<Response, StatusCode> {
+    let Json(request) = request.map_err(|_| StatusCode::BAD_REQUEST)?;
+    let manifest = state
+        .service
+        .manifest(&peer, request)
+        .await
+        .map_err(continuity_error)?;
+    let mut body = ManifestBody(Vec::new());
+    serde_json::to_writer(&mut body, &manifest).map_err(|error| {
+        if error.io_error_kind() == Some(std::io::ErrorKind::FileTooLarge) {
+            StatusCode::PAYLOAD_TOO_LARGE
+        } else {
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+    })?;
+    read_response(body.0, transport::JSON, transport::MANIFEST_LIMIT)
+}
+
+// Refuse oversized indexes while serializing, before allocating the entire JSON.
+struct ManifestBody(Vec<u8>);
+
+impl std::io::Write for ManifestBody {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() > transport::MANIFEST_LIMIT - self.0.len() {
+            return Err(std::io::ErrorKind::FileTooLarge.into());
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+async fn continuity_file(
+    State(state): State<Arc<ContinuityState>>,
+    Extension(peer): Extension<DeviceId>,
+    request: Result<Json<FileRequest>, JsonRejection>,
+) -> Result<Response, StatusCode> {
+    let Json(request) = request.map_err(|_| StatusCode::BAD_REQUEST)?;
+    let body = state
+        .service
+        .file(&peer, request)
+        .await
+        .map_err(continuity_error)?;
+    read_response(body, transport::BINARY, transport::FILE_LIMIT)
+}
+
+fn read_response(
+    body: Vec<u8>,
+    content_type: &'static str,
+    limit: usize,
+) -> Result<Response, StatusCode> {
+    if body.len() > limit {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    Ok((
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::CONTENT_TYPE, content_type),
+        ],
+        body,
+    )
+        .into_response())
+}
+
+// Never include paths, hashes, device IDs or local I/O errors on the wire.
+fn continuity_error(error: DomainError) -> StatusCode {
+    match error {
+        DomainError::AuthenticationError(_) | DomainError::WorkspaceAccessDenied { .. } => {
+            StatusCode::FORBIDDEN
+        }
+        DomainError::NotFound(_) => StatusCode::NOT_FOUND,
+        DomainError::InvalidData(_) => StatusCode::BAD_REQUEST,
+        DomainError::Conflict(_) => StatusCode::CONFLICT,
+        DomainError::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
+        DomainError::Cancelled(_) | DomainError::Transient(_) => StatusCode::SERVICE_UNAVAILABLE,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
 async fn handle_lan_status(
     State(state): State<Arc<LanServerState>>,
 ) -> Result<Json<LanStatusResponse>, ApiError> {
@@ -267,8 +520,23 @@ async fn handle_lan_status(
 
 async fn handle_lan_pair_complete(
     State(state): State<Arc<LanServerState>>,
+    axum::extract::ConnectInfo(remote): axum::extract::ConnectInfo<SocketAddr>,
+    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
     Json(request): Json<LanPairCompleteRequest>,
 ) -> Result<Json<LanPairCompleteResponse>, ApiError> {
+    // Only the transport peer may be shown for consent and used for callbacks.
+    let host = url::Url::parse(&request.client_base_url)
+        .ok()
+        .and_then(|url| url.host_str()?.parse::<std::net::IpAddr>().ok());
+    if host != Some(remote.ip().to_canonical()) {
+        return Err(DomainError::InvalidData(
+            "Pairing address does not match this connection".into(),
+        )
+        .into());
+    }
+    if (uri.path() == transport::VERIFIED_PAIR_PATH) != request.verification_code.is_some() {
+        return Err(DomainError::InvalidData("Invalid pairing method".into()).into());
+    }
     let response = state
         .inbound
         .complete_pairing(request)
@@ -322,16 +590,6 @@ impl From<SyncError> for ApiError {
     fn from(error: SyncError) -> Self {
         Self::from(sync_error_to_domain(error))
     }
-}
-
-#[cfg(test)]
-fn now_ms() -> u64 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64
 }
 
 impl IntoResponse for ApiError {
@@ -717,6 +975,31 @@ mod tests {
         let device_pubkey = URL_SAFE_NO_PAD.encode([9u8; 32]);
         let base_url = format!("https://127.0.0.1:{}", handle.addr.port());
         let pairing = HttpLanPairingClient::new(TEST_USER_AGENT);
+        let secure = transport::pinned_client(&handle.spki_sha256, TEST_USER_AGENT).unwrap();
+        for (path, code, address) in [
+            (transport::VERIFIED_PAIR_PATH, None, "127.0.0.1"),
+            ("/v2/lan/pair/complete", Some("018276"), "127.0.0.1"),
+            ("/v2/lan/pair/complete", None, "192.0.2.25"),
+        ] {
+            let body = LanPairCompleteRequest {
+                device_id: local_device.device_id.clone(),
+                device_name: local_device.device_name.clone(),
+                device_platform: local_device.platform.clone(),
+                device_pubkey: device_pubkey.clone(),
+                client_base_url: format!("https://{address}:60000"),
+                client_spki_sha256: local_device.spki_sha256.clone(),
+                verification_code: code.map(str::to_owned),
+            };
+            let response = secure
+                .post(format!("{base_url}{path}"))
+                .json(&body)
+                .timeout(Duration::from_secs(3))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        }
+        assert!(inbound.requests.lock().unwrap().is_empty());
         let (response, selected_url) = {
             let base_urls = [format!("https://{stale_address}"), base_url.clone()];
             let request = pairing.complete_pairing(
@@ -725,6 +1008,7 @@ mod tests {
                 Some(&identity.device_id),
                 &local_device,
                 &device_pubkey,
+                Some("018276"),
             );
             tokio::pin!(request);
             tokio::select! {
@@ -751,6 +1035,7 @@ mod tests {
             assert_eq!(requests[0].device_id, peer_device_id);
             assert_eq!(requests[0].device_platform.as_deref(), Some("android"));
             assert_eq!(requests[0].device_pubkey, device_pubkey);
+            assert_eq!(requests[0].verification_code.as_deref(), Some("018276"));
             assert_eq!(requests[0].client_base_url, "https://127.0.0.1:60000");
             assert_eq!(requests[0].client_spki_sha256, "client-spki");
         }
@@ -765,6 +1050,7 @@ mod tests {
                         Some(&identity.device_id),
                         &local_device,
                         &device_pubkey,
+                        None,
                     )
                     .await
                     .expect_err("reject wrong TLS pin before pairing");
@@ -775,6 +1061,7 @@ mod tests {
                         Some(&peer_device_id),
                         &local_device,
                         &device_pubkey,
+                        None,
                     )
                     .await
                     .expect_err("reject wrong device identity before pairing");
@@ -795,6 +1082,7 @@ mod tests {
                 Some(&identity.device_id),
                 &local_device,
                 &device_pubkey,
+                None,
             )
             .await
             .expect_err("pairing rejected by inbound handler");
@@ -878,6 +1166,17 @@ mod tests {
             .endpoint_url("/v2/lan/pull-request")
             .expect("pull request url");
         let auth = bearer_auth_value(&session.session_token);
+        for path in [transport::MANIFEST_PATH, transport::FILE_PATH] {
+            let response = client
+                .http()
+                .post(client.endpoint_url(path).expect("continuity URL"))
+                .header(reqwest::header::AUTHORIZATION, auth.clone())
+                .json(&json!({}))
+                .send()
+                .await
+                .expect("request unconfigured continuity route");
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        }
         let missing_body_status = client
             .http()
             .post(pull_request_url.clone())

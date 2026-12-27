@@ -93,13 +93,14 @@ import {
 } from '../script.js';
 import { getListThumbnailUrl } from './tauri/list-thumbnails.js';
 import { beginChatNavigation, captureChatNavigation, prepareChatNavigation } from './chat-navigation.js';
+import { beginChatWork } from './chat-activity.js';
 import { forgetReplyDrafts } from './stream-recovery.js';
 import { printTagList, createTagMapFromList, applyTagsOnCharacterSelect, tag_map, applyTagsOnGroupSelect, printTagFilters, tag_filter_type } from './tags.js';
 import { FILTER_TYPES, FilterHelper } from './filters.js';
 import { isExternalMediaAllowed } from './chats.js';
 import { POPUP_TYPE, Popup, callGenericPopup } from './popup.js';
 import { t } from './i18n.js';
-import { CHAT_COMMIT_REASON, coldSwipesEnabled, discardColdChatPayload, loadGroupChatPayload, saveGroupChatMetadata, saveGroupChatPayload } from './chat-payload-transport.js';
+import { CHAT_COMMIT_REASON, loadGroupChatPayload, saveGroupChatMetadata, saveGroupChatPayload } from './chat-payload-transport.js';
 
 export {
     selected_group,
@@ -215,7 +216,7 @@ async function regenerateGroup() {
  * @param {string} chatId Chat ID
  * @returns {Promise<ChatFile>} Array of chat messages
  */
-async function loadGroupChat(chatId, { allowNotFound = false, coldSwipes = false } = {}) {
+async function loadGroupChat(chatId, { allowNotFound = false } = {}) {
     const normalizedChatId = String(chatId || '').trim();
     if (!normalizedChatId) {
         if (allowNotFound) {
@@ -224,7 +225,7 @@ async function loadGroupChat(chatId, { allowNotFound = false, coldSwipes = false
         throw new Error('Invalid group chat payload request');
     }
 
-    return loadGroupChatPayload({ id: normalizedChatId, allowNotFound, coldSwipes });
+    return loadGroupChatPayload({ id: normalizedChatId, allowNotFound });
 }
 
 async function hasPersistedGroupChats(groupId) {
@@ -296,13 +297,12 @@ export async function getGroupChat(groupId, reload = false, { allowNewChat = fal
     const isStillActive = () => isCurrent() && isChatOpen({ groupId }, startedChatId);
     if (!isStillActive()) return;
 
-    let data;
     try {
         const groupChanged = validateGroup(group);
         await unshallowGroupMembers(groupId);
         if (!isStillActive()) return;
 
-        data = await loadGroupChat(startedChatId, { allowNotFound: allowNewChat, coldSwipes: coldSwipesEnabled() });
+        const data = await loadGroupChat(startedChatId, { allowNotFound: allowNewChat });
         if (!isStillActive()) {
             return;
         }
@@ -387,8 +387,6 @@ export async function getGroupChat(groupId, reload = false, { allowNewChat = fal
         if (freshChat && isStillActive()) await eventSource.emit(event_types.GROUP_CHAT_CREATED);
     } catch (error) {
         if (isStillActive()) throw error;
-    } finally {
-        if (data) discardColdChatPayload(data);
     }
 }
 
@@ -2129,6 +2127,7 @@ export async function openGroupById(groupId, { chatId, navigation } = {}) {
     }
 
     const { isCurrent, activate } = navigation ?? prepareChatNavigation();
+    const finish = beginChatWork();
     try {
         const allowNewChat = chatId === undefined && !(await hasPersistedGroupChats(groupId));
         if (!isCurrent()) return false;
@@ -2165,6 +2164,8 @@ export async function openGroupById(groupId, { chatId, navigation } = {}) {
     } catch (error) {
         if (isCurrent()) throw error;
         return false;
+    } finally {
+        finish();
     }
 }
 

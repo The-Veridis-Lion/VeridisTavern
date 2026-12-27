@@ -8,10 +8,10 @@
 
 安装 Git、Node.js 24、pnpm 11.22.0 和 Rust stable（通过 rustup）。在仓库根目录运行对应平台的命令。首次构建需要联网下载依赖。
 
-**可选**　构建 1.0.3 时，可在同一 Bash 终端先核对版本号并设置四端通用的 Rust 编译参数。跳过这一步会使用项目默认值。
+**可选**　构建 1.0.4 时，可在同一 Bash 终端先核对版本号并设置四端通用的 Rust 编译参数。跳过这一步会使用项目默认值。
 
 ```bash
-node scripts/ci/verify-release-version.mjs v1.0.3
+node scripts/ci/verify-release-version.mjs v1.0.4
 export CARGO_PROFILE_RELEASE_LTO=false
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 export CARGO_INCREMENTAL=0
@@ -24,6 +24,12 @@ export CARGO_INCREMENTAL=0
 ```bash
 pnpm install --frozen-lockfile
 node scripts/tauri-app.mjs --prepare-frontend build --bundles nsis -- --locked
+```
+
+另建免安装版时，启用 `portable` 特性。将生成的 VeridisTavern.exe 放在独立可写目录，程序在同目录保存资料。
+
+```bash
+node scripts/tauri-app.mjs --prepare-frontend build --features portable --no-bundle -- --locked
 ```
 
 ### Android ARM64
@@ -65,10 +71,10 @@ bash scripts/platforms/ios-build.sh device ../vt-build
 
 Install Git, Node.js 24, pnpm 11.22.0 and stable Rust through rustup. Run the commands for your platform from the repository root. The first build downloads dependencies.
 
-**Optional**　For 1.0.3, run these commands in the same Bash session to check version numbers and set Rust build options for all four platforms. Skip this step to use the project defaults.
+**Optional**　For 1.0.4, run these commands in the same Bash session to check version numbers and set Rust build options for all four platforms. Skip this step to use the project defaults.
 
 ```bash
-node scripts/ci/verify-release-version.mjs v1.0.3
+node scripts/ci/verify-release-version.mjs v1.0.4
 export CARGO_PROFILE_RELEASE_LTO=false
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 export CARGO_INCREMENTAL=0
@@ -81,6 +87,12 @@ Install the Visual Studio **Desktop development with C++** workload, the Windows
 ```bash
 pnpm install --frozen-lockfile
 node scripts/tauri-app.mjs --prepare-frontend build --bundles nsis -- --locked
+```
+
+For a portable build, enable the `portable` feature. Put the resulting VeridisTavern.exe in a writable directory of its own. The app keeps its data there.
+
+```bash
+node scripts/tauri-app.mjs --prepare-frontend build --features portable --no-bundle -- --locked
 ```
 
 ### Android ARM64

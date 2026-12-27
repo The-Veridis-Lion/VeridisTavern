@@ -1,6 +1,7 @@
 // @ts-check
 
 import { requireMessageContent } from './message-residency.js';
+import { createResourceLease } from './resource-lease.js';
 
 /** @param {string} message @param {unknown} cause */
 function errorWithCause(message, cause) {
@@ -205,13 +206,33 @@ export function createChatSurfaceParticipantLifecycle({ getParticipants, assertH
     }
 
     /** @param {Array<{ record: any; candidates: any[] }>} prepared */
-    function runtimeCandidates(prepared) {
-        return getParticipants().flatMap(participant => prepared.flatMap(({ record, candidates }) => (
+    function activateRuntimes(prepared) {
+        const claims = getParticipants().flatMap(participant => prepared.flatMap(({ record, candidates }) => (
             candidates
                 .filter(candidate => candidate.participantId === participant.id)
-                .map(candidate => Object.freeze({ record, candidate }))
+                .map(candidate => ({ record, candidate }))
         )));
+        // Validate the whole batch before any renderer observes a committed source.
+        for (const { record, candidate } of claims) {
+            assertCandidate(record, candidate);
+        }
+        for (const { record, candidate } of claims) {
+            assertCandidate(record, candidate);
+            const lease = createResourceLease();
+            try {
+                activateCandidate(record, candidate, lease);
+                assertCandidate(record, candidate);
+                record.contentLease.add(() => lease.close('content-released'));
+            } catch (error) {
+                try {
+                    lease.close('activation-failed');
+                } catch (cleanupError) {
+                    throw new AggregateError([error, cleanupError], 'ChatSurface activation and cleanup failed');
+                }
+                throw error;
+            }
+        }
     }
 
-    return Object.freeze({ prepare, assertPrepared, connected, assertCandidate, activateCandidate, runtimeCandidates });
+    return Object.freeze({ prepare, assertPrepared, connected, activateRuntimes });
 }

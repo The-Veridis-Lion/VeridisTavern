@@ -1,6 +1,8 @@
 //! Desktop-only bridge. The browser never has a Tauri command channel.
 //! All durable work remains in the single desktop chat engine.
 pub(crate) mod certificate;
+pub(crate) mod devices;
+mod full_frontend;
 mod http;
 mod session;
 
@@ -23,7 +25,7 @@ use tt_adapter_storage_core::commit_stage::PageGeneration;
 use uuid::Uuid;
 
 #[derive(Default)]
-pub(crate) struct LanWeb(Mutex<Session>);
+pub(crate) struct LanWeb(Mutex<Session>, tokio::sync::Mutex<()>);
 type Host<'a> = State<'a, Arc<LanWeb>>;
 
 impl LanWeb {
@@ -109,6 +111,8 @@ impl Drop for WriteGuard {
 pub(crate) struct Config {
     address: Ipv4Addr,
     port: u16,
+    #[serde(default)]
+    http: bool,
     certificate: String,
     private_key: String,
     trusted_ca: String,
@@ -179,12 +183,19 @@ pub(crate) async fn lan_web_start(
     if !config.address.is_private() || config.port < 1024 {
         return Err("Use a private IPv4 address and a port from 1024 to 65535".into());
     }
-    let origin = format!("https://{}:{}", config.address, config.port);
+    let scheme = if config.http { "http" } else { "https" };
+    let origin = format!("{scheme}://{}:{}", config.address, config.port);
     let qr = QrCode::new(format!("{origin}/"))
         .map_err(|_| "Invalid address")?
         .render::<svg::Color>()
         .build();
-    confirm(&window,format!("开启 {origin}/ ？每台手机仍须本机确认。请仅在可信的私人网络上使用。\nStart on this private network? Each phone still needs approval.")).await?;
+    let warning = if config.http {
+        "HTTP 不加密。网络中的其他人可能读取或篡改聊天和设备凭据。仅限可信家庭网络。\nHTTP is unencrypted. Others on the network could read or change chats and device credentials. Use only on a trusted home network."
+    } else {
+        "请仅在可信的私人网络上使用。\nUse only on a trusted private network."
+    };
+    confirm(&window,format!("开启 / Start {origin}/ ?\n{warning}\n已配对浏览器可自动连接。Paired browsers may reconnect automatically.")).await?;
+    devices::load(&window, &host).await?;
     let instance = Uuid::new_v4();
     let prepared = {
         let mut s = host.lock();
@@ -196,7 +207,7 @@ pub(crate) async fn lan_web_start(
             ("privateKey", &config.private_key),
             ("trustedCa", &config.trusted_ca),
         ] {
-            if s.choices.get(kind) != Some(path) {
+            if !config.http && s.choices.get(kind) != Some(path) {
                 return Err("Choose the certificate files on this computer".into());
             }
         }
@@ -206,31 +217,50 @@ pub(crate) async fn lan_web_start(
     };
     let weak = Arc::downgrade(host.inner());
     let errors = weak.clone();
+    let frontend_app = window.app_handle().clone();
     #[cfg(windows)]
     let app = window.app_handle().clone();
-    let bound = start(
-        WebConfig {
-            address: config.address,
-            port: config.port,
-            certificate: config.certificate.into(),
-            private_key: config.private_key.into(),
-            trusted_ca: config.trusted_ca.into(),
-            prepared,
-        },
-        move |r| http::handle(weak.clone(), instance, r),
-        move |error| {
-            if let Some(h) = errors.upgrade() {
-                let mut s = h.lock();
-                if s.instance == instance {
-                    s.stop(Some(error));
-                    drop(s);
-                    #[cfg(windows)]
-                    crate::presentation::windows_tray::show_web_status(&app, false);
-                }
+    let handler = move |r: tt_adapter_http::lan_web::WebRequest| {
+        let weak = weak.clone();
+        let app = frontend_app.clone();
+        async move {
+            if r.path == "/capability" {
+                return full_frontend::capability(&app, &weak, instance, r).await;
             }
-        },
-    )
-    .await;
+            if let Some(response) = full_frontend::asset(&app, &weak, instance, &r) {
+                return response;
+            }
+            http::handle(weak, instance, r).await
+        }
+    };
+    let on_failure = move |error| {
+        if let Some(h) = errors.upgrade() {
+            let mut s = h.lock();
+            if s.instance == instance {
+                s.stop(Some(error));
+                drop(s);
+                #[cfg(windows)]
+                crate::presentation::windows_tray::show_web_status(&app, false);
+            }
+        }
+    };
+    let bound = if config.http {
+        tt_adapter_http::lan_web::start_http(config.address, config.port, handler, on_failure).await
+    } else {
+        start(
+            WebConfig {
+                address: config.address,
+                port: config.port,
+                certificate: config.certificate.into(),
+                private_key: config.private_key.into(),
+                trusted_ca: config.trusted_ca.into(),
+                prepared,
+            },
+            handler,
+            on_failure,
+        )
+        .await
+    };
     {
         let mut s = host.lock();
         if s.instance != instance {
@@ -264,9 +294,24 @@ pub(crate) async fn lan_web_decide(
     if code.len() != 6 || !code.bytes().all(|c| c.is_ascii_digit()) {
         return Err("Invalid code".into());
     }
-    let instance = host.lock().instance;
+    let (instance, full_frontend, remembered) = {
+        let s = host.lock();
+        let b = s.browsers.get(&ip).ok_or("Request expired")?;
+        (s.instance, b.full_frontend, b.remembered(&s.devices))
+    };
     let gate = if approve {
-        confirm(&window,format!("{ip}  ·  {code}\n请核对手机上的数字。允许此手机查看、编辑聊天并使用电脑上的模型发送消息？可能产生模型费用。\nMatch the code on the phone. Allow reading, editing and sending via this computer? Model charges may apply.")).await?;
+        if !remembered {
+            let message = if full_frontend {
+                format!(
+                    "{ip} · {code}\n请核对验证码。允许这个浏览器使用角色、聊天、世界书、已安装扩展和电脑模型，并记住此设备？可能产生模型费用。可在跨设备接续中撤销。\nMatch the code. Remember this browser and allow access to chats, cards, lorebooks, extensions and the desktop model? Model charges may apply. Revoke under Continuity."
+                )
+            } else {
+                format!(
+                    "{ip} · {code}\n请核对验证码。允许查看、编辑和发送消息？可能产生模型费用。\nMatch the code. Allow reading, editing and sending? Model charges may apply."
+                )
+            };
+            confirm(&window, message).await?;
+        }
         Some(
             app_state
                 .services
@@ -279,15 +324,75 @@ pub(crate) async fn lan_web_decide(
         None
     };
     let addresses = private_ipv4_addresses()?;
-    let mut s = host.lock();
-    if instance != s.instance {
-        return Err("Request expired".into());
-    }
-    s.decide(ip, &code, gate)?;
+    let path = devices::path(&window)?;
+    devices::decide(&host, &path, instance, ip, &code, gate, remembered).await?;
     if approve {
         window.state::<Arc<PageGeneration>>().advance();
     }
-    Ok(s.status(addresses))
+    Ok(host.lock().status(addresses))
+}
+
+#[tauri::command]
+pub(crate) async fn lan_web_full_ready(
+    host: Host<'_>,
+    writer: Uuid,
+    plan: Option<Value>,
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    use tt_application::dto::chat_completion_dto::ChatCompletionGenerateRequestDto;
+    use tt_application::services::user_grants::UserGrants;
+    use tt_domain::models::endpoint_url::http_origin;
+    // The desktop's active provider may reuse only its previously approved endpoint.
+    let profile = if let Some(plan) = plan {
+        let Some(payload) = plan.as_object().cloned() else {
+            return Err("Invalid provider plan".into());
+        };
+        if payload.contains_key("messages")
+            || payload.contains_key("tools")
+            || payload.contains_key("tool_choice")
+        {
+            return Err("Invalid provider plan".into());
+        }
+        let dto = ChatCompletionGenerateRequestDto { payload };
+        let endpoint = app_state
+            .services
+            .chat_completion_service
+            .resolve_generate_user_endpoint(&dto)
+            .map_err(|_| "Invalid desktop provider")?;
+        if let Some(endpoint) = endpoint {
+            let origin = http_origin(&endpoint).map_err(|_| "Invalid desktop provider")?;
+            if !app_state
+                .services
+                .user_endpoint_access_service
+                .is_allowed(&origin)
+                .await
+            {
+                return Err("Connect and approve the provider on the computer first".into());
+            }
+        }
+        Some((Uuid::new_v4(), plan))
+    } else {
+        None
+    };
+    let extensions = app_state
+        .services
+        .extension_service
+        .get_extensions()
+        .await
+        .map_err(|_| "Cannot enumerate installed extensions")?
+        .into_iter()
+        .filter_map(|e| e.name.strip_prefix("third-party/").map(str::to_owned))
+        .collect();
+    let mut session = host.lock();
+    let lease = session
+        .lease
+        .as_mut()
+        .filter(|l| l.writer == writer && l.full_frontend && l.releasing.is_none() && !l.full_ready)
+        .ok_or("Session ended")?;
+    lease.provider_profile = profile;
+    lease.browser_extensions = extensions;
+    lease.full_ready = true;
+    Ok(())
 }
 
 #[tauri::command]
@@ -322,7 +427,15 @@ pub(crate) async fn lan_web_complete(
 
 #[tauri::command]
 pub(crate) async fn lan_web_revoke(host: Host<'_>) -> Result<Status, String> {
-    host.lock().release(true);
+    {
+        let mut s = host.lock();
+        s.paused = s
+            .lease
+            .as_ref()
+            .and_then(|l| s.browsers.get(&l.ip))
+            .and_then(|b| b.device.clone());
+        s.release(true);
+    }
     host.status()
 }
 
@@ -340,7 +453,43 @@ pub(crate) async fn lan_web_released(
     window: WebviewWindow,
     host: Host<'_>,
     writer: Uuid,
+    app_state: State<'_, Arc<AppState>>,
 ) -> Result<(), String> {
+    let generation = window.state::<Arc<PageGeneration>>();
+    release_browser_state(host.inner(), writer, app_state.inner(), generation.inner()).await
+}
+
+async fn release_browser_state(
+    host: &LanWeb,
+    writer: Uuid,
+    app_state: &AppState,
+    generation: &PageGeneration,
+) -> Result<(), String> {
+    let (stream, commit) = {
+        let mut s = host.lock();
+        if !s
+            .lease
+            .as_ref()
+            .is_some_and(|l| l.writer == writer && l.releasing.is_some())
+        {
+            return Err("Session changed".into());
+        }
+        if s.commits != 0 || s.lease.as_ref().is_some_and(|l| l.full_mutating) {
+            return Err("Wait for disk operation".into());
+        }
+        let l = s.lease.as_mut().expect("validated lease");
+        (l.browser_stream.take(), l.browser_commit.take())
+    };
+    if let Some(id) = stream {
+        app_state
+            .services
+            .generation_runtime
+            .close_stream(&id.to_string())
+            .await;
+    }
+    if let Some(commit) = commit {
+        commit.abort(app_state).await;
+    }
     let mut s = host.lock();
     if !s
         .lease
@@ -349,10 +498,7 @@ pub(crate) async fn lan_web_released(
     {
         return Err("Session changed".into());
     }
-    if s.commits != 0 {
-        return Err("Wait for disk operation".into());
-    }
-    window.state::<Arc<PageGeneration>>().advance();
+    generation.advance();
     s.lease = None;
     Ok(())
 }

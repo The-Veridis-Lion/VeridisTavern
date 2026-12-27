@@ -249,6 +249,36 @@ fn read_section(
     Ok((text, section))
 }
 
+// Patch only the retired switches and managed preferences. Re-serializing the
+// whole typed settings object here would discard unrelated, newer host fields.
+fn normalize_runtime_settings(core: &mut Map<String, Value>) -> bool {
+    let mut changed = false;
+    for key in [
+        "panel_runtime_profile",
+        "chat_virtualization_enabled",
+        "cold_swipes_enabled",
+    ] {
+        changed |= core.remove(key).is_some();
+    }
+    let policy = TauriTavernSettings::default();
+    for (key, expected) in [
+        (
+            "embedded_runtime_profile",
+            Value::String(policy.embedded_runtime_profile),
+        ),
+        (
+            "codemirror_editor_enabled",
+            Value::Bool(policy.codemirror_editor_enabled),
+        ),
+    ] {
+        if core.get(key) != Some(&expected) {
+            core.insert(key.to_owned(), expected);
+            changed = true;
+        }
+    }
+    changed
+}
+
 pub(super) fn load_native(
     root: &Path,
     initial_settings: &TauriTavernSettings,
@@ -266,6 +296,9 @@ pub(super) fn load_native(
     let legacy_theme = value
         .as_object_mut()
         .and_then(|map| map.remove("dynamic_theme"));
+    let migrated = value
+        .as_object_mut()
+        .is_some_and(normalize_runtime_settings);
     let mut settings =
         TauriTavernSettings::from_json_value_with_compat(value.clone()).map_err(json_error)?;
     let theme_path = root.join(DYNAMIC_THEME_FILE);
@@ -279,6 +312,8 @@ pub(super) fn load_native(
         )?;
     } else if missing_core {
         persist_json_file_blocking(&path, &value)?;
+    } else if migrated {
+        publication.save([(NATIVE_FILE, pretty_json(&value)?)], false)?;
     }
     settings.dynamic_theme = load_or_default(&theme_path, &DynamicThemeSettings::default())?;
     Ok(settings)
@@ -296,11 +331,9 @@ fn native_files(
     settings: &TauriTavernSettings,
 ) -> Result<[(&'static str, Vec<u8>); 2], DomainError> {
     let mut core = serde_json::to_value(settings).map_err(json_error)?;
-    let theme = core
-        .as_object_mut()
-        .expect("settings object")
-        .remove("dynamic_theme")
-        .expect("dynamic theme field");
+    let fields = core.as_object_mut().expect("settings object");
+    normalize_runtime_settings(fields);
+    let theme = fields.remove("dynamic_theme").expect("dynamic theme field");
     Ok([
         (DYNAMIC_THEME_FILE, pretty_json(&theme)?),
         (NATIVE_FILE, pretty_json(&core)?),

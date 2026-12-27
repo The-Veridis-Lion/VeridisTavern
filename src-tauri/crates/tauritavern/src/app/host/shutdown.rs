@@ -41,6 +41,11 @@ pub(crate) fn exit_for_safe_mode(app_handle: &tauri::AppHandle) {
 pub(crate) fn exit_for_safe_mode(_app_handle: &tauri::AppHandle) {}
 
 pub(super) fn handle_run_event(app_handle: &tauri::AppHandle, event: tauri::RunEvent) {
+    #[cfg(any(windows, target_os = "macos"))]
+    if matches!(&event, tauri::RunEvent::Ready) {
+        crate::platform::desktop_app_icon::install(app_handle);
+    }
+
     if let tauri::RunEvent::ExitRequested {
         code: None, api, ..
     } = &event
@@ -65,7 +70,7 @@ pub(super) fn handle_run_event(app_handle: &tauri::AppHandle, event: tauri::RunE
     ) && let Some(state) = app_handle.try_state::<Arc<AppState>>()
         && state.ios_policy.capabilities.sync.lan
     {
-        let service = state.services.lan_sync_service.clone();
+        let service = state.services.lan.sync.clone();
         tauri::async_runtime::spawn(async move {
             if let Err(error) = service.refresh_discovery_if_started().await {
                 tracing::warn!("Failed to refresh LAN discovery after resume: {error}");
@@ -98,9 +103,9 @@ pub(super) fn handle_run_event(app_handle: &tauri::AppHandle, event: tauri::RunE
             .agent_run_retention_automation_cancel
             .cancel();
         state.lifecycle.chat_history_cancel.cancel();
-        let lan_sync_service = state.services.lan_sync_service.clone();
+        let lan = state.services.lan.clone();
         tauri::async_runtime::spawn(async move {
-            if let Err(error) = lan_sync_service.shutdown().await {
+            if let Err(error) = lan.shutdown().await {
                 tracing::warn!("Failed to shut down LAN Sync cleanly: {}", error);
             }
         });

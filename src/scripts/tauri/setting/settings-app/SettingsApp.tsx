@@ -1,5 +1,7 @@
 import { StrictMode, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
+import { ContinuityCard, useContinuity } from '../sync-app/Continuity';
+import type { ContinuityClient } from '../sync-app/SyncContract';
 
 import {
     CHAT_BACKUP_STORAGE_UNIT_BYTES,
@@ -30,19 +32,6 @@ import { translateOptions, zstdCompressionHint } from './SettingsText';
 
 export { mountLanWeb } from './LanWeb';
 
-const PANEL_RUNTIME_OPTIONS = [
-    { value: 'compat', labelKey: 'Compact (Recommended)' },
-    { value: 'aggressive', labelKey: 'Aggressive (More DOM Parking)' },
-    { value: 'off', labelKey: 'Off (Legacy)' },
-];
-
-const EMBEDDED_RUNTIME_OPTIONS = [
-    { value: 'auto', labelKey: 'Auto (Recommended)' },
-    { value: 'compat', labelKey: 'Balanced' },
-    { value: 'mobile-safe', labelKey: 'Power Saver' },
-    { value: 'off', labelKey: 'Off (Legacy)' },
-];
-
 const PROMPT_CACHE_OPTIONS = [
     { value: 'off', labelKey: 'Off' },
     { value: '5m', labelKey: '5m (Default TTL)' },
@@ -51,6 +40,7 @@ const PROMPT_CACHE_OPTIONS = [
 
 type SettingsAppProps = {
     controller: SettingsController;
+    continuity: ContinuityClient | null;
     capabilities: SettingsCapabilities;
     initialDataRoot: SettingsDataRootState | null;
     initialKeysExposure: boolean;
@@ -63,6 +53,7 @@ type SettingsAppProps = {
 
 function SettingsApp({
     controller,
+    continuity,
     capabilities,
     initialDataRoot,
     initialKeysExposure,
@@ -73,6 +64,7 @@ function SettingsApp({
     tr,
 }: SettingsAppProps) {
     const { draft, chatBackupStorageStats } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+    const continuityModel = useContinuity(capabilities.lanSyncAllowed ? continuity : null);
     const [appearanceOpen, setAppearanceOpen] = useState(false);
     const [keysExposure, setKeysExposure] = useState(initialKeysExposure);
     const [keysExposureBusy, setKeysExposureBusy] = useState(false);
@@ -118,6 +110,19 @@ function SettingsApp({
                 </div>
             </header>
 
+            {capabilities.lanSyncAllowed && (
+                <ContinuityCard model={continuityModel} tr={tr} openDevices={actions.openSync} />
+            )}
+
+            {actions.openLanWeb && (
+                <SettingsSection title={tr('LAN web access')} icon="fa-mobile-screen-button">
+                    <div className="tt-settings-action-grid">
+                        <span>{tr('Use this computer from a phone browser without installing the app.')}</span>
+                        <ActionButton label={tr('Manage phone access')} icon="fa-wifi" onClick={() => void actions.openLanWeb?.()} />
+                    </div>
+                </SettingsSection>
+            )}
+
             {actions.appIcon && (
                 <SettingsSection title={tr('App Icon')} icon="fa-icons">
                     <AppIconPicker resolve={actions.appIcon} tr={tr} />
@@ -140,78 +145,6 @@ function SettingsApp({
                     </SettingRow>
                 </SettingsSection>
             )}
-
-            <SettingsSection title={tr('Performance')} icon="fa-gauge-high">
-                <SettingRow
-                    label={tr('Panel Runtime')}
-                    helpTopic="panelRuntime"
-                    helpTitle={tr('Learn more')}
-                    onHelp={showHelp}
-                >
-                    <SelectField
-                        value={draft.panelRuntimeProfile}
-                        options={translateOptions(PANEL_RUNTIME_OPTIONS, tr)}
-                        ariaLabel={tr('Panel Runtime')}
-                        onChange={value => controller.updateDraft('panelRuntimeProfile', value)}
-                    />
-                </SettingRow>
-
-                <SettingRow
-                    label={tr('Embedded Runtime')}
-                    helpTopic="embeddedRuntime"
-                    helpTitle={tr('Learn more')}
-                    onHelp={showHelp}
-                >
-                    <SelectField
-                        value={draft.embeddedRuntimeProfile}
-                        options={translateOptions(EMBEDDED_RUNTIME_OPTIONS, tr)}
-                        disabled={draft.chatVirtualizationEnabled}
-                        ariaLabel={tr('Embedded Runtime')}
-                        onChange={value => controller.updateDraft('embeddedRuntimeProfile', value)}
-                    />
-                </SettingRow>
-
-                <SettingRow
-                    label={tr('Chat DOM Virtualization')}
-                    helpTopic="chatVirtualization"
-                    helpTitle={tr('Learn more')}
-                    onHelp={showHelp}
-                >
-                    <ToggleSwitch
-                        checked={draft.chatVirtualizationEnabled}
-                        ariaLabel={tr('Chat DOM Virtualization')}
-                        onChange={checked => controller.updateDraft('chatVirtualizationEnabled', checked)}
-                    />
-                </SettingRow>
-
-                <SettingRow
-                    label={tr('Load historical swipes on demand')}
-                    helpTopic="coldSwipes"
-                    helpTitle={tr('Learn more')}
-                    onHelp={showHelp}
-                >
-                    <ToggleSwitch
-                        checked={draft.coldSwipesEnabled}
-                        ariaLabel={tr('Load historical swipes on demand')}
-                        onChange={checked => controller.updateDraft('coldSwipesEnabled', checked)}
-                    />
-                </SettingRow>
-
-                <SettingRow
-                    label={tr('CodeMirror Editor')}
-                    helpTopic="codeMirrorEditor"
-                    helpTitle={tr('Learn more')}
-                    onHelp={showHelp}
-                >
-                    <ToggleSwitch
-                        checked={draft.codeMirrorEditorEnabled}
-                        ariaLabel={tr('CodeMirror Editor')}
-                        onChange={checked => controller.updateDraft('codeMirrorEditorEnabled', checked)}
-                    />
-                </SettingRow>
-
-                <small className="tt-settings-section-note">{tr('Requires reload to apply.')}</small>
-            </SettingsSection>
 
             <SettingsSection title={tr('Chat Backups')} icon="fa-clock-rotate-left">
                 <SettingRow
@@ -401,22 +334,6 @@ function SettingsApp({
                     <ActionButton label={tr('LLM API Logs')} icon="fa-file-lines" onClick={() => void actions.openLlmApiLogs()} />
                 </div>
             </SettingsSection>
-
-            {actions.openLanWeb && (
-                <SettingsSection title={tr('LAN web access')} icon="fa-mobile-screen-button">
-                    <div className="tt-settings-action-grid">
-                        <ActionButton label={tr('Manage phone access')} icon="fa-wifi" onClick={() => void actions.openLanWeb?.()} />
-                    </div>
-                </SettingsSection>
-            )}
-
-            {capabilities.lanSyncAllowed && (
-                <SettingsSection title={tr('Sync')} icon="fa-rotate">
-                    <div className="tt-settings-action-grid">
-                        <ActionButton label={tr('Open Panel')} icon="fa-up-right-from-square" onClick={() => void actions.openSync()} />
-                    </div>
-                </SettingsSection>
-            )}
         </div>
     );
 }
@@ -440,6 +357,7 @@ export function mountTauriTavernSettingsApp(
         <StrictMode>
             <SettingsApp
                 controller={controller}
+                continuity={options.continuity}
                 capabilities={options.viewModel.capabilities}
                 initialDataRoot={options.viewModel.dataRoot}
                 initialKeysExposure={options.viewModel.values.allowKeysExposure}

@@ -7,14 +7,13 @@ import { t } from '../i18n.js';
 import { copyText } from '../utils.js';
 import { hostPlatform } from '../util/host-identity.js';
 
-/** @type {boolean | null} */
-let enabled = null;
 /** @type {Awaited<ReturnType<typeof getCodeMirrorEditor>> | null} */
 let editorBundle = null;
 
 /**
  * @typedef {object} CodeMirrorEditorHandle
  * @property {HTMLDivElement} wrapper
+ * @property {((host: HTMLDivElement) => () => void) | undefined} onFullscreen
  * @property {() => void} focus
  * @property {() => void} requestMeasure
  * @property {() => void} reset
@@ -48,27 +47,12 @@ function isolatesEditor() {
     }
 }
 
-/** @param {Record<string, any>} settings */
-export function initializeCodeMirrorEditor(settings) {
-    const value = settings?.codemirror_editor_enabled;
-    if (typeof value !== 'boolean') {
-        throw new TypeError('CodeMirror editor setting must be a boolean');
-    }
-    enabled = value;
-}
-
 /**
  * @param {HTMLTextAreaElement} source
- * @param {{ onChange?: () => void, signal?: AbortSignal, format?: { label: string, run: (text: string) => string } }} [options]
+ * @param {{ onChange?: () => void, onFullscreen?: CodeMirrorEditorHandle['onFullscreen'], signal?: AbortSignal, format?: { label: string, run: (text: string) => string } }} [options]
  */
-export async function mountCodeMirrorEditor(source, { onChange, signal, format } = {}) {
+export async function mountCodeMirrorEditor(source, { onChange, onFullscreen, signal, format } = {}) {
     if (signal?.aborted) return null;
-    if (enabled === null) {
-        throw new Error('CodeMirror editor is not initialized');
-    }
-    if (!enabled) {
-        return null;
-    }
     if (!(source instanceof HTMLTextAreaElement)) {
         throw new TypeError('CodeMirror source must be a textarea');
     }
@@ -150,6 +134,7 @@ export async function mountCodeMirrorEditor(source, { onChange, signal, format }
     /** @type {CodeMirrorEditorHandle} */
     const handle = {
         wrapper,
+        onFullscreen,
         focus: editor.focus,
         requestMeasure: editor.requestMeasure,
         updateReadOnly() {
@@ -206,9 +191,12 @@ export async function showCodeMirrorEditorFullscreen(source) {
     host.className = 'height100p wide100p flex-container flexFlowColumn';
     host.append(editor.wrapper);
     editor.wrapper.style.height = '100%';
-    editor.requestMeasure();
 
+    let leaveFullscreen;
     try {
+        leaveFullscreen = editor.onFullscreen?.(host);
+        if (leaveFullscreen) editor.wrapper.style.flex = '1 1 0';
+        editor.requestMeasure();
         await callGenericPopup(host, POPUP_TYPE.TEXT, '', { label: getEditorName(source), wide: true, large: true, animation: 'none' });
     } finally {
         Object.assign(editor.wrapper.style, { width, height, flex });
@@ -218,6 +206,7 @@ export async function showCodeMirrorEditorFullscreen(source) {
         } else {
             editor.destroy();
         }
+        leaveFullscreen?.();
     }
 
     return true;

@@ -52,6 +52,10 @@ if (tauriConfig.version !== version) {
     throw new Error(`${tauriConfigPath} declares ${tauriConfig.version}, but the release tag declares ${version}`);
 }
 
+if (tauriConfig.productName !== "VeridisTavern" || tauriConfig.mainBinaryName !== "VeridisTavern" || tauriConfig.identifier !== "com.veridistavern.client") {
+    throw new Error("Unexpected application identity or main executable name");
+}
+
 expectMatch(cargoManifestPath, cargoManifestSource, /^\[package\]\s+name = "tauritavern"\s+version = "([^"]+)"/m);
 expectMatch(cargoLockPath, cargoLockSource, /\[\[package\]\]\s+name = "tauritavern"\s+version = "([^"]+)"/m);
 

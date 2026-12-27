@@ -22,6 +22,16 @@
     transition: none;
 }
 
+/* Only the active bundled wallpaper follows the palette. Thumbnails, chat
+   backgrounds and an explicitly chosen copy of the same image keep their colors. */
+html[data-veridis-palette="forest"] #bg1[data-veridis-default] {
+    filter: hue-rotate(182deg);
+}
+
+html[data-veridis-palette="dusk"] #bg1[data-veridis-default] {
+    filter: hue-rotate(-65deg);
+}
+
 /* Fitting options */
 #background_fitting {
     max-width: 8em;
@@ -31,6 +41,20 @@
 #bg1.cover {
     background-size: cover;
     background-position: center;
+}
+
+/* Frame the valley between the lantern and the inn, even on ultrawide displays.
+   Keep explicit Contain, Stretch and Center choices and other images unchanged. */
+#bg1:is([style*="Veridis%20Valley.png"], [style*="Veridis+Valley.png"], [style*="Veridis Valley.png"]):not(.contain, .stretch, .center) {
+    background-position: center;
+    background-size: var(--valley-cover, cover);
+}
+
+@media (min-aspect-ratio: 16/9) {
+    #bg1 {
+        /* 3:1 artwork at a 16:9 crop, rounded up to avoid a gap at the edge. */
+        --valley-cover: 169% auto;
+    }
 }
 
 /* Fit/Contain - shows entire image maintaining aspect ratio */

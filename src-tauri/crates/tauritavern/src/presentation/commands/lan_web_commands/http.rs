@@ -14,7 +14,35 @@ use super::{
 };
 
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'";
-const COOKIE: &str = "__Host-vt=";
+fn cookie_name(secure: bool, device: bool) -> &'static str {
+    match (secure, device) {
+        (true, false) => "__Host-vt=",
+        (true, true) => "__Host-vt-device=",
+        (false, false) => "vt-http=",
+        (false, true) => "vt-http-device=",
+    }
+}
+fn cookie(req: &WebRequest, secure: bool, device: bool) -> Option<Uuid> {
+    let mut values = req
+        .cookie
+        .as_deref()?
+        .split(';')
+        .filter_map(|s| s.trim().strip_prefix(cookie_name(secure, device)));
+    let value = values.next()?.parse().ok()?;
+    values.next().is_none().then_some(value)
+}
+pub(super) fn matches_cookie(req: &WebRequest, b: &Browser, secure: bool) -> bool {
+    cookie(req, secure, false) == Some(b.token)
+}
+fn set_cookie(out: &mut WebResponse, value: Uuid, secure: bool, device: bool) {
+    let name = cookie_name(secure, device);
+    let secure = if secure { " Secure;" } else { "" };
+    let age = if device { "; Max-Age=31536000" } else { "" };
+    out.headers.push((
+        "Set-Cookie".into(),
+        format!("{name}{value};{secure} HttpOnly; SameSite=Strict; Path=/{age}"),
+    ));
+}
 
 fn response(status: u16, mime: &str, body: Vec<u8>) -> WebResponse {
     WebResponse {
@@ -165,17 +193,6 @@ pub(super) fn complete(
     }
 }
 
-fn matches_browser(req: &WebRequest, b: &Browser, tab: Uuid) -> bool {
-    b.tab == tab
-        && req
-            .cookie
-            .as_deref()
-            .unwrap_or("")
-            .split(';')
-            .filter_map(|s| s.trim().strip_prefix(COOKIE))
-            .eq([b.token.to_string().as_str()])
-}
-
 type Reply = tokio::sync::oneshot::Receiver<WebResponse>;
 
 fn route(s: &mut Session, instance: Uuid, r: &WebRequest) -> Result<Reply, WebResponse> {
@@ -224,6 +241,7 @@ fn route(s: &mut Session, instance: Uuid, r: &WebRequest) -> Result<Reply, WebRe
         .as_deref()
         .and_then(|v| v.parse::<Uuid>().ok())
         .ok_or_else(|| failure(403))?;
+    let secure = s.secure();
     let owner = s
         .lease
         .as_ref()
@@ -232,7 +250,7 @@ fn route(s: &mut Session, instance: Uuid, r: &WebRequest) -> Result<Reply, WebRe
         let same = s
             .browsers
             .get(&ip)
-            .is_some_and(|b| matches_browser(r, b, tab));
+            .is_some_and(|b| b.tab == tab && matches_cookie(r, b, secure));
         if owner
             && same
             && let Some(lease) = s.lease.as_mut()
@@ -240,14 +258,33 @@ fn route(s: &mut Session, instance: Uuid, r: &WebRequest) -> Result<Reply, WebRe
             lease.seen = now;
         }
         let busy = s.lease.is_some();
+        let known = cookie(r, secure, true)
+            .map(super::devices::id)
+            .filter(|id| s.devices.get(id).is_some_and(|d| d.secure == secure));
+        let profile = s
+            .lease
+            .as_ref()
+            .filter(|l| owner && same && l.full_ready)
+            .and_then(|l| l.provider_profile.as_ref())
+            .map(
+                |(id, v)| json!({"id":id,"source":v["chat_completion_source"],"model":v["model"]}),
+            );
+        let waiting_full = s
+            .lease
+            .as_ref()
+            .is_some_and(|l| l.full_frontend && !l.full_ready);
         let Some(b) = s.browser_status(ip, tab, same, now)? else {
             return Err(json_response(
                 200,
                 json!({"state":"busy","csrf":Uuid::new_v4()}),
             ));
         };
+        let issued = b.issue;
+        let code = b.pending.as_ref().map(|(c, _)| c.clone());
+        let csrf = b.csrf;
+        let token = b.token;
         let state = if owner {
-            "approved"
+            if waiting_full { "pending" } else { "approved" }
         } else if busy {
             "busy"
         } else if b.pending.is_some() {
@@ -259,29 +296,48 @@ fn route(s: &mut Session, instance: Uuid, r: &WebRequest) -> Result<Reply, WebRe
         };
         let mut out = json_response(
             200,
-            json!({"state":state,"code":b.pending.as_ref().map(|(c,_)|c),"csrf":b.csrf}),
+            json!({"state":state,"code":code,"csrf":csrf,"fullProfile":profile,"remembered":known.is_some(),"paused":known.is_some()&&known==s.paused,"platform":if r.browser_name.starts_with("Android"){"android"}else{"ios"}}),
         );
         if !same {
-            out.headers.push((
-                "Set-Cookie".into(),
-                format!(
-                    "{COOKIE}{}; Secure; HttpOnly; SameSite=Strict; Path=/",
-                    b.token
-                ),
-            ));
+            set_cookie(&mut out, token, secure, false);
+        }
+        if state == "approved"
+            && let Some(proof) = issued
+        {
+            if known.is_none() {
+                set_cookie(&mut out, proof, secure, true);
+            } else if let Some(browser) = s.browsers.get_mut(&ip) {
+                browser.issue = None;
+            }
         }
         return Err(out);
     }
     let b = s
         .browsers
         .get_mut(&ip)
-        .filter(|b| matches_browser(r, b, tab))
+        .filter(|b| b.tab == tab && matches_cookie(r, b, secure))
         .ok_or_else(|| failure(403))?;
     if post && r.csrf.as_deref() != Some(b.csrf.to_string().as_str()) {
         return Err(failure(403));
     }
-    if post && path == "/request" && s.lease.is_none() {
+    if post && matches!(path, "/request" | "/request/full") && s.lease.is_none() {
+        let full = path == "/request/full";
+        if b.pending.is_some() && b.full_frontend != full {
+            return Err(failure(409));
+        }
+        if b.pending.is_none() && full {
+            b.device = cookie(r, secure, true)
+                .map(super::devices::id)
+                .filter(|id| s.devices.get(id).is_some_and(|d| d.secure == secure));
+            b.name = b
+                .device
+                .as_ref()
+                .and_then(|id| s.devices.get(id))
+                .map(|d| d.name.clone())
+                .unwrap_or_else(|| r.browser_name.into());
+        }
         b.request(now)?;
+        b.full_frontend = full;
         return Err(json_response(200, json!({})));
     }
     if !owner {
@@ -292,6 +348,9 @@ fn route(s: &mut Session, instance: Uuid, r: &WebRequest) -> Result<Reply, WebRe
         return Err(json_response(200, json!({"state":"ending"})));
     }
     let l = s.lease.as_mut().ok_or_else(|| failure(403))?;
+    if l.full_frontend {
+        return Err(failure(403));
+    }
     let (id, action) = if post && path == "/action" {
         parse_action(&r.body).ok_or_else(|| failure(400))?
     } else if !post && path.starts_with("/media/") {

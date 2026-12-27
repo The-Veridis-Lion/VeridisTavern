@@ -7,6 +7,8 @@
  * state, no React and no host access.
  */
 
+import { validateContinuityClient, type ContinuityClient } from '../sync-app/SyncContract';
+
 export type SettingsTranslate = (key: string) => string;
 
 // ── Host-normalized view model (see setting-panel/settings-view-model.js) ──
@@ -32,11 +34,6 @@ export type SettingsDataRootState = {
 
 /** Normalized backend settings and device-local appearance from settings-view-model.js. */
 export type SettingsValues = {
-    panelRuntimeProfile: string;
-    embeddedRuntimeProfile: string;
-    chatVirtualizationEnabled: boolean;
-    coldSwipesEnabled: boolean;
-    codeMirrorEditorEnabled: boolean;
     chatBackups: {
         automaticEnabled: boolean;
         zstdCompressionEnabled: boolean;
@@ -100,11 +97,6 @@ export const CHAT_BACKUP_STORAGE_UNITS: ChatBackupStorageUnit[] = ['MiB', 'GiB']
  * validation stay with setting-panel/settings-patch.js.
  */
 export type SettingsDraft = {
-    panelRuntimeProfile: string;
-    embeddedRuntimeProfile: string;
-    chatVirtualizationEnabled: boolean;
-    coldSwipesEnabled: boolean;
-    codeMirrorEditorEnabled: boolean;
     chatBackups: {
         automaticEnabled: boolean;
         zstdCompressionEnabled: boolean;
@@ -146,11 +138,6 @@ export function createSettingsDraft(values: SettingsValues): SettingsDraft {
         : maxTotalBytes;
 
     return {
-        panelRuntimeProfile: values.panelRuntimeProfile,
-        embeddedRuntimeProfile: values.embeddedRuntimeProfile,
-        chatVirtualizationEnabled: values.chatVirtualizationEnabled,
-        coldSwipesEnabled: values.coldSwipesEnabled,
-        codeMirrorEditorEnabled: values.codeMirrorEditorEnabled,
         chatBackups: {
             automaticEnabled: values.chatBackups.automaticEnabled,
             zstdCompressionEnabled: values.chatBackups.zstdCompressionEnabled,
@@ -206,6 +193,7 @@ export type SettingsActions = {
 };
 
 export type SettingsMountOptions = {
+    continuity: ContinuityClient | null;
     viewModel: SettingsViewModel;
     themeOptions?: SettingsOption[];
     backgroundOptions?: SettingsBackgroundOption[];
@@ -253,6 +241,9 @@ export function validateSettingsBoundary(
         if (typeof actions[name] !== 'function') {
             throw new Error(`TauriTavern settings action is unavailable: ${name}`);
         }
+    }
+    if (plainObject(options.viewModel.capabilities) && options.viewModel.capabilities.lanSyncAllowed) {
+        validateContinuityClient(options.continuity);
     }
 }
 

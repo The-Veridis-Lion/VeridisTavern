@@ -24,6 +24,18 @@
         "type": "theme"
     },
     {
+        "filename": "themes/Veridis Dusk.json",
+        "type": "theme"
+    },
+    {
+        "filename": "themes/Veridis Night.json",
+        "type": "theme"
+    },
+    {
+        "filename": "themes/Veridis Lantern.json",
+        "type": "theme"
+    },
+    {
         "filename": "backgrounds/__transparent.png",
         "type": "background"
     },
@@ -113,6 +125,10 @@
     },
     {
         "filename": "backgrounds/tavern day.jpg",
+        "type": "background"
+    },
+    {
+        "filename": "backgrounds/Veridis Valley.png",
         "type": "background"
     },
     {

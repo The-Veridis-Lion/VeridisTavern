@@ -12,10 +12,6 @@ fn default_perf_profile() -> String {
     "auto".to_string()
 }
 
-fn default_panel_runtime_profile() -> String {
-    "off".to_string()
-}
-
 fn default_embedded_runtime_profile() -> String {
     "auto".to_string()
 }
@@ -360,15 +356,11 @@ pub struct TauriTavernSettings {
     pub updates: TauriTavernUpdateSettings,
     #[serde(default = "default_perf_profile")]
     pub perf_profile: String,
-    #[serde(default = "default_panel_runtime_profile")]
-    pub panel_runtime_profile: String,
-    #[serde(default = "default_embedded_runtime_profile")]
+    // These compatibility fields describe runtime policy. Older clients may
+    // send their former choices, but the host always supplies today's policy.
+    #[serde(skip_deserializing, default = "default_embedded_runtime_profile")]
     pub embedded_runtime_profile: String,
-    #[serde(default)]
-    pub chat_virtualization_enabled: bool,
-    #[serde(default)]
-    pub cold_swipes_enabled: bool,
-    #[serde(default = "default_codemirror_editor_enabled")]
+    #[serde(skip_deserializing, default = "default_codemirror_editor_enabled")]
     pub codemirror_editor_enabled: bool,
     #[serde(default)]
     pub chat_backups: ChatBackupSettings,
@@ -405,10 +397,7 @@ impl Default for TauriTavernSettings {
         Self {
             updates: TauriTavernUpdateSettings::default(),
             perf_profile: default_perf_profile(),
-            panel_runtime_profile: default_panel_runtime_profile(),
             embedded_runtime_profile: default_embedded_runtime_profile(),
-            chat_virtualization_enabled: false,
-            cold_swipes_enabled: false,
             codemirror_editor_enabled: default_codemirror_editor_enabled(),
             chat_backups: ChatBackupSettings::default(),
             close_to_tray_on_close: default_close_to_tray_on_close(),

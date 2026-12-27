@@ -142,26 +142,6 @@ impl SettingsService {
             settings.perf_profile = perf_profile;
         }
 
-        if let Some(panel_runtime_profile) = dto.panel_runtime_profile {
-            settings.panel_runtime_profile = panel_runtime_profile;
-        }
-
-        if let Some(embedded_runtime_profile) = dto.embedded_runtime_profile {
-            settings.embedded_runtime_profile = embedded_runtime_profile;
-        }
-
-        if let Some(cold_swipes_enabled) = dto.cold_swipes_enabled {
-            settings.cold_swipes_enabled = cold_swipes_enabled;
-        }
-
-        if let Some(chat_virtualization_enabled) = dto.chat_virtualization_enabled {
-            settings.chat_virtualization_enabled = chat_virtualization_enabled;
-        }
-
-        if let Some(codemirror_editor_enabled) = dto.codemirror_editor_enabled {
-            settings.codemirror_editor_enabled = codemirror_editor_enabled;
-        }
-
         let previous_chat_backups = settings.chat_backups;
         if let Some(chat_backups) = dto.chat_backups {
             Self::apply_chat_backup_settings_update(&mut settings.chat_backups, chat_backups)?;
@@ -729,6 +709,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn older_settings_clients_can_update_other_options_without_restoring_retired_choices() {
+        let service = SettingsService::new(
+            Arc::new(TestAvatars),
+            Arc::new(TestSettingsRepository::default()),
+            Arc::new(TestRequestProxyRuntime::default()),
+            Arc::new(TestChatBackupRuntime::default()),
+        );
+        let legacy = serde_json::json!({
+            "panel_runtime_profile": "balanced",
+            "chat_virtualization_enabled": true,
+            "cold_swipes_enabled": true,
+            "embedded_runtime_profile": "off",
+            "codemirror_editor_enabled": false,
+            "avatar_persona_original_images_enabled": true
+        });
+        let patch = serde_json::from_value(legacy).unwrap();
+        let updated = service.update_tauritavern_settings(patch).await.unwrap();
+        let loaded = service.get_tauritavern_settings().await.unwrap();
+        for settings in [updated, loaded] {
+            assert!(settings.avatar_persona_original_images_enabled);
+            assert_eq!(settings.embedded_runtime_profile, "auto");
+            assert!(settings.codemirror_editor_enabled);
+            let value = serde_json::to_value(settings).unwrap();
+            assert!(value.get("panel_runtime_profile").is_none());
+            assert!(value.get("chat_virtualization_enabled").is_none());
+            assert!(value.get("cold_swipes_enabled").is_none());
+        }
+    }
+
+    #[tokio::test]
     async fn tauritavern_settings_update_persists_and_applies_chat_backup_policy() {
         let repository = Arc::new(TestSettingsRepository::default());
         let backup_runtime = Arc::new(TestChatBackupRuntime::default());
@@ -743,10 +753,7 @@ mod tests {
             .update_tauritavern_settings(UpdateTauriTavernSettingsDto {
                 updates: None,
                 perf_profile: None,
-                panel_runtime_profile: None,
                 embedded_runtime_profile: None,
-                chat_virtualization_enabled: None,
-                cold_swipes_enabled: None,
                 codemirror_editor_enabled: None,
                 chat_backups: Some(UpdateChatBackupSettingsDto {
                     automatic_enabled: Some(false),
@@ -803,10 +810,7 @@ mod tests {
             }),
             updates: None,
             perf_profile: None,
-            panel_runtime_profile: None,
             embedded_runtime_profile: None,
-            chat_virtualization_enabled: None,
-            cold_swipes_enabled: None,
             codemirror_editor_enabled: None,
             close_to_tray_on_close: None,
             avatar_persona_original_images_enabled: None,
@@ -870,10 +874,7 @@ mod tests {
                 }),
                 updates: None,
                 perf_profile: None,
-                panel_runtime_profile: None,
                 embedded_runtime_profile: None,
-                chat_virtualization_enabled: None,
-                cold_swipes_enabled: None,
                 codemirror_editor_enabled: None,
                 close_to_tray_on_close: None,
                 avatar_persona_original_images_enabled: None,

@@ -433,7 +433,19 @@ function createPreviewIframe(srcdoc, previewId) {
     iframe.setAttribute('allowfullscreen', '');
     iframe.setAttribute('allow', 'fullscreen');
     iframe.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals');
-    iframe.srcdoc = injectHeightReporter(srcdoc, previewId);
+    const documentHtml = injectHeightReporter(srcdoc, previewId);
+    if (window.__VT_LAN_BROWSER__) {
+        // Parent retains strict script CSP. The opaque-origin child receives a
+        // separate sandbox CSP and no native capabilities or external network.
+        iframe.setAttribute('sandbox', 'allow-scripts');
+        iframe.loading = 'eager';
+        void import('../tauri/web-host/asset-tab.mjs')
+            .then(({registerPreviewDocument}) => registerPreviewDocument(documentHtml))
+            .then(url => { iframe.src = url; })
+            .catch(() => { iframe.srcdoc = '<p>Interactive preview unavailable.</p>'; });
+    } else {
+        iframe.srcdoc = documentHtml;
+    }
     iframe.style.height = `${PREVIEW_HEIGHT_FALLBACK}px`;
     return iframe;
 }

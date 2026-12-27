@@ -8,7 +8,7 @@ type LanStatus = {
     addresses: string[];
     url: string | null;
     qr: string | null;
-    pending: Array<{ ip: string; code: string }>;
+    pending: Array<{ ip: string; code: string; name?: string | undefined; remembered?: boolean | undefined }>;
     owner: string | null;
     busy: boolean;
     error: string | null;
@@ -22,14 +22,16 @@ const files = {
 const noPaths = { certificate: '', privateKey: '', trustedCa: '' };
 type FileKind = keyof typeof files;
 type Credentials = Record<FileKind, string>;
-type Config = Credentials & { address: string; port: number };
+type Certificate = Credentials & { fingerprint: string };
+type Config = Credentials & { address: string; port: number; http: boolean };
 type Props = {
     initial: LanStatus;
     getTopmostModalLayer: () => HTMLElement;
     actions: {
         read: () => Promise<LanStatus>;
         pick: (kind: FileKind) => Promise<string | null>;
-        prepare: (address: string) => Promise<Credentials & { fingerprint: string }>;
+        prepare: (address: string) => Promise<Certificate>;
+        lookup: (address: string) => Promise<Certificate | null>;
         exportRoot: (address: string) => Promise<boolean>;
         start: (config: Config) => Promise<LanStatus>;
         approve: (ip: string, code: string) => Promise<LanStatus>;
@@ -41,10 +43,11 @@ type Props = {
     tr: SettingsTranslate;
 };
 
-function RequestDetails({ ip, code, tr }: LanStatus['pending'][number] & { tr: SettingsTranslate }) {
+function RequestDetails({ ip, code, name, remembered, tr }: LanStatus['pending'][number] & { tr: SettingsTranslate }) {
     return <span className="tt-lan-request">
+        {name && <b>{name}</b>}
         <span>{tr('Phone IP')} <b dir="ltr">{ip}</b></span>
-        <span>{tr('Verification code')} <b dir="ltr" className="tt-lan-code">{code}</b></span>
+        {!remembered && <span>{tr('Verification code')} <b dir="ltr" className="tt-lan-code">{code}</b></span>}
     </span>;
 }
 
@@ -55,9 +58,20 @@ function LanWeb({ initial, actions, tr, getTopmostModalLayer, open, setOpen }: P
     const [readError, setReadError] = useState('');
     const [address, setAddress] = useState(initial.addresses.length === 1 ? initial.addresses[0]! : '');
     const [port, setPort] = useState('8443');
+    const [http, setHttp] = useState(initial.url?.startsWith('http:') ?? false);
     const [manual, setManual] = useState(false);
     const [paths, setPaths] = useState<Credentials>(noPaths);
     const [fingerprint, setFingerprint] = useState('');
+    const [checkedAddress, setCheckedAddress] = useState('');
+    // Backend holds one selected identity; serialize lookups and manual operations
+    // so a slow previous address cannot overwrite a newer selection.
+    const [lookupQueue] = useState(() => {
+        let pending = Promise.resolve();
+        return {
+            add(check: () => Promise<void>) { pending = pending.then(check); },
+            idle: () => pending,
+        };
+    });
     const [exported, setExported] = useState(false);
     const [noticeHost] = useState(() => document.createElement('div'));
     const dialog = useRef<HTMLDialogElement>(null);
@@ -68,6 +82,7 @@ function LanWeb({ initial, actions, tr, getTopmostModalLayer, open, setOpen }: P
     const working = operation !== '';
     const request = pending[0];
     const selected = addresses.includes(address) ? address : '';
+    const checking = visible && !running && !http && !manual && Boolean(selected) && checkedAddress !== selected;
     const validPort = Number.isInteger(Number(port)) && Number(port) >= 1024 && Number(port) <= 65535;
     const message = error || readError || status.error;
 
@@ -76,13 +91,14 @@ function LanWeb({ initial, actions, tr, getTopmostModalLayer, open, setOpen }: P
         setAddress(next);
         setPaths(noPaths);
         setFingerprint('');
+        setCheckedAddress('');
         setExported(false);
         setError('');
     }, []);
 
     const applyStatus = useCallback((next: LanStatus) => {
         if ((running && !next.running) || (address && !next.addresses.includes(address))) {
-            selectNetwork('');
+            selectNetwork(next.addresses.length === 1 ? next.addresses[0]! : '');
         } else if (!running && next.running) {
             // While running we only need the public fingerprint and the bound address.
             setPaths(noPaths);
@@ -133,11 +149,39 @@ function LanWeb({ initial, actions, tr, getTopmostModalLayer, open, setOpen }: P
         };
     }, [actions, applyStatus, running, visible, working]);
 
+    const applyCertificate = useCallback((result: Certificate) => {
+        if (!/^(?:[0-9a-f]{2}:){31}[0-9a-f]{2}$/i.test(result.fingerprint)
+            || !result.certificate || !result.privateKey || !result.trustedCa) {
+            throw new Error(tr('Could not verify the certificate details. Please prepare it again.'));
+        }
+        setPaths({ certificate: result.certificate, privateKey: result.privateKey, trustedCa: result.trustedCa });
+        setFingerprint(result.fingerprint);
+    }, [tr]);
+
+    useEffect(() => {
+        if (!visible || running || http || manual || !selected) return;
+        let active = true;
+        const check = async () => {
+            if (!active) return;
+            try {
+                const result = await actions.lookup(selected);
+                if (active && result) applyCertificate(result);
+            } catch (reason) {
+                if (active) setError(actions.errorText(reason));
+            } finally {
+                if (active) setCheckedAddress(selected);
+            }
+        };
+        lookupQueue.add(check);
+        return () => { active = false; };
+    }, [actions, applyCertificate, lookupQueue, visible, running, http, manual, selected]);
+
     async function run(change: () => Promise<LanStatus | void>, approve = false) {
         if (working) return;
         setOperation(approve ? 'approve' : 'change');
         setError('');
         try {
+            await lookupQueue.idle();
             const next = await change();
             if (next) applyStatus(next);
         } catch (reason) {
@@ -150,18 +194,19 @@ function LanWeb({ initial, actions, tr, getTopmostModalLayer, open, setOpen }: P
     function dismiss() {
         if (locked || working) return;
         setOpen(false);
-        if (!running) selectNetwork('');
+        if (!running) selectNetwork(addresses.length === 1 ? addresses[0]! : '');
         else setError('');
     }
 
+    function pickFile(kind: FileKind) {
+        void run(async () => {
+            const path = await actions.pick(kind);
+            if (path) setPaths(previous => ({ ...previous, [kind]: path }));
+        });
+    }
+
     async function prepareCertificate() {
-        const result = await actions.prepare(selected);
-        if (!/^(?:[0-9a-f]{2}:){31}[0-9a-f]{2}$/i.test(result.fingerprint)
-            || !result.certificate || !result.privateKey || !result.trustedCa) {
-            throw new Error(tr('Could not verify the certificate details. Please prepare it again.'));
-        }
-        setPaths({ certificate: result.certificate, privateKey: result.privateKey, trustedCa: result.trustedCa });
-        setFingerprint(result.fingerprint);
+        applyCertificate(await actions.prepare(selected));
     }
 
     const stop = <button type="button" disabled={working} onClick={() => void run(actions.stop)}>{tr('Stop web access')}</button>;
@@ -203,8 +248,8 @@ function LanWeb({ initial, actions, tr, getTopmostModalLayer, open, setOpen }: P
                         <p>{request
                             ? tr('Only allow a request you made. Check that all six digits match your phone.')
                             : tr('Requests appear here or in the top right of VeridisTavern. Chats stay private until you approve on this computer.')}</p>
-                        {pending.map(({ ip, code }) => <div className="tt-lan-row" key={ip + ':' + code}>
-                            <RequestDetails ip={ip} code={code} tr={tr} />
+                        {pending.map(({ ip, code, name, remembered }) => <div className="tt-lan-row" key={ip + ':' + code}>
+                            <RequestDetails ip={ip} code={code} name={name} remembered={remembered} tr={tr} />
                             <button type="button" disabled={working} onClick={() => void run(() => actions.reject(ip, code))}>
                                 {tr('Reject')}
                             </button>
@@ -219,8 +264,9 @@ function LanWeb({ initial, actions, tr, getTopmostModalLayer, open, setOpen }: P
                             src={'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(qr)} />}
                         <div>
                             <strong>{tr('Web access is on')}</strong>
-                            <p>{tr('Scan the QR code or open this address on your phone, then tap “Request access”.')}</p>
-                            <output>{url}</output>
+                            <p>{tr('Open this address on your phone or scan the QR code. Paired browsers reconnect automatically.')}</p>
+                            <output dir="ltr">{url}</output>
+                            <small>{tr('If unreachable, check the IP and port, Wi-Fi isolation, firewall, phone LAN permission and HTTPS trust.')}</small>
                             {stop}
                         </div>
                     </section>
@@ -231,6 +277,18 @@ function LanWeb({ initial, actions, tr, getTopmostModalLayer, open, setOpen }: P
                     <strong>{tr('Web access is off')}</strong>
                     <p>{tr('Use the same trusted Wi-Fi on both devices. Select this computer’s address.')}</p>
                     <div className="tt-lan-row">
+                        <label>{tr('Protocol')}
+                            <select disabled={working} value={http ? 'http' : 'https'} onChange={event => {
+                                const clear = event.target.value === 'http';
+                                setHttp(clear);
+                                setManual(false);
+                                selectNetwork(selected);
+                                if (port === '8080' || port === '8443') setPort(clear ? '8080' : '8443');
+                            }}>
+                                <option value="https">HTTPS</option>
+                                <option value="http">HTTP</option>
+                            </select>
+                        </label>
                         <label>{tr('Network address')}
                             <select disabled={working} value={selected} onChange={event => selectNetwork(event.target.value)}>
                                 <option value="">{addresses.length ? tr('Select an address') : tr('No local IPv4 address available')}</option>
@@ -243,6 +301,7 @@ function LanWeb({ initial, actions, tr, getTopmostModalLayer, open, setOpen }: P
                         </label>
                     </div>
                     {!validPort && <p role="alert">{tr('Choose a port from 1024 to 65535.')}</p>}
+                    {http ? <p role="alert">{tr('HTTP is unencrypted. Others on the network could read or change chats and device credentials. Use only on a trusted home network.')}</p> : <>
                     <div className="tt-lan-row">
                         <strong>{manual ? tr('HTTPS certificates (PEM)') : tr('Certificate for this network')}</strong>
                         <label className="tt-lan-manual">
@@ -259,19 +318,17 @@ function LanWeb({ initial, actions, tr, getTopmostModalLayer, open, setOpen }: P
                             <label htmlFor={'tt-lan-' + kind}>{tr(files[kind])}</label>
                             <input id={'tt-lan-' + kind} readOnly value={paths[kind]} title={paths[kind]} dir="ltr" />
                             <button type="button" disabled={working || !selected} aria-label={tr('Choose file') + ' · ' + tr(files[kind])}
-                                onClick={() => void run(async () => {
-                                    const path = await actions.pick(kind);
-                                    if (path) setPaths(previous => ({ ...previous, [kind]: path }));
-                                })}>{tr('Choose file')}</button>
+                                onClick={() => pickFile(kind)}>{tr('Choose file')}</button>
                         </div>)}
-                    {!manual && !fingerprint && <>
+                    {!manual && selected && !fingerprint && !checking && <>
                         <p>{tr('Prepare a certificate on this computer. This does not start web access or change any trust settings.')}</p>
-                        <button type="button" disabled={working || !selected}
+                        <button type="button" disabled={working || checking || !selected}
                             onClick={() => void run(prepareCertificate)}>{tr('Prepare certificate')}</button>
+                    </>}
                     </>}
                 </section>
             )}
-            {!locked && fingerprint && (
+            {!locked && !http && fingerprint && (
                 <section>
                     <strong>{tr('First connection on this phone')}</strong>
                     <p>{tr('Export the public root certificate and transfer it privately to your phone. Check the SHA-256 fingerprint below before manually trusting it on your phone.')}</p>
@@ -285,8 +342,8 @@ function LanWeb({ initial, actions, tr, getTopmostModalLayer, open, setOpen }: P
                 </section>
             )}
             {!running && !locked && <button type="button" className="tt-lan-main"
-                disabled={working || !selected || !validPort || !Object.values(paths).every(Boolean)}
-                onClick={() => void run(() => actions.start({ ...paths, address: selected, port: Number(port) }))}>
+                disabled={working || checking || !selected || !validPort || (!http && !Object.values(paths).every(Boolean))}
+                onClick={() => void run(() => actions.start({ ...paths, address: selected, port: Number(port), http }))}>
                 {tr('Start web access')}
             </button>}
         </dialog>

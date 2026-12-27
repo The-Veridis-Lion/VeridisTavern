@@ -1,4 +1,5 @@
 import { Popper, getHljs } from '../lib.js';
+import { notifyChatActivity } from './chat-activity.js';
 
 import { eventSource, event_types, saveSettings, saveSettingsDebounced, getRequestHeaders, animation_duration, CLIENT_VERSION, this_chid } from '../script.js';
 import { selected_group } from './group-chats.js';
@@ -98,10 +99,15 @@ let requiresReload = false;
 let stateChanged = false;
 let pendingMetadataSave = null;
 
+export function hasPendingMetadataSave() {
+    return Boolean(pendingMetadataSave);
+}
+
 export function cancelDebouncedMetadataSave() {
     if (pendingMetadataSave) {
         clearTimeout(pendingMetadataSave.timeout);
         pendingMetadataSave = null;
+        notifyChatActivity();
     }
 }
 
@@ -112,6 +118,7 @@ export function saveMetadataDebounced() {
         characterId: this_chid,
         timeout: setTimeout(flushDebouncedMetadataSave, debounce_timeout.relaxed),
     };
+    notifyChatActivity();
 }
 
 export function flushDebouncedMetadataSave() {
@@ -615,72 +622,24 @@ export function findExtension(name) {
     return { name: internalExtensionName, enabled: isEnabled };
 }
 
-// An absent switch counts as enabled: both renderers default to rendering, and a
-// missing schema must not silently admit two runtime claimants for one source.
-export const CHAT_SURFACE_RENDERER_CAPABILITIES = Object.freeze([
-    Object.freeze({
-        extensionName: 'JS-Slash-Runner',
-        participantId: 'js-slash-runner/message-runtime',
-        rendersCodeBlocks: () => extension_settings.tavern_helper?.render?.enabled !== false,
-    }),
-    Object.freeze({
-        extensionName: 'LittleWhiteBox',
-        participantId: 'littlewhitebox/message-runtime',
-        rendersCodeBlocks: () => extension_settings.LittleWhiteBox?.enabled !== false
-            && extension_settings.LittleWhiteBox?.renderEnabled !== false,
-    }),
-]);
-
-export function getEnabledChatSurfaceRendererCapabilities() {
-    return CHAT_SURFACE_RENDERER_CAPABILITIES
-        .map(capability => {
-            const extension = findExtension(capability.extensionName);
-            return extension?.enabled === true
-                ? Object.freeze({ ...capability, internalName: extension.name })
-                : null;
-        })
-        .filter(Boolean);
-}
-
 /**
  * Returns true when a known third-party message code renderer should own HTML/script code blocks.
  * @returns {boolean}
  */
 export function isCodeRenderDelegatedToThirdPartyRenderer() {
-    return getEnabledChatSurfaceRendererCapabilities().length > 0;
+    return ['JS-Slash-Runner', 'LittleWhiteBox'].some(name => findExtension(name)?.enabled);
 }
 
-/** More than one enabled renderer extension renders code blocks. */
-export class ChatSurfaceRendererConflictError extends Error {
-    /** @param {string[]} displayNames */
-    constructor(displayNames) {
-        super(`Bounded ChatSurface cannot start while multiple renderers have code block rendering enabled: ${displayNames.join(', ')}`);
-        this.name = 'ChatSurfaceRendererConflictError';
-        this.displayNames = displayNames;
-    }
-}
-
-/**
- * Initializes ChatSurface hooks and the required renderer before the first projection.
- */
-export async function activateRequiredChatSurfaceExtensions() {
-    const enabled = getEnabledChatSurfaceRendererCapabilities();
-    const codeRenderers = enabled.filter(capability => capability.rendersCodeBlocks());
-    if (codeRenderers.length > 1) {
-        throw new ChatSurfaceRendererConflictError(codeRenderers.map(({ extensionName, internalName }) =>
-            manifests[internalName].display_name || extensionName));
-    }
-    const requiredNames = new Set(enabled.map(capability => capability.internalName));
+/** Activate only extensions that explicitly request the pre-render ChatSurface hook. */
+export async function activateChatSurfaceHooks() {
     const contentExtensions = extensionNames.filter(name =>
         !extension_settings.disabledExtensions.includes(name)
         && Object.hasOwn(manifests[name]?.hooks ?? {}, 'chatSurface'))
         .sort((a, b) => sortManifestsByOrder(manifests[a], manifests[b]));
-    for (const name of contentExtensions) {
-        requiredNames.add(name);
-    }
+    if (!contentExtensions.length) return;
     await activateExtensions({
         parallelism: 1,
-        includeExtension: name => requiredNames.has(name),
+        includeExtension: name => contentExtensions.includes(name),
         resetErrors: false,
         throwOnError: true,
     });
@@ -690,11 +649,6 @@ export async function activateRequiredChatSurfaceExtensions() {
         }
         await callExtensionHook(name, 'chatSurface');
     }
-
-    return Object.freeze(enabled.map(({ extensionName, participantId }) => Object.freeze({
-        extensionName,
-        participantId,
-    })));
 }
 
 /**
@@ -2017,6 +1971,18 @@ export async function activateStartupSystemExtensions({
             parallelism,
             includeExtension: (name) => isSystemExtension(name),
             resetErrors: true,
+        });
+    }
+
+    // JSR listens for chatLoaded to fold sources and mount panels. It must
+    // receive that first event too. Preserve prompt-template loading order
+    // without delaying the initial chat for unrelated third-party plugins.
+    const helper = findExtension('JS-Slash-Runner');
+    if (helper?.enabled && extension_settings.tavern_helper?.render?.enabled !== false) {
+        const template = findExtension('ST-Prompt-Template');
+        await activateExtensions({
+            includeExtension: name => name === helper.name || name === template?.name,
+            resetErrors: false,
         });
     }
 

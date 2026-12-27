@@ -103,6 +103,13 @@ fn convert_character_book_entry(entry: &Value, index: usize) -> Value {
 
     let mut result = Map::new();
     result.insert("uid".to_string(), json!(id));
+    if let Some(filter) = entry
+        .get("character_filter")
+        .filter(|value| !value.is_null())
+        .or_else(|| extensions.get("character_filter"))
+    {
+        result.insert("characterFilter".to_string(), filter.clone());
+    }
     result.insert(
         "key".to_string(),
         json!(parse_string_array(entry.get("keys"))),
@@ -632,7 +639,7 @@ fn convert_world_info_entry(entry: &Value, index: usize) -> Value {
         ),
     );
 
-    json!({
+    let mut converted = json!({
         "id": id,
         "keys": parse_string_array(entry.get("key")),
         "secondary_keys": parse_string_array(entry.get("keysecondary")),
@@ -645,7 +652,14 @@ fn convert_world_info_entry(entry: &Value, index: usize) -> Value {
         "position": if position == 0 { "before_char" } else { "after_char" },
         "use_regex": true,
         "extensions": extensions,
-    })
+    });
+    if let Some(filter) = entry.get("characterFilter") {
+        converted["character_filter"] = filter.clone();
+        if converted["extensions"].get("character_filter").is_some() {
+            converted["extensions"]["character_filter"] = filter.clone();
+        }
+    }
+    converted
 }
 
 fn parse_string_array(value: Option<&Value>) -> Vec<String> {
@@ -687,6 +701,7 @@ mod tests {
                     "insertion_order": 150,
                     "enabled": true,
                     "position": "before_char",
+                    "character_filter": [{"type": "persona", "name": "reader.png", "state": "required"}],
                     "extensions": {
                         "position": 0,
                         "exclude_recursion": true,
@@ -712,6 +727,20 @@ mod tests {
         assert_eq!(entry.get("uid").and_then(|value| value.as_i64()), Some(42));
         assert_eq!(entry.get("key"), Some(&json!(["alpha", "beta"])));
         assert_eq!(entry.get("keysecondary"), Some(&json!(["gamma"])));
+        assert_eq!(
+            entry.get("characterFilter"),
+            character_book.pointer("/entries/0/character_filter")
+        );
+
+        let mut edited = converted.clone();
+        let replacement = json!([{ "type": "tag", "name": "fantasy-id", "state": "excluded" }]);
+        edited["entries"]["42"]["characterFilter"] = replacement.clone();
+        let exported =
+            world_info_to_character_book("Lore", &edited).expect("export should succeed");
+        assert_eq!(
+            exported.pointer("/entries/0/character_filter"),
+            Some(&replacement)
+        );
         assert_eq!(
             entry.get("position").and_then(|value| value.as_i64()),
             Some(0)

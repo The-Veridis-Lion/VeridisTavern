@@ -46,8 +46,10 @@ pub struct LanSyncPairedDevice {
     pub spki_sha256: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct LanPairCompleteRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_code: Option<String>,
     pub device_id: DeviceId,
     pub device_name: String,
     #[serde(default)]

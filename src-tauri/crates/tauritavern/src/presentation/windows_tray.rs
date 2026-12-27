@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager, WindowEvent};
 use crate::app::host::request_frontend_shutdown;
 use crate::presentation::main_window_presenter::present_main_window;
 
-const TRAY_ID: &str = "tauritavern-tray";
+pub(crate) const TRAY_ID: &str = "tauritavern-tray";
 const MENU_SHOW_ID: &str = "tauritavern-tray:show";
 const MENU_STOP_WEB: &str = "veridis:stop-lan-web";
 struct WebStopItem(tauri::menu::MenuItem<tauri::Wry>);

@@ -28,8 +28,7 @@ mod tests;
 
 pub use inbound::LanInboundService;
 use pairing_link::{
-    build_pair_uri, decode_device_pubkey_b64url, device_pubkey_b64url, pair_target,
-    parse_device_id, parse_pair_uri,
+    decode_device_pubkey_b64url, device_pubkey_b64url, pair_target, parse_device_id,
 };
 pub use ports::{
     LanAddressDiscovery, LanInboundRequestHandler, LanPairingApprovalRequest, LanPairingClient,
@@ -119,6 +118,7 @@ impl LanSyncService {
 
     pub async fn stop_server(&self) -> Result<(), DomainError> {
         self.server.stop().await?;
+        self.state.clear_code().await;
         self.approval.cancel_all().await;
         Ok(())
     }
@@ -203,20 +203,9 @@ impl LanSyncService {
             .ok_or_else(|| DomainError::InvalidData("LAN Sync server is not running".to_string()))
     }
 
-    pub async fn get_pairing_info(&self) -> Result<LanSyncPairingInfo, DomainError> {
-        let server_info = self.ensure_server_running().await?;
-        let address = self
-            .addresses
-            .local_addresses(server_info.port)?
-            .default
-            .ok_or_else(|| {
-                DomainError::InvalidData("No available LAN sync addresses".to_string())
-            })?;
-        let identity = self.peer_repository.load_or_create_identity().await?;
-        Ok(LanSyncPairingInfo {
-            pair_uri: build_pair_uri(&address, &identity.device_id, &server_info.spki_sha256)?,
-            address,
-        })
+    pub async fn create_pairing_code(&self) -> Result<(String, u64), DomainError> {
+        self.ensure_server_running().await?;
+        Ok(self.state.issue_code().await)
     }
 
     pub async fn discover_devices(&self) -> Result<Vec<LanDiscoveredDevice>, DomainError> {
@@ -302,35 +291,27 @@ impl LanSyncService {
         )
     }
 
-    pub async fn link_pair_target(&self, pair_uri: &str) -> Result<LanPairTarget, DomainError> {
-        let parsed = parse_pair_uri(pair_uri)?;
-        let mut addresses = Vec::new();
-        let mut device_name = None;
-        if let Some(device_id) = &parsed.device_id {
-            self.ensure_other_device(device_id).await?;
-            // A link remains usable when multicast is unavailable.
-            match self.discover_devices().await {
-                Ok(devices) => {
-                    if let Some(device) = devices.into_iter().find(|device| {
-                        &device.device_id == device_id && device.spki_sha256 == parsed.spki_sha256
-                    }) {
-                        addresses = device.base_urls;
-                        device_name = Some(device.device_name);
-                    }
-                }
-                Err(error) => tracing::warn!("LAN discovery unavailable while pairing: {error}"),
-            }
-        }
-        if !addresses.contains(&parsed.base_url) {
-            addresses.push(parsed.base_url);
-        }
-        pair_target(parsed.device_id, device_name, addresses, parsed.spki_sha256)
-    }
-
     /// Requires prior native consent for this target.
     pub async fn pair(
         &self,
         target: LanPairTarget,
+    ) -> Result<LanSyncPairedDeviceSummary, DomainError> {
+        self.pair_target_with_consent(target, None).await
+    }
+
+    pub async fn pair_with_code(
+        &self,
+        target: LanPairTarget,
+        code: String,
+    ) -> Result<LanSyncPairedDeviceSummary, DomainError> {
+        runtime_state::validate_code(&code)?;
+        self.pair_target_with_consent(target, Some(&code)).await
+    }
+
+    async fn pair_target_with_consent(
+        &self,
+        target: LanPairTarget,
+        code: Option<&str>,
     ) -> Result<LanSyncPairedDeviceSummary, DomainError> {
         let identity = self.peer_repository.load_or_create_identity().await?;
         if self.server.running_info().await.is_none() {
@@ -352,6 +333,7 @@ impl LanSyncService {
                 target.device_id.as_ref(),
                 &local_device,
                 &device_pubkey_b64url(&identity.ed25519_seed)?,
+                code,
             )
             .await?;
         if response.server_device_id == identity.device_id {
@@ -496,11 +478,6 @@ impl LanSyncService {
             policy: ResolvedSyncPolicy::Transfer { mode, options },
         }
     }
-}
-
-pub struct LanSyncPairingInfo {
-    pub address: String,
-    pub pair_uri: String,
 }
 
 fn now_ms() -> u64 {

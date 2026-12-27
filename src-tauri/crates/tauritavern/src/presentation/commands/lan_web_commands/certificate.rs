@@ -3,7 +3,7 @@ use std::net::Ipv4Addr;
 use tauri::{Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::oneshot;
-use tt_adapter_http::lan_web::{PreparedCertificate, prepare_certificate};
+use tt_adapter_http::lan_web::{PreparedCertificate, lookup_certificate, prepare_certificate};
 
 use super::Host;
 use crate::infrastructure::paths::RuntimePaths;
@@ -14,6 +14,26 @@ pub(crate) async fn lan_web_prepare_certificate(
     host: Host<'_>,
     address: Ipv4Addr,
 ) -> Result<PreparedCertificate, String> {
+    resolve_certificate(window, host, address, true)
+        .await?
+        .ok_or("Certificate preparation did not create an identity".into())
+}
+
+#[tauri::command]
+pub(crate) async fn lan_web_lookup_certificate(
+    window: WebviewWindow,
+    host: Host<'_>,
+    address: Ipv4Addr,
+) -> Result<Option<PreparedCertificate>, String> {
+    resolve_certificate(window, host, address, false).await
+}
+
+async fn resolve_certificate(
+    window: WebviewWindow,
+    host: Host<'_>,
+    address: Ipv4Addr,
+    create: bool,
+) -> Result<Option<PreparedCertificate>, String> {
     let instance = {
         let s = host.lock();
         if s.running.is_some() || s.starting || s.lease.is_some() {
@@ -28,10 +48,26 @@ pub(crate) async fn lan_web_prepare_certificate(
         .app_local_data_dir()
         .map_err(|e| e.to_string())?;
     let data_root = window.state::<RuntimePaths>().data_root.clone();
-    let files = prepare_certificate(local, data_root, address).await?;
+    let files = if create {
+        Some(prepare_certificate(local, data_root, address).await?)
+    } else {
+        lookup_certificate(local, data_root, address).await?
+    };
     let mut s = host.lock();
     if s.instance != instance || s.starting || s.running.is_some() {
         return Err("Web access changed while preparing the certificate".into());
+    }
+    let Some(files) = files else {
+        s.choices.clear();
+        s.prepared = None;
+        return Ok(None);
+    };
+    if !create
+        && s.prepared.as_ref().is_some_and(|previous| {
+            previous.address == address && previous.fingerprint != files.fingerprint
+        })
+    {
+        return Err("The prepared root certificate changed. Check its fingerprint again.".into());
     }
     let mut choices = std::collections::BTreeMap::new();
     for (kind, path) in [
@@ -48,7 +84,7 @@ pub(crate) async fn lan_web_prepare_certificate(
     }
     s.choices = choices;
     s.prepared = Some(files.clone());
-    Ok(files)
+    Ok(Some(files))
 }
 
 #[tauri::command]

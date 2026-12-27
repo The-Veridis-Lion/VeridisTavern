@@ -74,4 +74,6 @@ pub struct WindowWallpaper {
     pub resource_path: Option<String>,
     pub size: String,
     pub position: String,
+    /// CSS hue-rotate() of the displayed wallpaper, in degrees.
+    pub hue_degrees: Option<f32>,
 }

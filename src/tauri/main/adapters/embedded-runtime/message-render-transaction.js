@@ -81,8 +81,9 @@ function extractPreCodeText(pre) {
 
 /**
  * @param {ParentNode} root
+ * @param {boolean} [includePlainCode] Whether the helper also owns folded examples.
  */
-function extractFrontendBlocks(root) {
+function extractFrontendBlocks(root, includePlainCode = false) {
     /** @type {string[]} */
     const blocks = [];
     /** @type {HTMLElement[]} */
@@ -96,7 +97,7 @@ function extractFrontendBlocks(root) {
         if (!text.trim()) {
             continue;
         }
-        if (!isFrontendCode(text)) {
+        if (!includePlainCode && !isFrontendCode(text)) {
             continue;
         }
         blocks.push(text);
@@ -126,7 +127,8 @@ function getPreservedWrappers(mesText, frontendPres, frontendBlocks) {
         }
 
         const jsrWrapper = pre.closest(JSR_WRAPPER_SELECTOR);
-        if (jsrWrapper instanceof HTMLElement && mesText.contains(jsrWrapper) && isPreservableRuntimeHost(jsrWrapper)) {
+        if (jsrWrapper instanceof HTMLElement && mesText.contains(jsrWrapper)
+            && (isPreservableRuntimeHost(jsrWrapper) || jsrWrapper.querySelector(':scope > .TH-collapse-code-block-button'))) {
             preserved.push({ kind: 'jsr', index, wrapper: jsrWrapper });
             continue;
         }
@@ -227,9 +229,12 @@ export function prepareMesTextHtmlPreservingEmbeddedRuntimes(messageElement, htm
 
         // ChatSurface closes managed content leases before commit. Taking this
         // snapshot now preserves only legacy wrappers which still have an owner.
-        const { blocks: existingBlocks, pres: existingPres } = extractFrontendBlocks(targetMesText);
+        // JSR also owns folded code without a live iframe (including older
+        // messages). Keep its button, listener and user's expanded state.
+        const keepFolds = Boolean(targetMesText.querySelector('.TH-render > .TH-collapse-code-block-button'));
+        const { blocks: existingBlocks, pres: existingPres } = extractFrontendBlocks(targetMesText, keepFolds);
         const preserved = getPreservedWrappers(targetMesText, existingPres, existingBlocks);
-        const { blocks: nextBlocks, pres: committedPres } = extractFrontendBlocks(stagingMesText);
+        const { blocks: nextBlocks, pres: committedPres } = extractFrontendBlocks(stagingMesText, keepFolds);
         const canPreserve = preserved.length > 0 &&
             nextBlocks.length === existingBlocks.length &&
             existingBlocks.every((block, index) => block === nextBlocks[index]);

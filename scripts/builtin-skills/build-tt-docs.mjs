@@ -10,6 +10,7 @@ const DOCS_ROOT = path.join(REPO_ROOT, 'docs');
 export const TT_DOCS_ROOT = path.join(REPO_ROOT, 'default/skills/tt-docs');
 
 const API_FILES = {
+    "README.md": "插件 API 入口与示例",
     "Migration.md": "适配现有的 SillyTavern 扩展",
     "Chat.md": "读取、检索聊天记录，保存单个聊天的数据",
     "Extension.md": "保存扩展设置和文件",
@@ -28,8 +29,13 @@ export async function buildTtDocs() {
         const relative = 'references/API/' + name;
         index += '- `' + relative + '` · ' + description + '\n';
         files.set(relative, await readFile(path.join(DOCS_ROOT, 'API', name)));
+        const english = name.replace('.md', '.en.md');
+        files.set('references/API/' + english, await readFile(path.join(DOCS_ROOT, 'API', english)));
     }
     files.set('SKILL.md', Buffer.from(index));
+    for (const page of ['ExtensionDEV.md', 'ExtensionDEV.en.md']) {
+        files.set('references/' + page, await readFile(path.join(DOCS_ROOT, page)));
+    }
     return files;
 }
 

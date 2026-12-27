@@ -18,7 +18,6 @@ import {
     createChatSurfaceParticipantLifecycle,
     createDetachedParticipantContext,
 } from './participant-lifecycle.js';
-import { createRuntimeAdmission } from './runtime-admission.js';
 import { createChatSurfaceFaultAuthority } from './fault-authority.js';
 
 /** @typedef {ReturnType<import('../../adapters/chat-surface/chat-dom-adapter.js').createChatDomAdapter>} ChatDomAdapter */
@@ -89,39 +88,6 @@ export function createChatSurfaceController({
         root: domAdapter.root,
     });
 
-    /** @param {any[]} candidates */
-    function orderRuntimeCandidates(candidates) {
-        const viewport = domAdapter.root.getBoundingClientRect();
-        const viewportCenter = (viewport.top + viewport.bottom) / 2;
-        return candidates.map((entry, index) => {
-            // Active renderers may hide their claimed source; the parent remains
-            // the stable runtime or placeholder box used for viewport ordering.
-            const host = entry.candidate.source.parentElement;
-            if (!(host instanceof Element)) {
-                throw new Error(`ChatSurface runtime host is missing: ${entry.candidate.participantId}`);
-            }
-            const rect = host.getBoundingClientRect();
-            return {
-                entry,
-                index,
-                distance: Math.max(viewport.top - rect.bottom, rect.top - viewport.bottom, 0),
-                centerDistance: Math.abs(((rect.top + rect.bottom) / 2) - viewportCenter),
-            };
-        }).sort((left, right) => (
-            left.distance - right.distance
-            || left.centerDistance - right.centerDistance
-            || left.index - right.index
-        )).map(item => item.entry);
-    }
-
-    const runtimeAdmission = createRuntimeAdmission({
-        activate: participants.activateCandidate,
-        assertCandidate: participants.assertCandidate,
-        orderCandidates: orderRuntimeCandidates,
-        runScheduled: operation => mutate('runtime-admission', operation),
-        onFault: setFault,
-    });
-
     function assertHealthy() {
         if (faults.current) {
             throw errorWithCause('ChatSurface epoch is faulted', faults.current);
@@ -155,7 +121,6 @@ export function createChatSurfaceController({
         root: domAdapter.root,
         residencies,
         participants,
-        runtimeAdmission,
         discard: domAdapter.discard,
         assertHealthy,
         setFault,
@@ -183,7 +148,6 @@ export function createChatSurfaceController({
         try {
             const nextProjection = reconcileLegacyMessageRemovals({
                 elements,
-                guardEnabled: domAdapter.isMutationGuardEnabled(),
                 residencies,
                 projection,
                 messageCount: structure.keys.length,
@@ -205,9 +169,6 @@ export function createChatSurfaceController({
             .map(record => record.element);
         if (detached.length === 0) {
             return;
-        }
-        if (domAdapter.isMutationGuardEnabled()) {
-            throw setFault(new Error('ChatSurface detected a missing committed message in strict mode'));
         }
         reconcileExternalRemovals(detached);
         assertHealthy();
@@ -366,7 +327,7 @@ export function createChatSurfaceController({
             assertCommittedResidencies(residencies, projection, domAdapter);
             participants.connected(added.map(record => ({ record })), ['didMount']);
             participants.connected(prepared, ['didCommitContent']);
-            runtimeAdmission.register(participants.runtimeCandidates(prepared));
+            participants.activateRuntimes(prepared);
             assertCommittedResidencies(residencies, projection, domAdapter);
             assertHealthy();
         } catch (error) {
@@ -422,7 +383,6 @@ export function createChatSurfaceController({
             throw setFault(error);
         }
         residencies.clear();
-        runtimeAdmission.resetEpoch();
         structure = structures.beginEpoch([]);
         projection = createChatProjection([], { count: 0 });
         faults.clear();
@@ -436,47 +396,19 @@ export function createChatSurfaceController({
                 mountKey: record.mountKey,
                 messageId: record.messageId,
             }))),
-            runtime: runtimeAdmission.snapshot(),
             fault: faults.current,
         });
-    }
-
-    /** @param {{ mode: 'eager' | 'managed'; maxActive?: number }} options */
-    function configureRuntimeAdmission({ mode, maxActive }) {
-        assertHealthy();
-        runtimeAdmission.configure(mode, maxActive === undefined ? {} : { maxActive });
-    }
-
-    /** @param {{ messageIds: number[]; suspended?: boolean }} input */
-    function setRuntimeDemand({ messageIds, suspended = false }) {
-        assertHealthy();
-        if (!Array.isArray(messageIds) || messageIds.some(messageId => !Number.isInteger(messageId))) {
-            throw new TypeError('ChatSurface runtime demand requires integer messageIds');
-        }
-        if (new Set(messageIds).size !== messageIds.length) {
-            throw new Error('ChatSurface runtime demand contains duplicate messageIds');
-        }
-        const mountKeys = messageIds.map(messageId => {
-            const mountKey = structure.keys[messageId];
-            if (!mountKey) {
-                throw new Error(`ChatSurface runtime demand cannot resolve message ${messageId}`);
-            }
-            return mountKey;
-        });
-        runtimeAdmission.setDemand(mountKeys, { suspended });
     }
 
     function dispose() {
         try {
             resetEpoch();
         } finally {
-            runtimeAdmission.dispose();
             domAdapter.dispose();
         }
     }
     return Object.freeze({
         reconcile: guardMutation('reconcile', projectionEntrypoints.reconcile),
-        reconcilePlanned: guardMutation('reconcilePlanned', projectionEntrypoints.reconcilePlanned),
         project: guardMutation('project', projectionEntrypoints.project),
         reconcileMounted: guardMutation('reconcileMounted', projectionEntrypoints.reconcileMounted),
         reconcileExternalRemovals: guardMutation('reconcileExternalRemovals', reconcileExternalRemovals),
@@ -484,17 +416,13 @@ export function createChatSurfaceController({
         updateContent: guardMutation('updateContent', updateContent),
         commitContent: guardMutation('commitContent', commitContent),
         resetEpoch: guardMutation('resetEpoch', resetEpoch),
-        configureRuntimeAdmission: guardMutation('configureRuntimeAdmission', configureRuntimeAdmission),
-        setRuntimeDemand: guardMutation('setRuntimeDemand', setRuntimeDemand),
         getMessageElement: /** @param {number} messageId */ messageId => residencies.getByMessageId(messageId)?.element ?? null,
         ownsMessageElement: /** @param {HTMLElement} element */ element => residencies.getByElement(element)?.element === element,
         getMountedMessageIds: () => [...residencies.messageIds()],
         getFault: () => faults.current,
-        setMutationGuardEnabled: domAdapter.setMutationGuardEnabled,
         snapshot,
         scroll: scrollAdapter,
         dispose: guardMutation('dispose', dispose),
         fault: setFault,
-        subscribeFault: faults.subscribe,
     });
 }

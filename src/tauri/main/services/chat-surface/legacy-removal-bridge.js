@@ -14,7 +14,6 @@ import {
  *
  * @param {{
  *   elements: HTMLElement[];
- *   guardEnabled: boolean;
  *   residencies: ReturnType<import('./message-residency-index.js').createMessageResidencyIndex>;
  *   projection: any;
  *   messageCount: number;
@@ -24,16 +23,12 @@ import {
  */
 export function reconcileLegacyMessageRemovals({
     elements,
-    guardEnabled,
     residencies,
     projection,
     messageCount,
     trueTailId,
     domAdapter,
 }) {
-    if (guardEnabled) {
-        throw new Error('ChatSurface rejected an external message removal in strict mode');
-    }
     const removed = [...new Set(elements.map(element => residencies.getByElement(element)).filter(Boolean))];
     if (removed.length === 0) {
         return null;

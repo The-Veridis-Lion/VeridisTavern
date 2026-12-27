@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::Weak;
 use std::time::Duration;
 
 use async_dnssd::{
@@ -9,26 +8,27 @@ use async_dnssd::{
 use futures_util::future::{AbortHandle, Abortable};
 use futures_util::stream::FuturesUnordered;
 use futures_util::{StreamExt, TryStreamExt};
-use tokio::task::JoinHandle;
 use tt_contracts::lan_discovery::LanDiscoveryAnnouncement;
 use tt_domain::errors::DomainError;
 
 use super::{
-    DiscoveryInner, MAX_DEVICES, SERVICE_TYPE, decode_device, discovery_error, txt_properties,
-    update_peer,
+    MAX_DEVICES, SERVICE_TYPE, Scan, decode_device, discovery_error, txt_properties, within_window,
 };
 
 pub(super) struct Backend {
     registration: Option<(u16, Registration)>,
 }
 
-pub(super) fn start(
-    inner: Weak<DiscoveryInner>,
-) -> Result<(Backend, JoinHandle<Result<(), DomainError>>), DomainError> {
-    Ok((Backend { registration: None }, tokio::spawn(browse(inner))))
+pub(super) fn start() -> Result<Backend, DomainError> {
+    Ok(Backend { registration: None })
 }
 
 impl Backend {
+    pub(super) async fn browse(&mut self, scan: &Scan) -> Result<(), DomainError> {
+        // Dropping the window also drops every outstanding Bonjour resolve.
+        within_window(browse(scan)).await
+    }
+
     pub(super) async fn announce(
         &mut self,
         device: &LanDiscoveryAnnouncement,
@@ -73,7 +73,7 @@ impl Backend {
     }
 }
 
-async fn browse(inner: Weak<DiscoveryInner>) -> Result<(), DomainError> {
+async fn browse(scan: &Scan) -> Result<(), DomainError> {
     let mut browser = async_dnssd::browse_extended(
         SERVICE_TYPE,
         BrowseData {
@@ -84,6 +84,7 @@ async fn browse(inner: Weak<DiscoveryInner>) -> Result<(), DomainError> {
     let mut handles = HashMap::<String, AbortHandle>::new();
     let mut services = FuturesUnordered::new();
     loop {
+        tokio::task::coop::consume_budget().await;
         tokio::select! {
             result = browser.try_next() => {
                 let service = result.map_err(discovery_error)?
@@ -93,13 +94,12 @@ async fn browse(inner: Weak<DiscoveryInner>) -> Result<(), DomainError> {
                     if let Some(handle) = handles.remove(&source) {
                         handle.abort();
                     }
-                    update_peer(&inner, &source, None);
+                    scan.update(&source, None);
                 } else if !handles.contains_key(&source) && handles.len() < MAX_DEVICES {
                     let (handle, registration) = AbortHandle::new_pair();
                     handles.insert(source.clone(), handle);
-                    let inner = inner.clone();
                     services.push(Abortable::new(async move {
-                        let result = watch_service(service, &source, &inner).await;
+                        let result = watch_service(service, &source, scan).await;
                         (source, result)
                     }, registration));
                 }
@@ -107,9 +107,9 @@ async fn browse(inner: Weak<DiscoveryInner>) -> Result<(), DomainError> {
             Some(result) = services.next(), if !services.is_empty() => {
                 if let Ok((source, result)) = result {
                     handles.remove(&source);
-                    update_peer(&inner, &source, None);
-                    if let Err(error) = result {
-                        tracing::warn!("Cannot resolve Bonjour service {source}: {error}");
+                    scan.update(&source, None);
+                    if result.is_err() {
+                        tracing::warn!("Cannot resolve Bonjour service");
                     }
                 }
             }
@@ -120,7 +120,7 @@ async fn browse(inner: Weak<DiscoveryInner>) -> Result<(), DomainError> {
 async fn watch_service(
     service: BrowseResult,
     source: &str,
-    inner: &Weak<DiscoveryInner>,
+    scan: &Scan,
 ) -> Result<(), DomainError> {
     let mut resolving = service.resolve();
     let mut resolved = resolving
@@ -132,6 +132,7 @@ async fn watch_service(
     let mut addresses = resolved.resolve_socket_address();
     let mut ips = HashSet::new();
     loop {
+        tokio::task::coop::consume_budget().await;
         tokio::select! {
             result = resolving.try_next() => {
                 let next = result.map_err(discovery_error)?
@@ -154,8 +155,7 @@ async fn watch_service(
                 }
             }
         }
-        update_peer(
-            inner,
+        scan.update(
             source,
             Some((device.clone(), ips.iter().copied().collect())),
         );

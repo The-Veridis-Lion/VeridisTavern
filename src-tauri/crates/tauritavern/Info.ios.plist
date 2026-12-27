@@ -12,8 +12,6 @@
 	<array>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).ai-generation.*</string>
 	</array>
-	<key>NSCameraUsageDescription</key>
-	<string>VeridisTavern uses the camera to scan a pairing QR code on your other device.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>VeridisTavern uses your local network to find and sync with your paired devices.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

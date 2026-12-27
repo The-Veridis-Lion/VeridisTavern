@@ -1072,7 +1072,6 @@ export function initTextGenSettings() {
             ];
 
             for (const key of keys) {
-                // Panel Runtime parks the forms of the other types, so their inputs can be absent.
                 const rawValue = $(`#${key.id}`).val();
                 const keyValue = typeof rawValue === 'string' ? rawValue.trim() : '';
                 if (keyValue.length) {

@@ -17,6 +17,7 @@ import { buildThumbnailUrl } from '../tauri/main/context/asset-path-helpers.js';
 const BG_METADATA_KEY = 'custom_background';
 const LIST_METADATA_KEY = 'chat_backgrounds';
 const STARTUP_BACKGROUNDS_PREFETCH_KEY = 'backgrounds';
+const DEFAULT_VALLEY = 'Veridis Valley.png';
 
 /** @type {Array<{id: string, name: string, thumbnailFile: string}>} */
 let folderList = [];
@@ -287,6 +288,14 @@ function applyThumbnailColumns(count) {
     saveSettingsDebounced();
 }
 
+// An unmarked legacy wallpaper may be a personal image, even with the same
+// filename. Bundled settings use a relative URL; the host saves a root URL.
+function isDefaultValley(background) {
+    if (background?.veridisDefault !== true || background.name !== DEFAULT_VALLEY) return false;
+    const path = `backgrounds/${encodeURIComponent(DEFAULT_VALLEY)}`;
+    return background.url === `url("${path}")` || background.url === `url("/${path}")`;
+}
+
 export function loadBackgroundSettings(settings) {
     let backgroundSettings = settings.background;
     if (!backgroundSettings || !backgroundSettings.name || !backgroundSettings.url) {
@@ -313,7 +322,7 @@ export function loadBackgroundSettings(settings) {
     background_settings.animation = backgroundSettings.animation;
     applyThumbnailColumns(background_settings.thumbnailColumns);
 
-    setBackground(backgroundSettings.name, generateUrlParameter(backgroundSettings.name, false));
+    setBackground(backgroundSettings.name, generateUrlParameter(backgroundSettings.name, false), isDefaultValley(settings.background));
     setFittingClass(backgroundSettings.fitting);
     $('#background_fitting').val(backgroundSettings.fitting);
     $('#background_thumbnails_animation').prop('checked', background_settings.animation);
@@ -340,9 +349,7 @@ async function forceSetBackground(backgroundInfo) {
 }
 
 async function onChatChanged() {
-    const lockedUrl = chat_metadata[BG_METADATA_KEY];
-
-    applyWindowBackdrop({ image: lockedUrl || background_settings.url });
+    showCurrentBackground();
 
     renderChatBackgrounds();
     highlightLockedBackground();
@@ -424,7 +431,7 @@ function onUnlockBackgroundClick(_event = null) {
     removeBackgroundMetadata();
 
     // Revert the view to the current global background.
-    applyWindowBackdrop({ image: background_settings.url });
+    showCurrentBackground();
 
     // Update UI states to reflect the removal of the lock.
     highlightLockedBackground();
@@ -642,6 +649,7 @@ async function onRenameBackgroundClick(e) {
     });
 
     await requireOkResponse(response, 'Rename background');
+    retireDefaultValley(bgNames.oldBg, bgNames.newBg);
     await getBackgrounds();
     highlightNewBackground(bgNames.newBg);
 }
@@ -674,6 +682,7 @@ async function onDeleteBackgroundClick(e) {
         // If it's not custom, it's a built-in background. Delete it from the server
         if (!isCustom) {
             await delBackground(bg);
+            retireDefaultValley(bg);
             // Remove from cache to prevent reappearing on sort change
             const cacheIndex = cachedSystemBackgrounds.findIndex(s => s.filename === bg);
             if (cacheIndex !== -1) {
@@ -725,6 +734,7 @@ async function onDeleteBackgroundClick(e) {
 
         if (url === chat_metadata[BG_METADATA_KEY]) {
             removeBackgroundMetadata();
+            showCurrentBackground();
         }
 
         if (isCustom) {
@@ -1611,20 +1621,34 @@ async function resolveImageUrl(bg, isCustom, isAnimated = null) {
     return `url("${thumbnailUrl}")`;
 }
 
-async function setBackground(bg, url) {
-    // Only change the visual background if one is not locked for the current chat.
-    if (!isChatBackgroundLocked()) {
-        applyWindowBackdrop({ image: url });
-    }
+function showCurrentBackground() {
+    const locked = isChatBackgroundLocked();
+    applyWindowBackdrop({
+        image: locked || background_settings.url,
+        veridisDefault: !locked && isDefaultValley(background_settings),
+    });
+}
+
+// A future upload may reuse a name that the user deleted or renamed.
+function retireDefaultValley(...files) {
+    if (!background_settings.veridisDefault || !files.includes(DEFAULT_VALLEY)) return;
+    background_settings.veridisDefault = false;
+    showCurrentBackground();
+    saveSettingsDebounced();
+}
+
+async function setBackground(bg, url, veridisDefault = false) {
     background_settings.name = bg;
     background_settings.url = url;
+    background_settings.veridisDefault = veridisDefault;
+    showCurrentBackground();
     saveSettingsDebounced();
 }
 
 export async function applyGlobalBackground(bg) {
     const entry = assertSystemBackgroundExists(bg);
     const url = generateUrlParameter(entry.filename, false);
-    if (background_settings.name === entry.filename && background_settings.url === url) {
+    if (!background_settings.veridisDefault && background_settings.name === entry.filename && background_settings.url === url) {
         return;
     }
 

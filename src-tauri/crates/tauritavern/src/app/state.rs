@@ -28,7 +28,6 @@ use tt_application::services::group_chat_service::GroupChatService;
 use tt_application::services::group_service::GroupService;
 use tt_application::services::horde_service::HordeService;
 use tt_application::services::image_metadata_service::ImageMetadataService;
-use tt_application::services::lan_sync_service::LanSyncService;
 use tt_application::services::llm_connection_service::LlmConnectionService;
 use tt_application::services::mcp_service::McpService;
 use tt_application::services::preset_service::PresetService;
@@ -57,7 +56,7 @@ use tt_application::services::world_info_service::WorldInfoService;
 use tt_domain::errors::DomainError;
 use tt_domain::ios_policy::IosPolicyActivationReport;
 
-use super::{HostEnvironment, StartupProfile, composition};
+use super::{HostEnvironment, LanServer, StartupProfile, composition};
 
 pub struct AppState {
     pub(crate) services: AppServices,
@@ -129,7 +128,7 @@ pub(crate) struct AppServices {
     pub(crate) translate_service: Arc<TranslateService>,
     pub(crate) tts_service: Arc<TtsService>,
     pub(crate) world_info_service: Arc<WorldInfoService>,
-    pub(crate) lan_sync_service: Arc<LanSyncService>,
+    pub(crate) lan: Arc<LanServer>,
     pub(crate) tt_sync_service: Arc<TtSyncService>,
     pub(crate) sync_automation_service: Arc<SyncAutomationService>,
     pub(crate) data_archive_service: Arc<DataArchiveService>,

@@ -1,9 +1,5 @@
 // @ts-check
 
-import {
-    clearLegacyEmbeddedRuntimeProfileName,
-    setEmbeddedRuntimeBootstrapProfileName,
-} from '../../../../tauri/main/services/embedded-runtime/embedded-runtime-profile-state.js';
 import { DYNAMIC_THEME_CHANGED_EVENT } from '../../../../tauri/main/services/dynamic-theme/constants.js';
 
 /**
@@ -11,37 +7,13 @@ import { DYNAMIC_THEME_CHANGED_EVENT } from '../../../../tauri/main/services/dyn
  * @param {Record<string, any>} updatedSettings
  */
 export function applyTauriTavernSettingsUpdateEffects(update, updatedSettings) {
-    const { changes, next } = update;
-
-    if (changes.dynamicTheme) {
+    if (Object.hasOwn(update.patch, 'dynamic_theme')) {
         window.dispatchEvent(new CustomEvent(DYNAMIC_THEME_CHANGED_EVENT, {
             detail: updatedSettings.dynamic_theme,
         }));
     }
 
-    if (changes.panelRuntimeProfile) {
-        // Keep in sync with:
-        // - src/tauri/main/services/panel-runtime/preinstall.js
-        // - src/tauri/main/services/panel-runtime/install.js
-        //
-        // Mirror the chosen profile so bootstrap can synchronously honor `off`
-        // before Tauri settings are loaded.
-        localStorage.setItem('tt:panelRuntimeProfile', next.panelRuntimeProfile);
-    }
-
-    if (changes.embeddedRuntimeProfile) {
-        setEmbeddedRuntimeBootstrapProfileName(next.embeddedRuntimeProfile);
-        clearLegacyEmbeddedRuntimeProfileName();
-    }
-
-    if (
-        changes.panelRuntimeProfile
-        || changes.embeddedRuntimeProfile
-        || changes.chatVirtualizationEnabled
-        || changes.coldSwipesEnabled
-        || changes.codeMirrorEditorEnabled
-        || changes.avatarPersonaOriginalImagesEnabled
-    ) {
+    if (Object.hasOwn(update.patch, 'avatar_persona_original_images_enabled')) {
         window.location.reload();
     }
 }

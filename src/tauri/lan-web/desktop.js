@@ -1,7 +1,7 @@
 import {
     applyMessageEdit, cancelDebouncedChatSave, characters, chat, chat_metadata, finalizeMessageContent, getCurrentChatId,
-    hasActiveChatInteraction, isBoundedChatSurfaceView, isChatOpen, isChatSaving, isGenerating,
-    jumpBoundedChatSurfaceToMessage, listPersistedCharacterChats, online_status, reloadCurrentChat,
+    hasActiveChatInteraction, isChatOpen, isChatSaving, isGenerating,
+    listPersistedCharacterChats, online_status, reloadCurrentChat,
     saveChatConditional, selectCharacterById, sendTextareaMessage, showMoreMessages, stopGeneration,
     swipe, this_chid, updateMessageBlock, waitForGenerationIdle,
 } from '../../script.js';
@@ -280,8 +280,7 @@ async function changeMessage(s, action) {
         const to = message.swipe + delta;
         requireState(!message.user && (delta === -1 || delta === 1) && to >= 0 && to < message.swipes);
         if (!document.querySelector('#chat .mes[mesid="' + index + '"]')) {
-            if (isBoundedChatSurfaceView()) jumpBoundedChatSurfaceToMessage(index);
-            else await showMoreMessages(chat.length - index);
+            await showMoreMessages(chat.length - index);
         }
         projectMessages(s);
         requireState(!s.closing && s.revision === action.revision);
@@ -377,3 +376,45 @@ export async function endHandoff(force = false) {
         if (force) session = null;
     }
 }
+
+// Full-browser mode owns a separate frontend state. Never flush stale desktop
+// chat arrays back over the browser's commits. Reload on release instead.
+export async function endFullHandoff(force = false) {
+    const s = session;
+    if (!s) return;
+    s.closing = true;
+    s.force = force;
+    s.controller.abort();
+    cancelDebouncedChatSave();
+    cancelDebouncedMetadataSave();
+    try {
+        await Promise.allSettled([s.action]);
+        // Reload only after the host has finished all admitted writes.
+        session = null;
+    } finally {
+        s.images.clear();
+        if (force) session = null;
+    }
+}
+
+// Capture the already configured native provider plan before granting the browser.
+// Never send this object to the phone; it may contain endpoint auth and headers.
+export async function prepareFullProvider() {
+    const { main_api } = await import('../../script.js');
+    if (main_api !== 'openai' || online_status === 'no_connection') return null;
+    const { oai_settings, getChatCompletionModel, createGenerationParameters } = await import('../../scripts/openai.js');
+    const settings = structuredClone(oai_settings);
+    const model = getChatCompletionModel(settings);
+    if (!model) return null;
+    const { generate_data } = await createGenerationParameters(settings, model, 'normal', [], {allowToolCalls:false,toolData:null});
+    delete generate_data.messages;
+    delete generate_data.tools;
+    delete generate_data.tool_choice;
+    delete generate_data.n;
+    generate_data.stream=true;
+    generate_data.enable_web_search=false;
+    generate_data.request_images=false;
+    return generate_data;
+}
+
+export async function finishFullHandoff() { if (getCurrentChatId()) await reloadCurrentChat(); }

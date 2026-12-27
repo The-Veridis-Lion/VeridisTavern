@@ -7,6 +7,10 @@ fn registered_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
 {
     tauri::generate_handler![
         #[cfg(desktop)]
+        super::lan_web_commands::devices::lan_web_devices,
+        #[cfg(desktop)]
+        super::lan_web_commands::devices::lan_web_forget,
+        #[cfg(desktop)]
         super::lan_web_commands::lan_web_status,
         #[cfg(desktop)]
         super::lan_web_commands::lan_web_start,
@@ -15,11 +19,15 @@ fn registered_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
         #[cfg(desktop)]
         super::lan_web_commands::certificate::lan_web_prepare_certificate,
         #[cfg(desktop)]
+        super::lan_web_commands::certificate::lan_web_lookup_certificate,
+        #[cfg(desktop)]
         super::lan_web_commands::certificate::lan_web_export_certificate,
         #[cfg(desktop)]
         super::lan_web_commands::lan_web_decide,
         #[cfg(desktop)]
         super::lan_web_commands::lan_web_next,
+        #[cfg(desktop)]
+        super::lan_web_commands::lan_web_full_ready,
         #[cfg(desktop)]
         super::lan_web_commands::lan_web_complete,
         #[cfg(desktop)]
@@ -28,6 +36,8 @@ fn registered_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
         super::lan_web_commands::lan_web_revoke,
         #[cfg(desktop)]
         super::lan_web_commands::lan_web_released,
+        #[cfg(any(windows, target_os = "macos", target_os = "ios", target_os = "android"))]
+        super::window_layout_commands::app_icon,
         #[cfg(target_os = "ios")]
         super::window_layout_commands::ios_app_icon,
         super::window_layout_commands::get_window_snapshot,
@@ -76,8 +86,6 @@ fn registered_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
         super::chat_commands::list_chat_backups,
         super::chat_commands::open_chat_backup_download,
         super::byte_reader_commands::read_bytes,
-        super::chat_swipe_commands::open_cold_chat,
-        super::chat_swipe_commands::open_cold_swipe_record,
         super::chat_commands::restore_character_chat_backup,
         super::chat_commands::delete_chat_backup,
         super::chat_commands::clear_chat_cache,
@@ -258,6 +266,11 @@ fn registered_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
         super::extension_commands::get_extension_branches,
         super::extension_commands::switch_extension_branch,
         super::extension_commands::move_extension,
+        super::lan_sync_commands::continuity_status,
+        super::lan_sync_commands::continuity_select,
+        super::lan_sync_commands::continuity_enable,
+        super::lan_sync_commands::continuity_sync,
+        super::lan_sync_commands::continuity_activity,
         super::lan_sync_commands::lan_sync_get_status,
         super::lan_sync_commands::lan_sync_start_server,
         super::lan_sync_commands::lan_sync_stop_server,
@@ -265,8 +278,7 @@ fn registered_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
         super::lan_sync_commands::lan_sync_connect_address,
         super::lan_sync_commands::lan_sync_set_device_name,
         super::lan_sync_commands::lan_sync_pair_device,
-        super::lan_sync_commands::lan_sync_get_pairing_info,
-        super::lan_sync_commands::lan_sync_request_pairing,
+        super::lan_sync_commands::lan_sync_create_pairing_code,
         super::lan_sync_commands::lan_sync_review_pairing,
         super::lan_sync_commands::lan_sync_list_devices,
         super::lan_sync_commands::lan_sync_remove_device,

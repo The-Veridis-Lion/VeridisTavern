@@ -1,4 +1,4 @@
-# VeridisTavern 1.0.3
+# VeridisTavern 1.0.4
 
 VeridisTavern is an independent derivative of [TauriTavern](https://github.com/Darkatse/TauriTavern/tree/039a278448df37ac18f23d7015c06213bc6fcb36). It builds on [SillyTavern](https://github.com/SillyTavern/SillyTavern) and [Tauri](https://tauri.app/). All credit for the original work belongs to the respective authors.
 

@@ -33,21 +33,6 @@ export function createProjectionEntrypoints({
         return commitProjection({ ...options, indices, messages, nextStructure: structures.update(messages) });
     }
 
-    /** @param {{ messages?: any[]; plan: (structure: any) => { indices: number[] }; replaceMessageIds?: number[]; frontendSourceHandoffEvent?: string | null; materializeOptionsByMessageId?: Map<number, any> }} input */
-    function reconcilePlanned({ messages = getMessages(), plan, ...options }) {
-        assertHealthy();
-        reconcileDomResidency();
-        if (!Array.isArray(messages) || typeof plan !== 'function') {
-            throw new TypeError('ChatSurface planned reconcile requires messages and a plan function');
-        }
-        const nextStructure = structures.update(messages);
-        const intent = plan(nextStructure);
-        if (!intent || !Array.isArray(intent.indices)) {
-            throw new Error('ChatSurface projection plan must return indices');
-        }
-        return commitProjection({ ...options, indices: intent.indices, messages, nextStructure });
-    }
-
     /** @param {{ indices: number[]; replaceMessageIds?: number[]; frontendSourceHandoffEvent?: string | null; materializeOptionsByMessageId?: Map<number, any> }} input */
     function project({ indices, ...options }) {
         assertHealthy();
@@ -87,5 +72,5 @@ export function createProjectionEntrypoints({
         });
     }
 
-    return Object.freeze({ reconcile, reconcilePlanned, project, reconcileMounted });
+    return Object.freeze({ reconcile, project, reconcileMounted });
 }
