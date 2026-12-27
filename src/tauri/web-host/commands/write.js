@@ -1,13 +1,25 @@
 // @ts-check
 import { characterAvatarFileNameFromStem } from '../../main/services/characters/character-identity.js';
 import { readCharacter } from './read.js';
+import { commandErrorForStatus } from '../../../scripts/util/command-error-utils.js';
 
 /** @param {ReturnType<import('../backend.js').createBackend>} backend @returns {import('../install.js').CommandHandlers} */
 export function createWriteCommands(backend) {
     const { request } = backend;
+    /** @param {string} url @param {any} data @param {string} invalidMessage */
+    async function savePresentationSettings(url, data, invalidMessage) {
+        const response = await backend.send(url, JSON.stringify(data));
+        if (response.status >= 200 && response.status < 300) return;
+        const message = response.status === 409
+            ? 'The computer has a different version. Refresh before overwriting.'
+            : response.status === 400 ? invalidMessage : String(response.body);
+        throw commandErrorForStatus(response.status, message);
+    }
     return {
-        save_theme: async ({ dto }) => { await request('/api/themes/save', JSON.stringify(dto)); },
-        save_quick_reply_set: async ({ payload }) => { await request('/api/quick-replies/save', JSON.stringify(payload)); },
+        save_theme: ({ dto }) => savePresentationSettings('/api/themes/save', dto,
+            'This theme contains unsupported settings. Save it on the computer.'),
+        save_quick_reply_set: ({ payload }) => savePresentationSettings('/api/quick-replies/save', payload,
+            'The phone can only save plain-text Quick Replies without shortcuts or automatic triggers.'),
         update_character_card_data: async ({ name, dto }) => {
             if (dto.avatar_path != null || dto.crop != null) throw { Unsupported: 'Web Host does not edit character avatars' };
             const card = JSON.parse(dto.card_json);

@@ -41,6 +41,11 @@ export function createCharacterCreateService({ safeInvoke, materializeUploadFile
         const dto = formDataToCreateCharacterDto(formData);
         const crop = parseCropParam(requestUrl);
         const file = formData.get('avatar');
+        const saveInLan = Reflect.get(globalThis, '__VT_LAN_BROWSER_SAVE_CHARACTER__');
+        if (saveInLan) {
+            const result = await saveInLan(dto, file instanceof Blob && file.size ? file : null, crop);
+            return createOutcomeFromCommandResult(result);
+        }
 
         if (file instanceof Blob && file.size > 0) {
             const preferredName = file instanceof File ? file.name : '';
@@ -81,6 +86,10 @@ export function createCharacterCreateService({ safeInvoke, materializeUploadFile
     /** @param {Record<string, any>} payload */
     async function createCharacterFromPayload(payload) {
         const dto = payloadToCreateCharacterDto(payload);
+        const saveInLan = Reflect.get(globalThis, '__VT_LAN_BROWSER_SAVE_CHARACTER__');
+        if (saveInLan) {
+            return createOutcomeFromCommandResult(await saveInLan(dto));
+        }
         const character = await safeInvoke('create_character', { dto });
         return createOutcome(character);
     }

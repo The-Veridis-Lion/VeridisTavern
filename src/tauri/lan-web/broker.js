@@ -38,16 +38,17 @@ async function returnToDesktop(grant, force) {
             }
         }
         // Keep the mutation permit until all admitted writes have left the host.
+        let libraryChanged;
         for (let n = 0; ; n++) {
             try {
-                await invoke('lan_web_released', { writer: grant.writer });
+                libraryChanged = await invoke('lan_web_released', { writer: grant.writer });
                 break;
             } catch (error) {
                 if (n >= 99 || error !== 'Wait for disk operation') throw error;
                 await wait(100);
             }
         }
-        try { if (grant.fullFrontend) await grant.desktop.finishFullHandoff(); }
+        try { if (grant.fullFrontend) await grant.desktop.finishFullHandoff(libraryChanged); }
         catch(error) { notice = 'Could not reload the last browser chat. Reopen it on the computer.'; }
         finally { setChatWriter(null); active = null; }
     })();
@@ -120,7 +121,13 @@ export async function approvePhone(ip, code) {
     const grant = { writer: status.writer, desktop, fullFrontend: !!status.full_frontend };
     active = grant;
     if (grant.fullFrontend) {
-        try { await invoke('lan_web_full_ready', {writer:grant.writer, plan: await grant.desktop.prepareFullProvider()}); }
+        try {
+            await invoke('lan_web_full_ready', {
+                writer: grant.writer,
+                plan: await grant.desktop.prepareFullProvider(),
+                themeCss: grant.desktop.activeThemeCss(),
+            });
+        }
         catch(error) { await revoke('lan_web_revoke'); throw error; }
     }
     void pump(grant).catch(async () => {

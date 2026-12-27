@@ -332,11 +332,8 @@ export function createSyncController({
         await withBusy('show-pairing-code', async () => {
             clearTimeout(codeExpiry);
             setState({ pairingCode: null });
-            if (!state.status?.running) {
-                await client.startLanServer();
-                await refresh();
-            }
             const pairingCode = await client.createPairingCode();
+            if (!state.status?.running) await refresh();
             if (disposed) return;
             setState({ pairingCode });
             // Expiry only clears the displayed code. Issuance is always explicit.

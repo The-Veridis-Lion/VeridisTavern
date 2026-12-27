@@ -70,7 +70,7 @@ pub(super) fn asset(
         } else {
             asset.mime_type
         },
-        headers: asset_headers(&path, &nonce),
+        headers: asset_headers(&path, &nonce, weak),
         body,
     })
 }
@@ -80,19 +80,90 @@ pub(super) fn asset(
 const HELPER_FRAME: &str = "tauri/web-host/extension-frame.html";
 const HELPER_FRAME_CSP: &str = concat!(
     "default-src 'none'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'none'; ",
-    "script-src 'self' blob: 'unsafe-inline' 'unsafe-eval' https://testingcf.jsdelivr.net/npm/ https://testingcf.jsdelivr.net/gh/ https://cdn.jsdelivr.net/npm/ https://cdn.jsdelivr.net/gh/; ",
-    "connect-src 'self' https://testingcf.jsdelivr.net/gh/ https://testingcf.jsdelivr.net/npm/ https://cdn.jsdelivr.net/gh/ https://cdn.jsdelivr.net/npm/; ",
+    "script-src 'self' blob: 'unsafe-inline' 'unsafe-eval' https://testingcf.jsdelivr.net/npm/ https://testingcf.jsdelivr.net/gh/ https://cdn.jsdelivr.net/npm/ https://cdn.jsdelivr.net/gh/ https://gcore.jsdelivr.net/gh/; ",
+    "connect-src 'self' https://testingcf.jsdelivr.net/gh/ https://testingcf.jsdelivr.net/npm/ https://cdn.jsdelivr.net/gh/ https://cdn.jsdelivr.net/npm/ https://gcore.jsdelivr.net/gh/; ",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://fastly.jsdelivr.net/npm/ https://testingcf.jsdelivr.net https://cdn.jsdelivr.net; ",
     "img-src 'self' blob: data: https://files.catbox.moe https://i.postimg.cc https://testingcf.jsdelivr.net https://cdn.jsdelivr.net; ",
     "font-src 'self' data: https://fonts.gstatic.com https://fastly.jsdelivr.net/npm/ https://testingcf.jsdelivr.net https://cdn.jsdelivr.net; ",
     "worker-src 'self' blob:; media-src 'self' blob:; frame-src 'self' blob:"
 );
 
-pub(super) fn asset_headers(path: &str, nonce: &str) -> Vec<(String, String)> {
+// A theme can hide the built-in glyphs in favour of background images. Derive
+// passive resource origins from the desktop theme at handoff, never chat HTML.
+pub(super) fn theme_policy(css: &str) -> String {
+    use std::collections::BTreeSet;
+    let mut images = BTreeSet::new();
+    let mut imports = BTreeSet::new();
+    let mut fonts = BTreeSet::new();
+    for (i, _) in css.match_indices("https://") {
+        let prefix = css[..i].trim_end_matches(['\'', '"']).trim_end();
+        let import = prefix
+            .strip_suffix("url(")
+            .unwrap_or(prefix)
+            .trim_end()
+            .ends_with("@import");
+        if !import && !prefix.ends_with("url(") {
+            continue;
+        }
+        let s = css[i..]
+            .split(['"', '\'', ')', ' ', '\n', '\r'])
+            .next()
+            .unwrap_or("");
+        let Ok(url) = url::Url::parse(s) else {
+            continue;
+        };
+        let Some(host) = url.domain() else { continue };
+        if !host.contains('.')
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || !host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+        {
+            continue;
+        }
+        let origin = url.origin().ascii_serialization();
+        if import {
+            imports.insert(origin.clone());
+            fonts.insert(origin);
+        } else if url.path().ends_with(".woff2")
+            || url.path().ends_with(".woff")
+            || url.path().ends_with(".ttf")
+        {
+            fonts.insert(origin);
+        } else {
+            images.insert(origin);
+        }
+    }
+    let mut policy = FULL_CSP.to_owned();
+    for (kind, origins) in [
+        ("img-src", images),
+        ("style-src", imports),
+        ("font-src", fonts),
+    ] {
+        if !origins.is_empty() {
+            let list = origins.into_iter().take(24).collect::<Vec<_>>().join(" ");
+            policy = policy.replace(&format!("{kind} 'self'"), &format!("{kind} 'self' {list}"));
+        }
+    }
+    policy
+}
+
+pub(super) fn asset_headers(path: &str, nonce: &str, weak: &Weak<LanWeb>) -> Vec<(String, String)> {
     let mut headers: Vec<(String, String)> =
         vec![("Content-Security-Policy".into(), FULL_CSP.into())];
     if path == "index.html" {
-        headers[0].1 = FULL_CSP.replace(
+        let policy = weak
+            .upgrade()
+            .and_then(|host| {
+                host.lock()
+                    .lease
+                    .as_ref()
+                    .map(|lease| lease.browser_theme_policy.clone())
+            })
+            .filter(|policy| !policy.is_empty())
+            .unwrap_or_else(|| FULL_CSP.to_owned());
+        headers[0].1 = policy.replace(
             "script-src 'self'",
             &format!("script-src 'self' blob: 'nonce-{nonce}'"),
         );
@@ -406,10 +477,7 @@ pub(crate) async fn capability_with_state(
     let Some(host) = weak.upgrade() else {
         return failure(503);
     };
-    let Some(parsed) = CapabilityRequest::parse(&request.body) else {
-        return failure(400);
-    };
-    let (writer, provider_profile, stream, browser_extensions, browser_commit) = {
+    let admitted = {
         let mut session = host.lock();
         let now = Instant::now();
         session.expire(now);
@@ -436,7 +504,21 @@ pub(crate) async fn capability_with_state(
         else {
             return failure(403);
         };
-        lease.seen = now;
+        lease.writer
+    };
+    let Some(parsed) = CapabilityRequest::parse(&request.body) else {
+        return failure(400);
+    };
+    let (writer, provider_profile, stream, browser_extensions, browser_commit) = {
+        let mut session = host.lock();
+        let Some(lease) = session
+            .lease
+            .as_mut()
+            .filter(|l| l.writer == admitted && l.releasing.is_none())
+        else {
+            return failure(403);
+        };
+        lease.seen = Instant::now();
         if parsed.capability.mutates() {
             if lease.full_mutating
                 || lease.used.len() >= 4096
@@ -457,13 +539,34 @@ pub(crate) async fn capability_with_state(
         )
     };
     let mutation = parsed.capability.mutates();
+    let mut library_changed = matches!(
+        &parsed.capability,
+        Capability::CharacterCreate(_)
+            | Capability::CharacterEdit(_)
+            | Capability::ThemeWrite(_)
+            | Capability::QuickReplyWrite(_)
+            | Capability::PersonaAvatarUpload(_)
+            | Capability::CompletionPresetSave(_)
+    ) || (matches!(&parsed.capability, Capability::WriteFinish(_))
+        && browser_commit
+            .as_ref()
+            .is_some_and(|c| matches!(c.kind, super::session::CommitKind::World)));
     let _mutation_guard = mutation.then(|| FullMutationGuard {
         host: host.clone(),
         writer,
     });
     let _write_guard = if matches!(
         &parsed.capability,
-        Capability::ChatSelect(_)
+        Capability::CharacterCreate(_)
+            | Capability::SettingsPatch(_)
+            | Capability::ThemeWrite(_)
+            | Capability::QuickReplyWrite(_)
+            | Capability::CompletionPresetSave(_)
+            | Capability::CharacterEdit(_)
+            | Capability::PersonaAvatarUpload(_)
+            | Capability::UserFileUpload(_)
+            | Capability::UserFileDelete(_)
+            | Capability::ChatSelect(_)
             | Capability::ChatWriteBegin(_)
             | Capability::WorldWriteBegin(_)
             | Capability::WriteChunk(_)
@@ -503,11 +606,37 @@ pub(crate) async fn capability_with_state(
             .any(|c| c.file_name == file || c.file_name.strip_suffix(".jsonl") == Some(&file))
             .then_some(name)
     };
+    // Opening a new card uses the initial chat name supplied by the native card.
+    // Existing chats and other missing names keep the normal authorization path.
+    let first_chat = |avatar: String, file: String| async move {
+        use tt_application::dto::character_dto::GetCharacterChatsDto;
+        use tt_domain::models::chat::normalize_chat_file_stem;
+        let name = resolve_character(avatar).await?;
+        let card = services.character_service.get_character(&name).await.ok()?;
+        let initial_name = normalize_chat_file_stem(&card.chat)?;
+        if file != card.chat
+            && file != initial_name
+            && file.strip_suffix(".jsonl") != Some(initial_name.as_str())
+        {
+            return None;
+        }
+        services
+            .character_service
+            .get_character_chats(GetCharacterChatsDto {
+                name: name.clone(),
+                simple: true,
+            })
+            .await
+            .ok()?
+            .is_empty()
+            .then_some(name)
+    };
     let compress = matches!(
         &parsed.capability,
         Capability::CharacterRead(_)
             | Capability::CharacterList(_)
             | Capability::WorldRead(_)
+            | Capability::WorldList(_)
             | Capability::ChatRead(_)
             | Capability::ChatList(_)
             | Capability::ChatSearch(_)
@@ -515,8 +644,33 @@ pub(crate) async fn capability_with_state(
             | Capability::RecentChats(_)
             | Capability::RecentGroupChats(_)
             | Capability::GroupList(_)
+            | Capability::SettingsRead(_)
+            | Capability::CompletionPresetRead(_)
     );
     let value: Option<Value> = match parsed.capability {
+        Capability::UserFileRead(v) => super::browser_files::read(app_state, &v.name).await,
+        Capability::UserFileUpload(v) if browser_commit.is_none() => {
+            let result = super::browser_files::upload(app_state, &v.name, &v.data).await;
+            if result.is_some() {
+                if let Some(lease) = host.lock().lease.as_mut().filter(|l| l.writer == writer) {
+                    lease.uploaded_files.insert(v.name);
+                }
+            }
+            result
+        }
+        Capability::UserFileDelete(v) if browser_commit.is_none() => {
+            let allowed = host.lock().lease.as_ref().is_some_and(|l|
+                l.writer == writer && l.uploaded_files.contains(&v.name));
+            if !allowed { return failure(403); }
+            let result = super::browser_files::delete(app_state, &v.name).await;
+            if result.is_some() {
+                if let Some(lease) = host.lock().lease.as_mut().filter(|l| l.writer == writer) {
+                    lease.uploaded_files.remove(&v.name);
+                }
+            }
+            result
+        }
+        Capability::UserFileUpload(_) | Capability::UserFileDelete(_) => None,
         Capability::Version(_) => {
             super::super::bridge::get_client_version()
                 .ok()
@@ -543,6 +697,21 @@ pub(crate) async fn capability_with_state(
                 None
             }
         }
+        Capability::CharacterCreate(v) if browser_commit.is_none() => {
+            match save_browser_character(&services.character_service, None, v).await {
+                Ok(result) => Some(result),
+                Err(response) => return response,
+            }
+        }
+        Capability::CharacterEdit(mut v) if browser_commit.is_none() => {
+            let Some(avatar) = v.avatar_url.take() else { return failure(400); };
+            let Some(name) = resolve_character(avatar).await else { return failure(403); };
+            match save_browser_character(&services.character_service, Some(&name), v).await {
+                Ok(result) => Some(result),
+                Err(response) => return response,
+            }
+        }
+        Capability::CharacterCreate(_) | Capability::CharacterEdit(_) => None,
         Capability::ChatSearch(v) => {
             let filter = v.character_filter.as_deref();
             match v.query {
@@ -628,7 +797,7 @@ pub(crate) async fn capability_with_state(
             }
         }
         Capability::ChatRead(v) => {
-            if let Some(name) = listed_chat(v.avatar_url, v.file_name.clone()).await {
+            if let Some(name) = listed_chat(v.avatar_url.clone(), v.file_name.clone()).await {
                 services
                     .chat_service
                     .get_chat_payload(&name, &v.file_name)
@@ -636,7 +805,7 @@ pub(crate) async fn capability_with_state(
                     .ok()
                     .and_then(|v| serde_json::to_value(v).ok())
             } else {
-                None
+                first_chat(v.avatar_url, v.file_name).await.map(|_| json!({}))
             }
         }
         Capability::ChatSelect(v) => {
@@ -683,21 +852,19 @@ pub(crate) async fn capability_with_state(
             use tt_ports::repositories::chat_commit_repository::ChatCommitOperation;
             if browser_commit.is_some() {
                 None
-            } else if let Some(name) = listed_chat(v.avatar_url, v.file_name.clone()).await {
-                let current = services
-                    .chat_service
-                    .get_chat_payload(&name, &v.file_name)
-                    .await
-                    .ok();
-                if current
-                    .as_ref()
-                    .and_then(|c| c.first())
-                    .and_then(|h| h.pointer("/chat_metadata/integrity"))
-                    .and_then(Value::as_str)
-                    .is_none_or(|i| i != v.integrity)
-                {
-                    None
-                } else if let Ok(commit) = services
+            } else {
+                let name = if let Some(name) = listed_chat(v.avatar_url.clone(), v.file_name.clone()).await {
+                    let current = services.chat_service.get_chat_payload(&name, &v.file_name).await.ok();
+                    let integrity = current.as_ref()
+                        .and_then(|records| records.first())
+                        .and_then(|header| header.pointer("/chat_metadata/integrity"))
+                        .and_then(Value::as_str);
+                    (integrity == Some(v.integrity.as_str())).then_some(name)
+                } else {
+                    first_chat(v.avatar_url, v.file_name.clone()).await
+                };
+                if let Some(name) = name
+                    && let Ok(commit) = services
                     .chat_commit_service
                     .begin(
                         ChatHistoryLocator::Character {
@@ -721,8 +888,6 @@ pub(crate) async fn capability_with_state(
                 } else {
                     None
                 }
-            } else {
-                None
             }
         }
         Capability::WriteChunk(v) => {
@@ -843,18 +1008,25 @@ pub(crate) async fn capability_with_state(
             .await
             .ok()
             .and_then(|v| serde_json::to_value(v).ok()),
-        // No values, secret IDs, labels or native allow_keys_exposure response.
-        Capability::ProviderPresence(_) => {
-            // Availability only; synthetic IDs, masks and labels. Actual value
-            // is never read/serialized, and native selected secret ID stays in the plan.
-            services.secret_service.read_secret_state().await.ok().map(|state|{
-                Value::Object(state.states.into_iter().filter_map(|(key,entries)|{
-                    if entries.is_some_and(|v|!v.is_empty()){
-                        Some((key,json!([{"id":"browser-provider","value":"••••","label":"Managed on computer","active":true}])))
-                    }else{None}
-                }).collect())
-            })
+        Capability::PersonaList(_) => services
+            .avatar_service
+            .get_personas()
+            .await
+            .ok()
+            .and_then(|v| serde_json::to_value(v).ok()),
+        Capability::PersonaAvatarUpload(v) if browser_commit.is_none() => {
+            match upload_browser_persona_avatar(&services.avatar_service, v).await {
+                Ok(value) => Some(value),
+                Err(error) => return error,
+            }
         }
+        Capability::PersonaAvatarUpload(_) => return failure(409),
+        // Only get presence from the credential service. Full web never receives a native key ID or value.
+        Capability::ProviderPresence(_) => services.secret_service.configured_secret_kinds().await.ok().map(|keys| {
+            Value::Object(keys.into_iter().map(|key| {
+                (key, json!([{ "id": "browser-provider", "value": "••••", "label": "", "active": true }]))
+            }).collect())
+        }),
         Capability::PreviewCreate(v) => {
             let now = Instant::now();
             let mut s = host.lock();
@@ -924,10 +1096,29 @@ pub(crate) async fn capability_with_state(
             } else if let Some((_, plan)) =
                 provider_profile.filter(|(id, _)| id.to_string() == v.profile)
             {
-                let mut payload = plan.as_object().cloned().unwrap_or_default();
-                payload.insert("messages".into(), Value::Array(v.messages));
-                payload.insert("stream".into(), Value::Bool(true));
+                let Some(payload) = v.into_provider_payload(&plan) else {
+                    return failure(403);
+                };
+                let streaming = payload
+                    .get("stream")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                let dto =
+                    tt_application::dto::chat_completion_dto::ChatCompletionGenerateRequestDto {
+                        payload,
+                    };
                 let id = Uuid::new_v4();
+                let request_id = id.to_string();
+                // Register before publishing the owner slot so revoke can cancel either mode.
+                let request = if streaming {
+                    None
+                } else {
+                    let Ok(request) = services.generation_runtime.register_request(&request_id)
+                    else {
+                        return failure(503);
+                    };
+                    Some(request)
+                };
                 // Record ownership before starting. A revoke will close the stream.
                 {
                     let mut session = host.lock();
@@ -940,20 +1131,36 @@ pub(crate) async fn capability_with_state(
                     };
                     lease.browser_stream = Some(id);
                 }
-                let start=services.chat_completion_service.start_stream(id.to_string(),tt_application::dto::chat_completion_dto::ChatCompletionGenerateRequestDto{payload}).await;
+                if request.is_some() {
+                    // The slot prevents a second generation. Release the mutation gate while
+                    // waiting for the model so taking control back can cancel the request.
+                    drop(_mutation_guard);
+                }
+                let result = match request {
+                    Some(request) => services
+                        .chat_completion_service
+                        .generate_request(request, dto)
+                        .await
+                        .ok(),
+                    None => services
+                        .chat_completion_service
+                        .start_stream(request_id.clone(), dto)
+                        .await
+                        .ok()
+                        .map(|_| json!({"stream":id})),
+                };
                 let alive = {
                     let session = host.lock();
                     session.lease.as_ref().is_some_and(|l| {
                         l.writer == writer && l.releasing.is_none() && l.browser_stream == Some(id)
                     })
                 };
-                if start.is_ok() && alive {
-                    Some(json!({"stream":id}))
+                if streaming && result.is_some() && alive {
+                    result
                 } else {
-                    services
-                        .generation_runtime
-                        .close_stream(&id.to_string())
-                        .await;
+                    if streaming {
+                        services.generation_runtime.close_stream(&request_id).await;
+                    }
                     let mut session = host.lock();
                     if let Some(lease) = session
                         .lease
@@ -962,7 +1169,7 @@ pub(crate) async fn capability_with_state(
                     {
                         lease.browser_stream = None;
                     }
-                    None
+                    result.filter(|_| alive)
                 }
             } else {
                 None
@@ -1053,6 +1260,10 @@ pub(crate) async fn capability_with_state(
                     Value::Array(installed.collect())
                 })
         }
+        Capability::WorldList(_) => services.world_info_service.list_world_info().await.ok()
+            .and_then(|v| serde_json::from_slice::<Value>(&v.bytes).ok()),
+        Capability::WorldName(v) => services.world_info_service
+            .normalize_world_info_name(&v.name, v.import_filename).ok().map(|name| json!({ "name": name })),
         Capability::WorldRead(v) => {
             let list = services
                 .world_info_service
@@ -1073,6 +1284,78 @@ pub(crate) async fn capability_with_state(
             } else {
                 None
             }
+        }
+        Capability::CompletionPresetRead(v) => services
+            .preset_service
+            .get_preset(&v.name, &tt_domain::models::preset::PresetType::OpenAI)
+            .await
+            .ok()
+            .flatten()
+            .map(|preset| tt_adapter_http::lan_web::capability::browser_preset(&preset.data)),
+        Capability::CompletionPresetSave(v) => {
+            match save_browser_completion_preset(&services.preset_service, v).await {
+                Ok(value) => Some(value),
+                Err(response) => return response,
+            }
+        }
+        Capability::SettingsPatch(edit) => {
+            if browser_commit.is_some() { return failure(409); }
+            let preset = if let Some(name) = edit.selected_preset() {
+                let Ok(Some(preset)) = services.preset_service
+                    .get_preset(name, &tt_domain::models::preset::PresetType::OpenAI).await
+                else { return failure(404); };
+                Some(preset.data)
+            } else { None };
+            let Ok(changed) = services.settings_service
+                .update_user_settings(move |target| edit.apply(target, preset)).await
+            else { return failure(409); };
+            library_changed = changed;
+            Some(json!({"result":"ok"}))
+        }
+        Capability::ThemeWrite(edit) => {
+            use tt_adapter_http::lan_web::capability::browser_theme;
+
+            let name = edit.data["name"].as_str().expect("validated theme name");
+            let mut stored = match services.theme_service.get_theme(name).await {
+                Ok(stored) => stored,
+                Err(_) => return failure(500),
+            };
+            if stored.as_ref().map(browser_theme) != edit.expected {
+                return failure(409);
+            }
+            let theme = stored.get_or_insert_with(|| json!({}));
+            theme
+                .as_object_mut()
+                .expect("validated theme shape")
+                .extend(edit.data.as_object().expect("validated theme data").clone());
+            if services
+                .theme_service
+                .save_theme(name, theme.clone())
+                .await
+                .is_err()
+            {
+                return failure(500);
+            }
+            Some(json!({ "ok": true, "theme": browser_theme(theme) }))
+        }
+        Capability::QuickReplyWrite(edit) => {
+            let name = edit.data["name"].as_str().expect("validated Quick Reply name");
+            let stored = match services.quick_reply_service.get_quick_reply_set(name).await {
+                Ok(stored) => stored,
+                Err(_) => return failure(500),
+            };
+            if stored != edit.expected {
+                return failure(409);
+            }
+            if services
+                .quick_reply_service
+                .save_quick_reply_set(edit.data)
+                .await
+                .is_err()
+            {
+                return failure(500);
+            }
+            Some(json!({ "ok": true }))
         }
         // Native user settings can contain API credentials and plugin secrets.
         Capability::SettingsRead(_) => {
@@ -1095,6 +1378,11 @@ pub(crate) async fn capability_with_state(
     {
         let mut session = host.lock();
         session.expire(Instant::now());
+        if library_changed && value.is_some() {
+            if let Some(lease) = session.lease.as_mut().filter(|l| l.writer == writer) {
+                lease.library_changed = true;
+            }
+        }
         if session.instance != instance
             || !session
                 .lease
@@ -1118,6 +1406,141 @@ pub(crate) async fn capability_with_state(
         headers,
         body: value.to_string().into_bytes(),
     }
+}
+
+async fn save_browser_completion_preset(
+    service: &tt_application::services::preset_service::PresetService,
+    request: tt_adapter_http::lan_web::capability::CompletionPresetSave,
+) -> Result<serde_json::Value, WebResponse> {
+    use tt_domain::models::preset::PresetType;
+
+    // Let the same repository resolve canonical filenames and old aliases.
+    if request.source.as_deref() != Some(request.name.as_str())
+        && service
+            .preset_exists(&request.name, &PresetType::OpenAI)
+            .await
+            .map_err(|_| failure(400))?
+    {
+        return Err(failure(409));
+    }
+    let mut data = match request.source.as_deref() {
+        Some(name) => {
+            service
+                .get_preset(name, &PresetType::OpenAI)
+                .await
+                .map_err(|_| failure(409))?
+                .ok_or_else(|| failure(404))?
+                .data
+        }
+        None => serde_json::json!({}),
+    };
+    request.apply_to(&mut data).ok_or_else(|| failure(400))?;
+    let preset = service
+        .create_preset(request.name, "openai", data)
+        .map_err(|_| failure(400))?;
+    service
+        .save_preset(&preset)
+        .await
+        .map_err(|_| failure(500))?;
+    Ok(serde_json::json!({ "name": preset.name }))
+}
+
+async fn save_browser_character(
+    service: &tt_application::services::character_service::CharacterService,
+    name: Option<&str>,
+    request: tt_adapter_http::lan_web::capability::CharacterSave,
+) -> Result<serde_json::Value, WebResponse> {
+    use tt_application::dto::character_dto::CreateWithAvatarDto;
+
+    if let Some(name) = name
+        && request.extensions_only()
+    {
+        let character = serde_json::from_value(request.character).map_err(|_| failure(400))?;
+        service
+            .update_character(name, character)
+            .await
+            .map_err(|_| failure(400))?;
+        return Ok(serde_json::json!({ "ok": true }));
+    }
+    let staged = stage_browser_avatar(request.avatar).await?;
+    let crop = browser_avatar_crop(request.crop);
+    let avatar_path = staged.as_ref().map(|file| file.path());
+    let save_error = |error: tt_application::errors::ApplicationError| {
+        tracing::warn!(%error, "Browser character save failed");
+        failure(400)
+    };
+    if let Some(name) = name {
+        let character = serde_json::from_value(request.character).map_err(|_| failure(400))?;
+        service
+            .update_character_fields(name, character, avatar_path, crop.map(Into::into), true)
+            .await
+            .map_err(save_error)?;
+        Ok(serde_json::json!({ "ok": true }))
+    } else {
+        let character = serde_json::from_value(request.character).map_err(|_| failure(400))?;
+        let outcome = service
+            .create_with_avatar(CreateWithAvatarDto {
+                character,
+                avatar_path: avatar_path.map(|path| path.to_string_lossy().into_owned()),
+                crop,
+            })
+            .await
+            .map_err(save_error)?;
+        serde_json::to_value(outcome).map_err(|_| failure(500))
+    }
+}
+
+async fn upload_browser_persona_avatar(
+    service: &tt_application::services::avatar_service::AvatarService,
+    request: tt_adapter_http::lan_web::capability::PersonaAvatarUpload,
+) -> Result<serde_json::Value, WebResponse> {
+    let file = stage_browser_avatar(Some(request.avatar))
+        .await?
+        .ok_or_else(|| failure(400))?;
+    let avatar = service
+        .upload_avatar(
+            file.path(),
+            request.overwrite_name,
+            browser_avatar_crop(request.crop),
+        )
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "Browser persona avatar upload failed");
+            failure(400)
+        })?;
+    serde_json::to_value(avatar).map_err(|_| failure(500))
+}
+
+async fn stage_browser_avatar(
+    avatar: Option<String>,
+) -> Result<Option<tempfile::NamedTempFile>, WebResponse> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use tt_adapter_http::lan_web::capability::MAX_CREATE_AVATAR_BYTES;
+    let Some(avatar) = avatar else {
+        return Ok(None);
+    };
+    let bytes = STANDARD.decode(avatar).map_err(|_| failure(400))?;
+    if bytes.is_empty() || bytes.len() > MAX_CREATE_AVATAR_BYTES {
+        return Err(failure(400));
+    }
+    let file = tempfile::NamedTempFile::new().map_err(|_| failure(500))?;
+    tokio::fs::write(file.path(), bytes)
+        .await
+        .map_err(|_| failure(500))?;
+    Ok(Some(file))
+}
+
+fn browser_avatar_crop(
+    crop: Option<tt_adapter_http::lan_web::capability::CharacterAvatarCrop>,
+) -> Option<tt_application::dto::avatar_image_dto::ImageCropDto> {
+    use tt_application::dto::avatar_image_dto::ImageCropDto;
+    crop.map(|crop| ImageCropDto {
+        x: crop.x,
+        y: crop.y,
+        width: crop.width,
+        height: crop.height,
+        want_resize: crop.want_resize,
+    })
 }
 
 struct FullMutationGuard {

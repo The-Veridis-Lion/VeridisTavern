@@ -12,6 +12,10 @@ pub struct ThemeService {
 }
 
 impl ThemeService {
+    pub async fn get_theme(&self, name: &str) -> Result<Option<Value>, ApplicationError> {
+        Ok(self.theme_repository.get_theme(name).await?)
+    }
+
     /// Create a new ThemeService
     pub fn new(theme_repository: Arc<dyn ThemeRepository>) -> Self {
         Self { theme_repository }

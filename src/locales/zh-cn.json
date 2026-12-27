@@ -4807,6 +4807,7 @@
     "Server private key": "服务器私钥",
     "Trusted root certificate": "受信任的根证书",
     "Stop web access": "关闭网页访问",
+    "Cancel automatic restart": "取消下次自动开启",
     "Check web access": "检查网页访问状态",
     "Review connection requests": "查看连接请求",
     "Phone IP": "手机 IP",

@@ -296,6 +296,7 @@ function getActiveSecretLabel(key) {
  * @returns {Promise<boolean|null>} A boolean value, or null if the request fails.
  */
 export async function canViewSecrets() {
+    if (Reflect.get(globalThis, '__VT_LAN_BROWSER__')) return false;
     try {
         const response = await fetch('/api/secrets/settings', {
             method: 'POST',
@@ -399,6 +400,9 @@ export async function readSecretState() {
 
 /** The secrets API shares one request/error boundary; each UI or script entry owns notification. */
 async function requestSecret(action, body, message) {
+    if (Reflect.get(globalThis, '__VT_LAN_BROWSER__') && action !== 'read') {
+        throw new Error(t`Open Manage API keys from the connection panel.`);
+    }
     try {
         const response = await fetch(`/api/secrets/${action}`, {
             method: 'POST',
@@ -1096,17 +1100,33 @@ function registerSecretSlashCommands() {
 }
 
 export async function initSecrets() {
+    const inputs = Object.values(INPUT_MAP).join(',');
+    const lan = Reflect.get(globalThis, '__VT_LAN_BROWSER__');
     $(Object.values(INPUT_MAP).concat('input[type="password"], .masked-secret').join(',')).attr('data-tt-sensitive', '');
+    if (lan) {
+        $(inputs).val('').prop('readOnly', true);
+        $('#viewSecrets, .openrouter_authorize').hide();
+    }
     $('#viewSecrets').on('click', viewSecrets);
-    $(document).on('click', '.manage-api-keys', async function () {
+    $(document).on('click', '.manage-api-keys', async function (event) {
         const key = $(this).data('key');
         if (!key || !Object.values(SECRET_KEYS).includes(key)) {
             console.error('Invalid key for manage-api-keys:', key);
             return;
         }
+        if (lan) {
+            if (!event.originalEvent?.isTrusted) return;
+            if (location.protocol !== 'https:' || !key.startsWith('api_key_')) {
+                toastr.info(t`Use the computer to manage this key, or open the complete page over HTTPS.`);
+                return;
+            }
+            window.open('/key-manager#' + encodeURIComponent(key), '_blank', 'noopener,noreferrer');
+            window.addEventListener('focus', () => void readSecretState().catch(() => {}), { once: true });
+            return;
+        }
         await openKeyManagerDialog(key);
     });
-    $(document).on('input', Object.values(INPUT_MAP).join(','), async function () {
+    $(document).on('input', inputs, async function () {
         const id = $(this).attr('id');
         const value = $(this).val();
 

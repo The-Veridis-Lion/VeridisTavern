@@ -10,6 +10,10 @@ pub struct QuickReplyService {
 }
 
 impl QuickReplyService {
+    pub async fn get_quick_reply_set(&self, name: &str) -> Result<Option<Value>, ApplicationError> {
+        Ok(self.quick_reply_repository.get_quick_reply_set(name).await?)
+    }
+
     pub fn new(quick_reply_repository: Arc<dyn QuickReplyRepository>) -> Self {
         Self {
             quick_reply_repository,

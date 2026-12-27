@@ -158,7 +158,6 @@ pub async fn lan_sync_create_pairing_code(
     app_state
         .services
         .lan
-        .sync
         .create_pairing_code()
         .await
         .map(|(code, expires_at_ms)| LanSyncPairingCodeDto {

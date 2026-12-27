@@ -343,6 +343,45 @@ impl SettingsService {
         Ok(())
     }
 
+    /// Apply a partial editor's changes to the latest complete store. Keep hidden
+    /// settings intact and use the same revision and persona commit as the main UI.
+    pub async fn update_user_settings(
+        &self,
+        edit: impl FnOnce(&mut Value) -> Option<()>,
+    ) -> Result<bool, ApplicationError> {
+        let StoredUserSettings {
+            mut settings,
+            revision,
+        } = self.settings_repository.load_user_settings().await?;
+        let before = settings.data.clone();
+        edit(&mut settings.data)
+            .ok_or_else(|| ApplicationError::InternalError("Invalid settings edit".into()))?;
+        if settings.data == before {
+            return Ok(false);
+        }
+        let bytes = serde_json::to_vec(&settings.data)
+            .map_err(|e| ApplicationError::InternalError(e.to_string()))?;
+        let commit = self.begin_commit(Some(revision)).await?;
+        let id = &commit.session_id;
+        let result = async {
+            let mut offset = 0;
+            for chunk in bytes.chunks(commit.max_frame_bytes as usize) {
+                offset = self.append_commit(id, offset, chunk).await?;
+            }
+            self.finish_commit(id, offset).await
+        }
+        .await;
+        if result.is_err() {
+            let _ = self.abort_commit(id).await;
+        }
+        if !result?.persona_errors.is_empty() {
+            return Err(ApplicationError::InternalError(
+                "Persona save failed".into(),
+            ));
+        }
+        Ok(true)
+    }
+
     pub async fn begin_commit(
         &self,
         expected: Option<UserSettingsRevisionDto>,

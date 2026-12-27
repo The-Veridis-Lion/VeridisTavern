@@ -415,6 +415,7 @@ class PromptManager {
     #visibilityObserver = null;
     /** The markup each rendered part was built from; a part is rebuilt only when its markup changes. */
     #renderedMarkup = new WeakMap();
+    #renderedRowOrder = null;
     /** Last accepted role, restored when a category change is cancelled. */
     #editorRole = null;
     #editingMarker = false;
@@ -1009,7 +1010,13 @@ class PromptManager {
         try {
             await this.renderPromptManager(generation);
             if (generation !== this.#renderGeneration) return;
+            const header = this.listElement.firstElementChild;
             await this.renderPromptManagerListItems();
+            // A plugin can replace the whole list, including the header, during
+            // preview rendering. Rebind sortable and grouping on the finished DOM.
+            if (generation === this.#renderGeneration && header !== this.listElement.firstElementChild) {
+                this.makeDraggable(true);
+            }
         } finally {
             this.profileEnd('render');
         }
@@ -2171,21 +2178,33 @@ class PromptManager {
      */
     #renderListRows() {
         const promptManagerList = this.listElement;
+        if (promptManagerList.querySelector('.ui-sortable-placeholder')) return;
         const { prefix } = this.configuration;
         const previewPending = this.#previewPending;
         const dragHandleClass = isMobile() ? ' ui-sortable-handle' : '';
 
+        const presentRows = [...promptManagerList.querySelectorAll(`li.${prefix}prompt_manager_prompt[data-pm-identifier]`)];
+        const hasGroupedRows = presentRows.some(row => row.parentElement !== promptManagerList);
         const existingRows = new Map();
-        for (const row of promptManagerList.querySelectorAll(`:scope > .${prefix}prompt_manager_prompt`)) {
+        for (const row of presentRows) {
             existingRows.set(row.dataset.pmIdentifier, row);
         }
+        const prompts = this.getPromptsForCharacter(this.activeCharacter).filter(Boolean);
+        const identifiers = prompts.map(prompt => prompt.identifier);
+        const preset = this.serviceSettings.preset_settings_openai;
+        const previous = this.#renderedRowOrder;
+        // Extensions can group prompt rows into containers. Refresh the existing rows in
+        // place while the native order is unchanged, keeping the extension's DOM and handlers.
+        const preserveLayout = hasGroupedRows && previous?.list === promptManagerList && previous.preset === preset
+            && presentRows.length === identifiers.length && previous.identifiers.length === identifiers.length
+            && identifiers.every((id, index) => previous.identifiers[index] === id && existingRows.has(id));
+        if (hasGroupedRows && !preserveLayout) existingRows.clear();
+
         const rows = [];
         const newRows = [];
         const newTokenCells = [];
 
-        this.getPromptsForCharacter(this.activeCharacter).forEach(prompt => {
-            if (!prompt) return;
-
+        prompts.forEach(prompt => {
             const listEntry = this.getPromptOrderEntry(this.activeCharacter, prompt.identifier);
             const enabledClass = listEntry.enabled ? '' : `${prefix}prompt_manager_prompt_disabled`;
             const draggableClass = `${prefix}prompt_manager_prompt_draggable`;
@@ -2298,20 +2317,26 @@ class PromptManager {
                 if (this.#renderedMarkup.get(tokenCell) !== tokenCellHtml) newTokenCells.push({ tokenCell, html: tokenCellHtml });
                 rows.push(existingRow);
             } else {
-                newRows.push({ index: rows.length, rowHtml, tokenCellHtml, html: rowStart + tokenCellHtml + rowEnd });
+                newRows.push({ index: rows.length, existingRow, rowHtml, tokenCellHtml, html: rowStart + tokenCellHtml + rowEnd });
                 rows.push(null);
             }
         });
 
         [...parseHtml(newRows.map(row => row.html).join('')).children].forEach((element, i) => {
-            const { index, rowHtml, tokenCellHtml } = newRows[i];
-            rows[index] = element;
-            this.#renderedMarkup.set(element, rowHtml);
-            this.#renderedMarkup.set(element.querySelector(':scope > .prompt_manager_prompt_tokens'), tokenCellHtml);
-            element.querySelector('.prompt-manager-detach-action')?.addEventListener('click', this.handleDetach);
-            element.querySelector('.prompt-manager-inspect-action')?.addEventListener('click', this.handleInspect);
-            element.querySelector('.prompt-manager-edit-action')?.addEventListener('click', this.handleEdit);
-            element.querySelector('.prompt-manager-toggle-action')?.addEventListener('click', this.handleToggle);
+            const { index, existingRow, rowHtml, tokenCellHtml } = newRows[i];
+            const row = preserveLayout ? existingRow : element;
+            if (preserveLayout) {
+                const extensionClasses = [...row.classList].filter(name => !name.startsWith(`${prefix}prompt_manager_`));
+                row.className = [...new Set([...element.classList, ...extensionClasses])].join(' ');
+                row.replaceChildren(...element.childNodes);
+            }
+            rows[index] = row;
+            this.#renderedMarkup.set(row, rowHtml);
+            this.#renderedMarkup.set(row.querySelector(':scope > .prompt_manager_prompt_tokens'), tokenCellHtml);
+            row.querySelector('.prompt-manager-detach-action')?.addEventListener('click', this.handleDetach);
+            row.querySelector('.prompt-manager-inspect-action')?.addEventListener('click', this.handleInspect);
+            row.querySelector('.prompt-manager-edit-action')?.addEventListener('click', this.handleEdit);
+            row.querySelector('.prompt-manager-toggle-action')?.addEventListener('click', this.handleToggle);
         });
 
         [...parseHtml(newTokenCells.map(cell => cell.html).join('')).children].forEach((element, i) => {
@@ -2319,6 +2344,9 @@ class PromptManager {
             tokenCell.replaceWith(element);
             this.#renderedMarkup.set(element, html);
         });
+
+        this.#renderedRowOrder = { list: promptManagerList, preset, identifiers };
+        if (preserveLayout) return;
 
         // Rows already in place are not moved.
         const kept = new Set(rows);
@@ -2339,6 +2367,7 @@ class PromptManager {
             }
         }
         skipRemoved();
+        if (hasGroupedRows) this.makeDraggable(true);
     }
 
     /**
@@ -2479,10 +2508,16 @@ class PromptManager {
      * Makes the prompt list draggable and handles swapping of two entries in the list.
      * @typedef {Object} Entry
      * @property {string} identifier
+     * @param {boolean} [refresh] Refresh an existing sortable after a structural change.
      * @returns {void}
      */
-    makeDraggable() {
-        $(`#${this.configuration.prefix}prompt_manager_list`).sortable({
+    makeDraggable(refresh = false) {
+        const list = $(`#${this.configuration.prefix}prompt_manager_list`);
+        if (refresh && list.sortable('instance')) {
+            list.sortable('refresh');
+            return;
+        }
+        list.sortable({
             appendTo: document.body,
             delay: this.configuration.sortableDelay,
             handle: isMobile() ? '.drag-handle' : null,

@@ -142,6 +142,18 @@ impl CharacterService {
         name: &str,
         dto: UpdateCharacterDto,
     ) -> Result<CharacterDto, ApplicationError> {
+        self.update_character_fields(name, dto, None, None, false).await
+    }
+
+    /// Save form fields and an optional avatar against the current stored card.
+    pub async fn update_character_fields(
+        &self,
+        name: &str,
+        dto: UpdateCharacterDto,
+        avatar_path: Option<&Path>,
+        crop: Option<ImageCrop>,
+        materialize_primary_lorebook: bool,
+    ) -> Result<CharacterDto, ApplicationError> {
         tracing::debug!("Updating character: {}", name);
         let raw_json = self.repository.read_character_card_json(name).await?;
         let mut card_value = card_contract::parse_character_card_json(&raw_json)?;
@@ -230,13 +242,16 @@ impl CharacterService {
             root_update.insert("data".to_string(), Value::Object(data_update));
         }
         merge_json_value(&mut card_value, Value::Object(root_update));
+        if materialize_primary_lorebook {
+            self.refresh_linked_lorebook(name, &mut card_value).await;
+        }
 
         let updated = self
             .write_character_card_value(
                 name,
                 card_value,
-                None,
-                None,
+                avatar_path,
+                crop,
                 CharacterCardValidationMode::ReadableOnly,
             )
             .await?;
@@ -261,17 +276,8 @@ impl CharacterService {
         let crop = crop.map(ImageCrop::from);
         let avatar_path = avatar_path.as_deref().map(Path::new);
         let mut card_value = card_contract::parse_character_card_json(&card_json)?;
-        if materialize_primary_lorebook
-            && let Err(error) = self
-                .materialize_primary_lorebook_value(&mut card_value)
-                .await
-        {
-            tracing::error!(
-                target: tt_contracts::observability::USER_VISIBLE_ERROR,
-                "Saving character '{}' without refreshing its linked lorebook: {}",
-                name,
-                error
-            );
+        if materialize_primary_lorebook {
+            self.refresh_linked_lorebook(name, &mut card_value).await;
         }
         let updated = self
             .write_character_card_value(
@@ -284,6 +290,17 @@ impl CharacterService {
             .await?;
 
         Ok(CharacterDto::from(updated))
+    }
+
+    async fn refresh_linked_lorebook(&self, name: &str, card: &mut Value) {
+        if let Err(error) = self.materialize_primary_lorebook_value(card).await {
+            tracing::error!(
+                target: tt_contracts::observability::USER_VISIBLE_ERROR,
+                "Saving character '{}' without refreshing its linked lorebook: {}",
+                name,
+                error
+            );
+        }
     }
 
     /// Merge raw attributes into a stored character card using upstream-compatible deep merge semantics.

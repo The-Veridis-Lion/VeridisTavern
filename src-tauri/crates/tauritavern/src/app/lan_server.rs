@@ -11,7 +11,9 @@ use tt_domain::errors::DomainError;
 use tt_domain::models::lan_sync::LanSyncStatus;
 use tt_ports::continuity::ContinuityService;
 use tt_ports::lan_sync::LanServerControl;
-use tt_ports::sync_automation::SyncAutomationLanServerControl;
+use tt_ports::sync_automation::{
+    SyncAutomationLanServerControl, SyncAutomationLanSettingsRepository,
+};
 
 enum Ownership {
     Independent,
@@ -23,6 +25,7 @@ pub(crate) struct LanServer {
     pub(crate) sync: Arc<LanSyncService>,
     pub(crate) continuity: Arc<dyn ContinuityService>,
     listener: Arc<dyn LanServerControl>,
+    settings: Arc<dyn SyncAutomationLanSettingsRepository>,
     allowed: bool,
     ownership: Mutex<Ownership>,
 }
@@ -32,12 +35,14 @@ impl LanServer {
         sync: Arc<LanSyncService>,
         listener: Arc<dyn LanServerControl>,
         continuity: Arc<dyn ContinuityService>,
+        settings: Arc<dyn SyncAutomationLanSettingsRepository>,
         allowed: bool,
     ) -> Self {
         Self {
             sync,
             continuity,
             listener,
+            settings,
             allowed,
             ownership: Mutex::new(Ownership::Independent),
         }
@@ -54,19 +59,52 @@ impl LanServer {
 
     pub(crate) async fn start_server(&self) -> Result<LanSyncStatus, DomainError> {
         let mut owner = self.transition().await?;
-        let status = self.sync.start_server().await?;
+        let was_running = self.listener.running_info().await.is_some();
+        let result: Result<_, DomainError> = async {
+            let status = self.sync.start_server().await?;
+            self.remember_manual_receiver(true).await?;
+            Ok(status)
+        }
+        .await;
+        if result.is_err() && !was_running && self.listener.running_info().await.is_some() {
+            self.sync.stop_server().await?;
+        }
+        let status = result?;
         *owner = Ownership::Independent;
         Ok(status)
     }
 
     pub(crate) async fn stop_server(&self) -> Result<(), DomainError> {
         let mut owner = self.transition().await?;
-        // A deliberate LAN stop must not be undone by the next status request.
-        // Close the listener even when saving the preference fails.
+        // A deliberate LAN stop must survive the next status request and restart.
+        // Close the listener even when saving either preference fails.
+        let receiver_disabled = self.remember_manual_receiver(false).await;
         let disabled = self.continuity.enable(false).await;
         self.sync.stop_server().await?;
         *owner = Ownership::Independent;
+        receiver_disabled?;
         disabled.map(|_| ())
+    }
+
+    async fn remember_manual_receiver(&self, enabled: bool) -> Result<(), DomainError> {
+        let mut settings = self
+            .settings
+            .load_or_create_server_settings()
+            .await?
+            .settings;
+        if settings.auto_start != enabled {
+            settings.auto_start = enabled;
+            self.settings.save_server_settings(&settings).await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn create_pairing_code(&self) -> Result<(String, u64), DomainError> {
+        let _owner = self.transition().await?;
+        if self.listener.running_info().await.is_none() {
+            self.sync.start_server().await?;
+        }
+        self.sync.create_pairing_code().await
     }
 
     pub(crate) async fn shutdown(&self) -> Result<(), DomainError> {
@@ -138,6 +176,18 @@ impl SyncAutomationLanServerControl for LanServer {
     }
 
     async fn start(&self) -> Result<(), DomainError> {
-        self.start_server().await.map(|_| ())
+        let mut owner = self.transition().await?;
+        // A user stop may have run after startup initially read the preference.
+        if self
+            .settings
+            .load_or_create_server_settings()
+            .await?
+            .settings
+            .auto_start
+        {
+            self.sync.start_server().await?;
+            *owner = Ownership::Independent;
+        }
+        Ok(())
     }
 }

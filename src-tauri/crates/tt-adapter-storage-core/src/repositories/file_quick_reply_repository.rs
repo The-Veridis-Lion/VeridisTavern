@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use std::path::PathBuf;
 use tokio::fs;
 
-use crate::file_system::{delete_file, write_json_file};
+use crate::file_system::{delete_file, read_json_file, write_json_file};
 use tt_domain::errors::DomainError;
 use tt_domain::models::filename::sanitize_filename;
 use tt_domain::models::quick_reply::QuickReplySet;
@@ -47,6 +47,14 @@ impl FileQuickReplyRepository {
 
 #[async_trait]
 impl QuickReplyRepository for FileQuickReplyRepository {
+    async fn get_quick_reply_set(&self, name: &str) -> Result<Option<serde_json::Value>, DomainError> {
+        match read_json_file(&self.get_quick_reply_path(name)?).await {
+            Ok(set) => Ok(Some(set)),
+            Err(DomainError::NotFound(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     async fn save_quick_reply_set(&self, set: &QuickReplySet) -> Result<(), DomainError> {
         self.ensure_directory_exists().await?;
         let file_path = self.get_quick_reply_path(&set.name)?;

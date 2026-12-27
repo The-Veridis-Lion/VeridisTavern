@@ -21,5 +21,5 @@ export function createBackend(backend) {
         if (typeof response.body !== 'string') throw new Error(`${method} ${url}: expected a JSON response`);
         return JSON.parse(response.body);
     }
-    return { json, request, send, commitChatPayload: backend.commitChatPayload };
+    return { json, request, send, commitChatPayload: backend.commitChatPayload, listPersonas: backend.listPersonas };
 }

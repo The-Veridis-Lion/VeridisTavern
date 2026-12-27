@@ -14,7 +14,8 @@ use tokio::time::timeout;
 
 use super::{Endpoint, WebRequest, WebResponse};
 
-const BODY_LIMIT: usize = 512 * 1024;
+pub(super) const BODY_LIMIT: usize = 512 * 1024;
+pub(super) const DOCUMENT_LIMIT: usize = 16 * 1024 * 1024;
 const MIN_GZIP_SIZE: usize = 1024;
 const GZIP_CACHE_BYTES: usize = 12 * 1024 * 1024;
 const GZIP_CACHE_ENTRIES: usize = 256;
@@ -125,6 +126,8 @@ async fn decode(
     };
     let mut request = WebRequest {
         from_frontend,
+        top_level_navigation: unique(h, "sec-fetch-mode")? == Some("navigate")
+            && unique(h, "sec-fetch-dest")? == Some("document"),
         browser_name,
         peer,
         method: parts.method.to_string(),
@@ -141,26 +144,34 @@ async fn decode(
         range: unique(h, "range")?.map(str::to_owned),
         body: Vec::new(),
     };
+    // Only full-session documents may exceed the command envelope limit.
+    let limit = if request.method == "POST"
+        && request.path == "/capability"
+        && request.cookie.is_some()
+        && request.csrf.is_some()
+        && request.tab.is_some()
+    {
+        DOCUMENT_LIMIT
+    } else {
+        BODY_LIMIT
+    };
     if unique(h, "content-length")?
-        .is_some_and(|length| !matches!(length.parse::<usize>(), Ok(n) if n <= BODY_LIMIT))
+        .is_some_and(|length| !matches!(length.parse::<usize>(), Ok(n) if n <= limit))
     {
         return Err(StatusCode::PAYLOAD_TOO_LARGE);
     }
-    request.body = timeout(
-        Duration::from_secs(20),
-        Limited::new(body, BODY_LIMIT).collect(),
-    )
-    .await
-    .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
-    .map_err(|e| {
-        if e.is::<LengthLimitError>() {
-            StatusCode::PAYLOAD_TOO_LARGE
-        } else {
-            StatusCode::BAD_REQUEST
-        }
-    })?
-    .to_bytes()
-    .to_vec();
+    request.body = timeout(Duration::from_secs(20), Limited::new(body, limit).collect())
+        .await
+        .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
+        .map_err(|e| {
+            if e.is::<LengthLimitError>() {
+                StatusCode::PAYLOAD_TOO_LARGE
+            } else {
+                StatusCode::BAD_REQUEST
+            }
+        })?
+        .to_bytes()
+        .to_vec();
     Ok((request, parts.headers))
 }
 
@@ -305,6 +316,7 @@ async fn encode(
                 | "content-range"
                 | "content-disposition"
                 | "content-security-policy"
+                | "cross-origin-opener-policy"
                 | "retry-after"
                 | "allow"
         ) || (name == header::LOCATION && status.is_redirection())

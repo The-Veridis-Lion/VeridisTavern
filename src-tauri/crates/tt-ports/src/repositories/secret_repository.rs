@@ -34,4 +34,15 @@ pub trait SecretRepository: Send + Sync {
 
     /// 重命名密钥
     async fn rename_secret(&self, key: &str, id: &str, label: &str) -> Result<(), DomainError>;
+
+    async fn replace_secret_value(
+        &self,
+        _key: &str,
+        _id: &str,
+        _value: &str,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::InternalError(
+            "Replacing secret values is unavailable".into(),
+        ))
+    }
 }

@@ -12,6 +12,8 @@ import { SWIPE_DIRECTION, SWIPE_SOURCE } from '../../scripts/constants.js';
 import { event_types, eventSource } from '../../scripts/events.js';
 import { cancelDebouncedMetadataSave } from '../../scripts/extensions.js';
 import { groups, is_group_automode_enabled, openGroupById, selected_group } from '../../scripts/group-chats.js';
+import { getPresetApplicationPromise } from '../../scripts/openai.js';
+import { power_user } from '../../scripts/power-user.js';
 import { loadAgentSystemSettings } from '../../scripts/tauritavern/agent/agent-system-settings.js';
 import { invoke } from '../../tauri-bridge.js';
 import { flushLifecycleState } from '../main/services/lifecycle/lifecycle-flush-service.js';
@@ -150,6 +152,7 @@ export async function prepareHandoff() {
     session = s;
     try {
         const stillHere = captureChatNavigation();
+        await getPresetApplicationPromise();
         await flushLifecycleState('lan-web:prepare');
         const runs = await invoke('list_active_agent_runs');
         requireState(runs.length === 0, '请先结束电脑上正在运行的 Agent 任务。');
@@ -397,6 +400,10 @@ export async function endFullHandoff(force = false) {
     }
 }
 
+export function activeThemeCss() {
+    return power_user.custom_css || '';
+}
+
 // Capture the already configured native provider plan before granting the browser.
 // Never send this object to the phone; it may contain endpoint auth and headers.
 export async function prepareFullProvider() {
@@ -417,4 +424,8 @@ export async function prepareFullProvider() {
     return generate_data;
 }
 
-export async function finishFullHandoff() { if (getCurrentChatId()) await reloadCurrentChat(); }
+export async function finishFullHandoff(libraryChanged) {
+    // Invalidate the desktop's settings revision, catalogues and plugin caches together.
+    if (libraryChanged) return window.location.reload();
+    if (getCurrentChatId()) await reloadCurrentChat();
+}

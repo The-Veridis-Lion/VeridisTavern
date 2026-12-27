@@ -25,7 +25,9 @@ export async function readCharacter({ json }, name) {
 /** @param {ReturnType<import('../backend.js').createBackend>} backend @returns {import('../install.js').CommandHandlers} */
 export function createReadCommands(backend) {
     const { json } = backend;
+    const getAllCharacters = async () => (await json('/api/characters/all')).map(characterDto);
     return {
+        get_all_characters: getAllCharacters,
         get_all_groups: () => json('/api/groups/all'),
         count_openai_tokens_batch: ({ dto }) => json('/api/tokenizers/openai/batch', { requests: dto.requests }),
         count_openai_token_prefixes: ({ dto }) => json('/api/tokenizers/openai/prefixes', {
@@ -41,16 +43,18 @@ export function createReadCommands(backend) {
         list_active_agent_runs: () => [],
         get_bootstrap_metadata: async () => {
             const [characters, groups, avatars, secret_state] = await Promise.all([
-                json('/api/characters/all'), json('/api/groups/all'), json('/api/avatars/get'), json('/api/secrets/read'),
+                getAllCharacters(), json('/api/groups/all'), json('/api/avatars/get'), json('/api/secrets/read'),
             ]);
-            return { characters: characters.map(characterDto), groups, avatars, secret_state };
+            return { characters, groups, avatars, secret_state };
         },
         get_sillytavern_settings: async () => {
             const response = await json('/api/settings/get');
             response.tauritavern_settings_revision = settingsRevision(response.settings);
             return new TextEncoder().encode(JSON.stringify(response));
         },
-        get_personas: async () => personaRecords(JSON.parse((await json('/api/settings/get')).settings)),
+        get_personas: async () => backend.listPersonas
+            ? backend.listPersonas()
+            : personaRecords(JSON.parse((await json('/api/settings/get')).settings)),
         read_secret_state: () => json('/api/secrets/read'),
         get_character: ({ name }) => readCharacter(backend, name),
         get_character_chats_by_id: async ({ dto }) => {
@@ -65,5 +69,7 @@ export function createReadCommands(backend) {
         get_background_folders: () => json('/api/backgrounds/folders'),
         get_all_background_metadata: args => json('/api/image-metadata/all', args),
         get_world_info: async ({ dto }) => new TextEncoder().encode(JSON.stringify(await json('/api/worldinfo/get', dto))),
+        list_world_info: async () => new TextEncoder().encode(JSON.stringify(await json('/api/worldinfo/list'))),
+        normalize_world_info_name: ({ dto }) => json('/api/worldinfo/sanitize-name', dto),
     };
 }

@@ -1,9 +1,12 @@
 //! Desktop-only bridge. The browser never has a Tauri command channel.
 //! All durable work remains in the single desktop chat engine.
+mod browser_files;
 pub(crate) mod certificate;
 pub(crate) mod devices;
 mod full_frontend;
 mod http;
+mod key_manager;
+pub(crate) mod resume;
 mod session;
 
 use crate::app::AppState;
@@ -185,16 +188,39 @@ pub(crate) async fn lan_web_start(
     }
     let scheme = if config.http { "http" } else { "https" };
     let origin = format!("{scheme}://{}:{}", config.address, config.port);
-    let qr = QrCode::new(format!("{origin}/"))
-        .map_err(|_| "Invalid address")?
-        .render::<svg::Color>()
-        .build();
     let warning = if config.http {
         "HTTP 不加密。网络中的其他人可能读取或篡改聊天和设备凭据。仅限可信家庭网络。\nHTTP is unencrypted. Others on the network could read or change chats and device credentials. Use only on a trusted home network."
+    } else if host.lock().prepared.is_some() {
+        "重启后将复用这个网络地址和证书。关闭网页访问即可取消。\nHTTPS will restart with this address and certificate. Stop web access to disable it."
     } else {
         "请仅在可信的私人网络上使用。\nUse only on a trusted private network."
     };
     confirm(&window,format!("开启 / Start {origin}/ ?\n{warning}\n已配对浏览器可自动连接。Paired browsers may reconnect automatically.")).await?;
+    let access = if config.http {
+        None
+    } else {
+        let cert = host.lock().prepared.clone();
+        match cert {
+            Some(cert) => Some(resume::Access::new(&config, &cert).await?),
+            None => None,
+        }
+    };
+    start_server(window, host, config, access).await
+}
+
+async fn start_server(
+    window: WebviewWindow,
+    host: Host<'_>,
+    config: Config,
+    access: Option<resume::Access>,
+) -> Result<Status, String> {
+    let scheme = if config.http { "http" } else { "https" };
+    let origin = format!("{scheme}://{}:{}", config.address, config.port);
+    let qr = QrCode::new(format!("{origin}/"))
+        .map_err(|_| "Invalid address")?
+        .render::<svg::Color>()
+        .build();
+    let file = resume::path(&window)?;
     devices::load(&window, &host).await?;
     let instance = Uuid::new_v4();
     let prepared = {
@@ -226,6 +252,13 @@ pub(crate) async fn lan_web_start(
         async move {
             if r.path == "/capability" {
                 return full_frontend::capability(&app, &weak, instance, r).await;
+            }
+            if matches!(r.path.as_str(), "/key-manager" | "/key-manager/api") {
+                let Some(state) = app.try_state::<Arc<AppState>>() else {
+                    return http::failure(503);
+                };
+                return key_manager::handle(&state.services.secret_service, &weak, instance, r)
+                    .await;
             }
             if let Some(response) = full_frontend::asset(&app, &weak, instance, &r) {
                 return response;
@@ -267,7 +300,9 @@ pub(crate) async fn lan_web_start(
             return Err("Start cancelled".into());
         }
         s.starting = false;
-        s.running = Some(bound?);
+        let server = bound?;
+        s.remember_access(file, access.as_ref())?;
+        s.running = Some(server);
         s.origin = Some(origin);
         s.qr = Some(qr);
         s.error = None;
@@ -337,6 +372,7 @@ pub(crate) async fn lan_web_full_ready(
     host: Host<'_>,
     writer: Uuid,
     plan: Option<Value>,
+    theme_css: Option<String>,
     app_state: State<'_, Arc<AppState>>,
 ) -> Result<(), String> {
     use tt_application::dto::chat_completion_dto::ChatCompletionGenerateRequestDto;
@@ -390,6 +426,8 @@ pub(crate) async fn lan_web_full_ready(
         .filter(|l| l.writer == writer && l.full_frontend && l.releasing.is_none() && !l.full_ready)
         .ok_or("Session ended")?;
     lease.provider_profile = profile;
+    lease.browser_theme_policy =
+        full_frontend::theme_policy(theme_css.as_deref().unwrap_or_default());
     lease.browser_extensions = extensions;
     lease.full_ready = true;
     Ok(())
@@ -441,7 +479,7 @@ pub(crate) async fn lan_web_revoke(host: Host<'_>) -> Result<Status, String> {
 
 #[tauri::command]
 pub(crate) async fn lan_web_stop(window: WebviewWindow, host: Host<'_>) -> Result<Status, String> {
-    host.shutdown();
+    host.disable_access();
     #[cfg(windows)]
     crate::presentation::windows_tray::show_web_status(window.app_handle(), false);
     let _ = window;
@@ -454,7 +492,7 @@ pub(crate) async fn lan_web_released(
     host: Host<'_>,
     writer: Uuid,
     app_state: State<'_, Arc<AppState>>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let generation = window.state::<Arc<PageGeneration>>();
     release_browser_state(host.inner(), writer, app_state.inner(), generation.inner()).await
 }
@@ -464,7 +502,7 @@ async fn release_browser_state(
     writer: Uuid,
     app_state: &AppState,
     generation: &PageGeneration,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let (stream, commit) = {
         let mut s = host.lock();
         if !s
@@ -481,10 +519,12 @@ async fn release_browser_state(
         (l.browser_stream.take(), l.browser_commit.take())
     };
     if let Some(id) = stream {
+        let id = id.to_string();
+        app_state.services.generation_runtime.cancel_request(&id);
         app_state
             .services
             .generation_runtime
-            .close_stream(&id.to_string())
+            .close_stream(&id)
             .await;
     }
     if let Some(commit) = commit {
@@ -499,6 +539,5 @@ async fn release_browser_state(
         return Err("Session changed".into());
     }
     generation.advance();
-    s.lease = None;
-    Ok(())
+    Ok(s.lease.take().is_some_and(|l| l.library_changed))
 }

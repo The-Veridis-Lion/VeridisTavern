@@ -1,6 +1,6 @@
 [package]
 name = "tauritavern"
-version = "1.0.4"
+version = "1.0.5"
 description = "SillyTavern backend rebuilt with Tauri and Rust"
 authors = ["TauriTavern Team"]
 edition = "2024"
@@ -91,6 +91,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # Cargo dependency selection cannot see tauri-build's desktop/mobile cfg aliases.
 [target.'cfg(any(target_os = "macos", windows, all(target_os = "linux", not(target_env = "ohos"))))'.dependencies]
 sha2 = { workspace = true }
+tempfile = { workspace = true }
 tt-adapter-http = { path = "../tt-adapter-http", features = ["lan-web"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 tauri-plugin-pilot = { version = "0.8.1", optional = true }

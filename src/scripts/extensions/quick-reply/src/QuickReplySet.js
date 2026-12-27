@@ -385,6 +385,10 @@ export class QuickReplySet {
         } else {
             warn(`Failed to save Quick Reply Set: ${this.name}`);
             console.error('QR could not be saved', response);
+            if (globalThis.__VT_LAN_BROWSER__) {
+                const detail = await response.text();
+                toastr.error(detail || `Failed to save Quick Reply Set: ${this.name}`);
+            }
         }
     }
 

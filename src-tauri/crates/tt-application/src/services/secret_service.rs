@@ -13,6 +13,18 @@ pub struct SecretService {
     allow_keys_exposure: bool,
 }
 
+#[derive(serde::Serialize)]
+pub struct ApiKeyMetadata {
+    pub id: String,
+    pub label: String,
+    pub active: bool,
+    pub configured: bool,
+}
+
+pub fn is_known_api_key(key: &str) -> bool {
+    key.starts_with("api_key_") && SecretKeys::known_keys().contains(&key)
+}
+
 impl SecretService {
     pub fn new(secret_repository: Arc<dyn SecretRepository>, allow_keys_exposure: bool) -> Self {
         Self {
@@ -29,6 +41,76 @@ impl SecretService {
         SecretSettingsDto {
             allow_keys_exposure: self.allow_keys_exposure,
         }
+    }
+
+    /// Provider state for a browser without reading into the key-exposure DTO.
+    pub async fn configured_secret_kinds(&self) -> Result<Vec<String>, ApplicationError> {
+        Ok(self
+            .secret_repository
+            .load()
+            .await?
+            .secrets
+            .into_iter()
+            .filter_map(|(key, entries)| {
+                (SecretKeys::known_keys().contains(&key.as_str())
+                    && entries
+                        .iter()
+                        .any(|entry| entry.active && !entry.value.trim().is_empty()))
+                .then_some(key)
+            })
+            .collect())
+    }
+
+    pub async fn api_key_metadata(
+        &self,
+        key: &str,
+    ) -> Result<Vec<ApiKeyMetadata>, ApplicationError> {
+        if !is_known_api_key(key) {
+            return Err(ApplicationError::PermissionDenied(
+                "API key is unavailable".into(),
+            ));
+        }
+        let mut secrets = self.secret_repository.load().await?;
+        Ok(secrets
+            .secrets
+            .remove(key)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|entry| {
+                let configured = !entry.value.trim().is_empty();
+                if configured && entry.id.contains(&entry.value) {
+                    return None;
+                }
+                let label = if configured && entry.label.contains(&entry.value) {
+                    String::new()
+                } else {
+                    entry.label
+                };
+                Some(ApiKeyMetadata {
+                    id: entry.id,
+                    label,
+                    configured,
+                    active: entry.active,
+                })
+            })
+            .collect())
+    }
+
+    pub async fn replace_api_key_value(
+        &self,
+        key: &str,
+        id: &str,
+        value: &str,
+    ) -> Result<(), ApplicationError> {
+        if !is_known_api_key(key) {
+            return Err(ApplicationError::PermissionDenied(
+                "API key is unavailable".into(),
+            ));
+        }
+        self.secret_repository
+            .replace_secret_value(key, id, value)
+            .await?;
+        Ok(())
     }
 
     /// 写入密钥并返回新密钥 ID

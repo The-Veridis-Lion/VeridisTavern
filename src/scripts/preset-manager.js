@@ -489,6 +489,16 @@ class PresetManager {
         }
 
         const preset = settings ?? this.getPresetSettings(name);
+        const scripts = preset?.extensions?.tavern_helper?.scripts;
+        if (this.apiId === 'openai' && skipUpdate && Array.isArray(scripts) && window.__VT_LAN_SAVE_PRESET_SCRIPTS__) {
+            try {
+                if (await window.__VT_LAN_SAVE_PRESET_SCRIPTS__(name, scripts)) return;
+            } catch (error) {
+                const message = error instanceof Error ? error.message : t`Preset could not be saved`;
+                toastr.error(message);
+                throw error;
+            }
+        }
 
         const response = await fetch('/api/presets/save', {
             method: 'POST',

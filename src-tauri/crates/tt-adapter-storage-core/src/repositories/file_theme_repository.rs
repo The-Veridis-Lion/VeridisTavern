@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use std::path::PathBuf;
 
-use crate::file_system::{delete_file, write_json_file};
+use crate::file_system::{delete_file, read_json_file, write_json_file};
 use tt_domain::errors::DomainError;
 use tt_domain::models::filename::sanitize_filename;
 use tt_domain::models::theme::Theme;
@@ -48,6 +48,14 @@ impl FileThemeRepository {
 
 #[async_trait]
 impl ThemeRepository for FileThemeRepository {
+    async fn get_theme(&self, name: &str) -> Result<Option<serde_json::Value>, DomainError> {
+        match read_json_file(&self.get_theme_path(name)?).await {
+            Ok(theme) => Ok(Some(theme)),
+            Err(DomainError::NotFound(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     async fn save_theme(&self, theme: &Theme) -> Result<(), DomainError> {
         tracing::debug!("Saving theme: {}", theme.name);
 

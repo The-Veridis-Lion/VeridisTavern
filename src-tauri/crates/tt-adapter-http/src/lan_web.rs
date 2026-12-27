@@ -49,6 +49,7 @@ pub struct WebRequest {
     pub csrf: Option<String>,
     pub tab: Option<String>,
     pub from_frontend: bool,
+    pub top_level_navigation: bool,
     pub browser_name: &'static str,
     pub range: Option<String>,
     pub body: Vec<u8>,
@@ -160,6 +161,15 @@ async fn selected_interface(address: Ipv4Addr) -> Result<Interface, String> {
     })
     .await
     .map_err(|e| format!("Cannot check LAN adapter: {e}"))?
+}
+
+/// The approved IP must still belong to the same adapter and subnet.
+pub async fn private_network(address: Ipv4Addr) -> Result<(String, u8), String> {
+    let adapter = selected_interface(address).await?;
+    let IfAddr::V4(v4) = adapter.addr else {
+        return Err("Select a private IPv4 LAN adapter".into());
+    };
+    Ok((adapter.name, v4.prefixlen))
 }
 
 /// Start only after verifying an explicit CA, server identity and a live private address.

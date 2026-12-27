@@ -118,6 +118,7 @@ pub(super) fn build(
         lan_sync_service,
         lan_server_control,
         continuity,
+        lan_settings_store.clone(),
         lan_sync_allowed,
     ));
     let sync_automation_service = Arc::new(SyncAutomationService::new(

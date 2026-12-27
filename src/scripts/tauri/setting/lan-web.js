@@ -51,7 +51,7 @@ export async function initLanWeb() {
             throw error;
         }
     };
-    const status = await readLanStatus();
+    const status = await invoke('lan_web_resume');
     if (!panel && (status.running || status.busy || status.error)) {
         panel = mount(status);
         await panel;

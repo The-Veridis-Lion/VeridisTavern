@@ -6252,7 +6252,7 @@ function loadOpenAISettings(data, settings) {
     });
 
     $('#settings_preset_openai').empty();
-    const settingNames = {};
+    const settingNames = Object.create(null);
     openai_setting_names.forEach(function (item, i) {
         settingNames[item] = i;
         const option = document.createElement('option');
@@ -6556,47 +6556,72 @@ export function getChatCompletionPreset(settings = oai_settings) {
     return structuredClone(presetBody);
 }
 
+const browserPresetSaveIntent = Symbol('preset toolbar save');
+
 /**
  * Persist a settings preset with the given name
  *
  * @param {string} name - Name of the preset
  * @param {ChatCompletionSettings} settings The settings object
  * @param {boolean} triggerUi Whether the change event of preset UI element should be emitted
+ * @param {symbol} [intent] The browser save path is reserved for the preset toolbar
  * @returns {Promise<void>}
  */
-async function saveOpenAIPreset(name, settings, triggerUi = true) {
+async function saveOpenAIPreset(name, settings, triggerUi = true, intent = undefined) {
     const presetBody = getChatCompletionPreset(settings);
-    const savePresetSettings = await fetch('/api/presets/save', {
-        method: 'POST',
-        headers: getRequestHeaders(),
-        body: JSON.stringify({
-            apiId: 'openai',
-            name: name,
-            preset: presetBody,
-        }),
-    });
-
-    if (savePresetSettings.ok) {
-        const data = await savePresetSettings.json();
-
-        if (Object.keys(openai_setting_names).includes(data.name)) {
-            oai_settings.preset_settings_openai = data.name;
-            const value = openai_setting_names[data.name];
-            Object.assign(openai_settings[value], presetBody);
-            $(`#settings_preset_openai option[value="${value}"]`).prop('selected', true);
-            if (triggerUi) $('#settings_preset_openai').trigger('change');
+    const browserSave = intent === browserPresetSaveIntent && window.__VT_LAN_SAVE_PRESET__;
+    const currentName = settings.preset_settings_openai;
+    let data;
+    if (browserSave) {
+        const source = Object.hasOwn(openai_setting_names, currentName) ? currentName : null;
+        const storedExtensions = source ? openai_settings[openai_setting_names[source]]?.extensions : undefined;
+        const activeExtensions = presetBody.extensions;
+        // Preset Transfer reads the preset file cache as well as the active settings.
+        // An older active snapshot can lack groups that are present in that cache.
+        presetBody.extensions = { ...storedExtensions, ...activeExtensions };
+        if (storedExtensions?.baibaiToolkit && activeExtensions?.baibaiToolkit) {
+            presetBody.extensions.baibaiToolkit = { ...storedExtensions.baibaiToolkit, ...activeExtensions.baibaiToolkit };
         }
-        else {
-            openai_settings.push(presetBody);
-            openai_setting_names[data.name] = openai_settings.length - 1;
-            const option = document.createElement('option');
-            option.selected = true;
-            option.value = String(openai_settings.length - 1);
-            option.innerText = data.name;
-            if (triggerUi) $('#settings_preset_openai').append(option).trigger('change');
-        }
+        const changes = Object.fromEntries(Object.entries(settingsToUpdate)
+            .filter(([key, [, , , isConnection]]) => !isConnection && key !== 'extensions')
+            .map(([key]) => [key, presetBody[key]]));
+        const { regex_scripts, entryGrouping, baibaiToolkit, tauritavern } = presetBody.extensions ?? {};
+        changes.extensions = {
+            regex_scripts,
+            entryGrouping,
+            ...(baibaiToolkit && { baibaiToolkit: { presetPromptGroups: baibaiToolkit.presetPromptGroups, regexGroups: baibaiToolkit.regexGroups } }),
+            ...(tauritavern && { tauritavern: { omit_params: tauritavern.omit_params } }),
+        };
+        data = await browserSave(name, source, changes);
     } else {
-        throw new Error(t`Failed to save preset`);
+        const response = await fetch('/api/presets/save', {
+            method: 'POST',
+            headers: getRequestHeaders(),
+            body: JSON.stringify({ apiId: 'openai', name, preset: presetBody }),
+        });
+        if (!response.ok) throw new Error(t`Failed to save preset`);
+        data = await response.json();
+    }
+
+    if (Object.hasOwn(openai_setting_names, data.name)) {
+        const value = openai_setting_names[data.name];
+        if (browserSave) {
+            openai_settings[value] = presetBody;
+            if (!triggerUi && oai_settings.preset_settings_openai !== currentName) return;
+        } else {
+            Object.assign(openai_settings[value], presetBody);
+        }
+        oai_settings.preset_settings_openai = data.name;
+        $(`#settings_preset_openai option[value="${value}"]`).prop('selected', true);
+        if (triggerUi) $('#settings_preset_openai').trigger('change');
+    } else {
+        openai_settings.push(presetBody);
+        openai_setting_names[data.name] = openai_settings.length - 1;
+        const option = document.createElement('option');
+        option.selected = true;
+        option.value = String(openai_settings.length - 1);
+        option.innerText = data.name;
+        if (triggerUi) $('#settings_preset_openai').append(option).trigger('change');
     }
 }
 
@@ -7000,6 +7025,20 @@ function onSettingsPresetChange() {
     const presetNameBefore = oai_settings.preset_settings_openai;
 
     const presetName = $('#settings_preset_openai').find(':selected').text();
+    const index = openai_setting_names[presetName];
+    if (window.__VT_LAN_READ_PRESET__ && openai_settings[index]?.__vtDeferred) {
+        presetApplicationPromise = window.__VT_LAN_READ_PRESET__(presetName).then(preset => {
+            openai_settings[index] = preset;
+            if ($('#settings_preset_openai').val() !== String(index)) return;
+            onSettingsPresetChange();
+            return presetApplicationPromise;
+        }, () => {
+            if ($('#settings_preset_openai').val() !== String(index)) return;
+            $('#settings_preset_openai').val(openai_setting_names[presetNameBefore]).trigger('change.select2');
+            toastr.error(t`Could not load preset`);
+        });
+        return;
+    }
     oai_settings.preset_settings_openai = presetName;
 
     const presetIndex = openai_setting_names[oai_settings.preset_settings_openai];
@@ -8069,7 +8108,9 @@ async function onElectronHubModelSortChange() {
     await getStatusOpen();
 }
 
-async function onNewPresetClick() {
+async function onNewPresetClick(event) {
+    const remote = Boolean(window.__VT_LAN_SAVE_PRESET__);
+    if (remote && !event.originalEvent?.isTrusted) return;
     const content = document.createElement('div');
     const heading = document.createElement('h3');
     heading.textContent = t`Preset name:`;
@@ -8103,7 +8144,8 @@ async function onNewPresetClick() {
             popup.okButton.setAttribute('aria-busy', 'true');
             feedback.textContent = t`Saving…`;
             try {
-                await saveOpenAIPreset(name, oai_settings);
+                if (remote) await getPresetApplicationPromise();
+                await saveOpenAIPreset(name, oai_settings, true, remote ? browserPresetSaveIntent : undefined);
                 toastr.success(t`Preset saved`);
                 // The file is saved even if an extension later fails to apply it.
                 void getPresetApplicationPromise().catch(error => {
@@ -9146,10 +9188,13 @@ export function initOpenAI() {
         saveSettingsDebounced();
     });
 
-    $('#update_oai_preset').on('click', async function () {
-        const name = oai_settings.preset_settings_openai;
+    $('#update_oai_preset').on('click', async function (event) {
+        const remote = Boolean(window.__VT_LAN_SAVE_PRESET__);
+        if (remote && !event.originalEvent?.isTrusted) return;
         try {
-            await saveOpenAIPreset(name, oai_settings, false);
+            if (remote) await getPresetApplicationPromise();
+            const name = oai_settings.preset_settings_openai;
+            await saveOpenAIPreset(name, oai_settings, false, remote ? browserPresetSaveIntent : undefined);
             toastr.success(t`Preset updated`);
         } catch (error) {
             toastr.error(toUserFacingErrorText(error));

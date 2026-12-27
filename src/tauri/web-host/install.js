@@ -23,7 +23,11 @@ import { TAURI_GRACEFUL_EXIT_EVENT } from '../main/services/lifecycle/lifecycle-
  *   identity: import('../../scripts/util/host-identity.js').HostIdentity,
  *   backend: {
  *     handle: (request: BackendRequest) => BackendResponse | Promise<BackendResponse>,
+ *     listPersonas?: () => Promise<Record<string, any>>,
  *     commitChatPayload?: (address: {avatar_url: string, file_name: string}, text: string, force: boolean) => Promise<void>,
+ *     readUserFile?: (name: string) => Promise<Response>,
+ *     uploadUserFile?: (name: string, data: string) => Promise<any>,
+ *     deleteUserFile?: (path: string) => Promise<void>,
  *   },
  *   store: { load: () => Record<string, any> | null, save: (value: Record<string, any>) => void },
  * }} WebHostOptions
@@ -35,6 +39,18 @@ import { TAURI_GRACEFUL_EXIT_EVENT } from '../main/services/lifecycle/lifecycle-
 export function installWebHost({ identity, backend, store }) {
     Object.defineProperty(window, '__TAURITAVERN_HOST__', { value: Object.freeze({ ...identity }) });
     const fetchResource = window.fetch.bind(window);
+    if (backend.readUserFile) {
+        // File contents remain inert bytes. Never serve user uploads as web assets.
+        window.fetch = async (input, init) => {
+            const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+            const method = String(init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+            const match = url.origin === location.origin && method === 'GET' && /^\/users?\/files\/([^/]+)$/.exec(url.pathname);
+            if (!match) return fetchResource(input, init);
+            let name;
+            try { name = decodeURIComponent(match[1]); } catch { return new Response(null, { status: 400 }); }
+            return backend.readUserFile(name);
+        };
+    }
     /** @type {Promise<any> | undefined} */
     let defaults;
     function loadDefaults() {
@@ -54,6 +70,10 @@ export function installWebHost({ identity, backend, store }) {
     const resources = createResources();
     /** @type {CommandHandlers} */
     const commands = {
+        ...(backend.uploadUserFile ? {
+            upload_user_file: ({ name, data_base64 }) => backend.uploadUserFile(name, data_base64),
+            delete_user_file: ({ path }) => backend.deleteUserFile(path),
+        } : {}),
         ...createReadCommands(st),
         ...createChatCommands(st, resources),
         ...resources.commands,

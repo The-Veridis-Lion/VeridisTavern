@@ -752,7 +752,31 @@ export function cancelPendingSettingsSave() {
     cancelDebounce(scheduleSettingsSave);
 }
 
-export const saveCharacterDebounced = debounce(() => $('#create_button').trigger('click'), DEFAULT_SAVE_EDIT_TIMEOUT);
+/** @type {string|null} */
+let pendingCharacterEditAvatar = null;
+let characterFormVersion = 0;
+let characterEditQueue = Promise.resolve();
+const submitCharacterEditDebounced = debounce(flushCharacterFormEdit, DEFAULT_SAVE_EDIT_TIMEOUT);
+
+function getCharacterFormAvatar() {
+    if ($('#form_create').attr('actiontype') !== 'editcharacter') return null;
+    const avatar = String($('#avatar_url_pole').val() || '');
+    return avatar && avatar === characters[this_chid]?.avatar ? avatar : null;
+}
+
+function flushCharacterFormEdit() {
+    const avatar = pendingCharacterEditAvatar;
+    pendingCharacterEditAvatar = null;
+    cancelDebounce(submitCharacterEditDebounced);
+    if (avatar && avatar === getCharacterFormAvatar()) void createOrEditCharacter();
+}
+
+export function saveCharacterDebounced() {
+    const avatar = getCharacterFormAvatar();
+    if (!avatar) return;
+    pendingCharacterEditAvatar = avatar;
+    submitCharacterEditDebounced();
+}
 
 let sessionStateFlushPromise = null;
 let sessionFlushStartedWithChatSave = false;
@@ -1580,7 +1604,7 @@ export async function selectCharacterById(id, { switchMenu = true, chatFile, nav
         const stillHere = captureChatNavigation();
         await unshallowCharacter(this_chid);
         if (!stillHere() || selected_group || String(this_chid) !== String(id)) return;
-        select_selected_character(this_chid, { switchMenu });
+        if (switchMenu || menu_type !== 'create') select_selected_character(this_chid, { switchMenu });
     }
 
     if (!selected_group && String(this_chid) === String(id)) {
@@ -1982,6 +2006,7 @@ export function getCharacterSource(chId = this_chid) {
 }
 
 async function applyCharactersSnapshot(getData) {
+    flushCharacterFormEdit();
     void checkAssistantImage(getData.some(character => character.avatar === defaultAssistantAvatar));
     const previousCharacter = characters[this_chid];
     const previousAvatar = previousCharacter?.avatar;
@@ -8811,6 +8836,7 @@ export function setExternalAbortController(controller) {
  * @param {number|string|undefined} value
  */
 export function setCharacterId(value) {
+    if (String(value) !== this_chid) flushCharacterFormEdit();
     switch (typeof value) {
         case 'bigint':
         case 'number':
@@ -9220,19 +9246,22 @@ async function saveChatUnsafe({ chatName, withMetadata, mesId, force = false, ch
  */
 async function read_avatar_load(input) {
     if (input.files && input.files[0]) {
-        if (selected_button == 'create') {
-            create_save.avatar = input.files;
-        }
-
+        const creating = $('#form_create').attr('actiontype') === 'createcharacter';
+        const avatar = creating ? null : getCharacterFormAvatar();
+        if (!creating && !avatar) return;
+        const formVersion = characterFormVersion;
         crop_data = undefined;
         const file = input.files[0];
+        const isCurrent = () => characterFormVersion === formVersion && input.isConnected && input.files?.[0] === file
+            && (creating || getCharacterFormAvatar() === avatar);
         const fileData = await getBase64Async(file);
+        if (!isCurrent()) return;
 
         if (!power_user.never_resize_avatars) {
             const dlg = new Popup('Set the crop position of the avatar image', POPUP_TYPE.CROP, '', { label: t`Set the crop position of the avatar image`, cropImage: fileData });
             const croppedImage = await dlg.show();
 
-            if (!croppedImage) {
+            if (!croppedImage || !isCurrent()) {
                 return;
             }
 
@@ -9242,16 +9271,13 @@ async function read_avatar_load(input) {
             $('#avatar_load_preview').attr('src', fileData);
         }
 
-        if (menu_type == 'create') {
+        if (creating) {
+            create_save.avatar = input.files;
             return;
         }
 
         await createOrEditCharacter();
-
-        const formData = new FormData(/** @type {HTMLFormElement} */($('#form_create').get(0)));
-        const avatarKey = formData.get('avatar_url').toString();
-
-        await refreshCharacterAvatarImages(avatarKey);
+        if (avatar) await refreshCharacterAvatarImages(avatar);
         console.log('Avatar refreshed');
     }
 }
@@ -9459,9 +9485,9 @@ async function getChatResult({ allowNewChat, isCurrent }) {
     }
     await loadItemizedPrompts(getCurrentChatId(), isCurrent);
     if (!isCurrent()) return;
+    select_selected_character(this_chid);
     await printMessages({ frontendSourceHandoffEvent: event_types.CHAT_LOADED, isCurrent });
     if (!isCurrent()) return;
-    select_selected_character(this_chid);
 
     await eventSource.emit(event_types.CHAT_CHANGED, (getCurrentChatId()));
     if (!isCurrent()) return;
@@ -10556,6 +10582,7 @@ export function select_rm_info(type, charId, previousCharId = null) {
     }
     if (type === 'char_create') {
         toastr.success(t`Character Created: ${displayName}`);
+        setMenuType('characters');
     }
     if (type === 'group_create') {
         toastr.success(t`Group Created`);
@@ -10651,6 +10678,9 @@ function setControlVisibility(controls, visible) {
 
 /** Prepare the shared form without filling it with the other mode's data. */
 function prepareCharacterForm(mode, switchMenu) {
+    flushCharacterFormEdit();
+    characterFormVersion++;
+    crop_data = undefined;
     // Switching files for an already open character still updates the form
     // and emits CHARACTER_EDITOR_OPENED, without restarting the panel fade.
     if (switchMenu && (menu_type !== mode || document.getElementById('rm_ch_create_block')?.style.display !== 'block')) {
@@ -10741,6 +10771,8 @@ export function select_selected_character(chid, { switchMenu = true } = {}) {
 /** Selects the right menu for creating a new character. */
 function select_rm_create() {
     prepareCharacterForm('create', true);
+    $('#form_create').attr('actiontype', 'createcharacter');
+    $('#avatar_url_pole').val('');
     if (create_save.avatar) {
         const addAvatarInput = /** @type {HTMLInputElement} */ ($('#add_avatar_button').get(0));
         addAvatarInput.files = create_save.avatar;
@@ -10777,7 +10809,6 @@ function select_rm_create() {
     updateFavButtonState(false);
     checkEmbeddedWorld();
 
-    $('#form_create').attr('actiontype', 'createcharacter');
 }
 
 function select_rm_characters() {
@@ -11745,20 +11776,30 @@ export async function createOrEditCharacter(e) {
         return;
     }
 
+    const form = /** @type {HTMLFormElement} */ (document.getElementById('form_create'));
+    const creating = form.getAttribute('actiontype') === 'createcharacter';
+    const avatar = creating ? null : getCharacterFormAvatar();
+    if (!creating && !avatar) return;
     $('#rm_info_avatar').html('');
-    const formData = new FormData(/** @type {HTMLFormElement} */($('#form_create').get(0)));
+    if (avatar && pendingCharacterEditAvatar === avatar) {
+        pendingCharacterEditAvatar = null;
+        cancelDebounce(submitCharacterEditDebounced);
+    }
+    const formVersion = characterFormVersion;
+    const formData = new FormData(form);
     formData.set('fav', String(fav_ch_checked));
     const isNewChat = e instanceof CustomEvent && e.type === 'newChat';
+    const cropQuery = crop_data == null ? '' : `?crop=${encodeURIComponent(JSON.stringify(crop_data))}`;
+    const headers = getRequestHeaders({ omitContentType: true });
+    const submittedFile = formData.get('avatar');
 
-    const rawFile = formData.get('avatar');
-    if (rawFile instanceof File) {
-        const convertedFile = await ensureImageFormatSupported(rawFile);
-        formData.set('avatar', convertedFile);
+    async function prepareAvatar() {
+        if (submittedFile instanceof File && submittedFile.size) {
+            formData.set('avatar', await ensureImageFormatSupported(submittedFile));
+        }
     }
 
-    const headers = getRequestHeaders({ omitContentType: true });
-
-    if ($('#form_create').attr('actiontype') == 'createcharacter') {
+    if (creating) {
         if (String($('#character_name_pole').val()).length === 0) {
             $('#character_name_pole').attr('aria-invalid', 'true').trigger('focus');
             toastr.error(t`Name is required`);
@@ -11770,21 +11811,15 @@ export async function createOrEditCharacter(e) {
         }
         const finish = beginChatWork();
         try {
-            //if the character name text area isn't empty (only posible when creating a new character)
-            let url = '/api/characters/create';
-
-            if (crop_data != undefined) {
-                url += `?crop=${encodeURIComponent(JSON.stringify(crop_data))}`;
-            }
-
             formData.delete('alternate_greetings');
             for (const value of create_save.alternate_greetings) {
                 formData.append('alternate_greetings', value);
             }
 
             formData.append('extensions', JSON.stringify(create_save.extensions));
+            await prepareAvatar();
 
-            const fetchResult = await fetch(url, {
+            const fetchResult = await fetch('/api/characters/create' + cropQuery, {
                 method: 'POST',
                 headers: headers,
                 body: formData,
@@ -11801,7 +11836,8 @@ export async function createOrEditCharacter(e) {
                 .filter(Boolean);
             const avatarId = await fetchResult.text();
 
-            setCharacterPopupOpen(false);
+            const ownsForm = characterFormVersion === formVersion;
+            if (ownsForm) setCharacterPopupOpen(false);
             const fields = [
                 { id: '#character_name_pole', callback: value => create_save.name = value },
                 { id: '#description_textarea', callback: value => create_save.description = value },
@@ -11827,7 +11863,7 @@ export async function createOrEditCharacter(e) {
 
             fields.forEach(field => {
                 const fieldValue = field.defaultValue !== undefined ? field.defaultValue : '';
-                $(field.id).val(fieldValue);
+                if (ownsForm) $(field.id).val(fieldValue);
                 field.callback && field.callback(fieldValue);
             });
 
@@ -11840,13 +11876,12 @@ export async function createOrEditCharacter(e) {
             }
             create_save.extra_books = [];
 
-            $('#character_popup-button-h3').text('Create character');
-
             create_save.avatar = null;
-
-            $('#add_avatar_button').replaceWith(
-                $('#add_avatar_button').val('').clone(true),
-            );
+            if (ownsForm) {
+                $('#character_popup-button-h3').text('Create character');
+                $('#add_avatar_button').replaceWith($('#add_avatar_button').val('').clone(true));
+                crop_data = undefined;
+            }
 
             let oldSelectedChar = null;
             if (this_chid !== undefined) {
@@ -11860,9 +11895,7 @@ export async function createOrEditCharacter(e) {
             createTagMapFromList('#tagList', avatarId);
             await getCharacters();
 
-            select_rm_info('char_create', avatarId, oldSelectedChar);
-
-            crop_data = undefined;
+            if (characterFormVersion === formVersion) select_rm_info('char_create', avatarId, oldSelectedChar);
         } catch (error) {
             console.error('Error creating character', error);
             toastr.error(t`Failed to create character`);
@@ -11870,23 +11903,18 @@ export async function createOrEditCharacter(e) {
             finish();
         }
     } else {
+        const isNavigationCurrent = captureChatNavigation();
+        const chatId = getCurrentChatId();
+        const isCurrent = () => isNavigationCurrent() && !selected_group && characters[this_chid]?.avatar === avatar && getCurrentChatId() === chatId;
+        formData.delete('alternate_greetings');
+        const alternateGreetings = characters[this_chid]?.data?.alternate_greetings;
+        for (const value of Array.isArray(alternateGreetings) ? alternateGreetings : []) {
+            formData.append('alternate_greetings', value);
+        }
         const finish = beginChatWork();
-        try {
-            let url = '/api/characters/edit';
-
-            if (crop_data != undefined) {
-                url += `?crop=${encodeURIComponent(JSON.stringify(crop_data))}`;
-            }
-
-            formData.delete('alternate_greetings');
-            const chid = $('.open_alternate_greetings').data('chid');
-            if (characters[chid] && Array.isArray(characters[chid]?.data?.alternate_greetings)) {
-                for (const value of characters[chid].data.alternate_greetings) {
-                    formData.append('alternate_greetings', value);
-                }
-            }
-
-            const fetchResult = await fetch(url, {
+        const write = characterEditQueue.then(async () => {
+            await prepareAvatar();
+            const fetchResult = await fetch('/api/characters/edit' + cropQuery, {
                 method: 'POST',
                 headers: headers,
                 body: formData,
@@ -11896,28 +11924,33 @@ export async function createOrEditCharacter(e) {
             if (!fetchResult.ok) {
                 throw new Error('Fetch result is not ok');
             }
-
-            await getOneCharacter(formData.get('avatar_url'));
+            await getOneCharacter(avatar);
+        });
+        characterEditQueue = write.catch(() => {});
+        try {
+            await write;
             favsToHotswap(); // Update fav state
 
-            $('#add_avatar_button').replaceWith(
-                $('#add_avatar_button').val('').clone(true),
-            );
-            $('#create_button').attr('value', 'Save');
-            crop_data = undefined;
-            await eventSource.emit(event_types.CHARACTER_EDITED, { detail: { id: this_chid, character: characters[this_chid] } });
+            const avatarInput = /** @type {HTMLInputElement} */ (document.getElementById('add_avatar_button'));
+            if (characterFormVersion === formVersion && getCharacterFormAvatar() === avatar
+                && (!avatarInput.files?.length || avatarInput.files[0] === submittedFile)) {
+                $('#add_avatar_button').replaceWith($('#add_avatar_button').val('').clone(true));
+                crop_data = undefined;
+            }
+            const index = characters.findIndex(card => card.avatar === avatar);
+            if (index === -1) return;
+            await eventSource.emit(event_types.CHARACTER_EDITED, { detail: { id: String(index), character: characters[index] } });
+            if (!isCurrent()) return;
 
             // Recreate the chat if it hasn't been used at least once (i.e. with continue).
             const message = getFirstMessage();
             const shouldRegenerateMessage =
                 !isNewChat &&
                 message.mes &&
-                !selected_group &&
                 !chat_metadata.tainted &&
                 (chat.length === 0 || (chat.length === 1 && !chat[0].is_user && !chat[0].is_system));
 
             if (shouldRegenerateMessage) {
-                const isCurrent = captureChatNavigation();
                 let messageId;
                 await withChatSurfaceStructureMutation(async () => {
                     replaceChatContents([message]);

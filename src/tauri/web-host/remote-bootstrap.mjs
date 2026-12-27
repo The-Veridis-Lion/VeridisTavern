@@ -1,6 +1,7 @@
 import { installWebHost } from './install.js';
 import { pairRemote } from './remote-backend.mjs';
 import { installExtensionFrames } from './extension-frames.mjs';
+import { installMvuNotifications } from './mvu-notifications.mjs';
 
 // In a LAN HTTP context randomUUID may be absent, but getRandomValues works.
 // Web Host and unmodified frontend plugins both consume the platform API.
@@ -43,7 +44,16 @@ async function start() {
     const backend = await pairRemote({ tab, onExpired: reconnect, onOffline: offline });
     if (!backend) return reconnect();
     installExtensionFrames();
+    installMvuNotifications(window.toastr);
+    // Match the native mobile renderer. Keep pinch zoom and the user's font scale.
+    document.documentElement.style.setProperty('-webkit-text-size-adjust', '100%');
     Object.defineProperty(window, '__VT_LAN_BROWSER__', { value: true });
+    Object.defineProperty(window, '__VT_LAN_UPLOAD_PERSONA_AVATAR__', { value: backend.uploadPersonaAvatar });
+    document.getElementById('persona_delete_button')?.classList.add('displayNone');
+    Object.defineProperty(window, '__VT_LAN_BROWSER_SAVE_CHARACTER__', { value: backend.saveCharacter });
+    Object.defineProperty(window, '__VT_LAN_READ_PRESET__', { value: backend.readCompletionPreset });
+    Object.defineProperty(window, '__VT_LAN_SAVE_PRESET__', { value: backend.saveCompletionPreset });
+    Object.defineProperty(window, '__VT_LAN_SAVE_PRESET_SCRIPTS__', { value: backend.saveCompletionPresetScripts });
     Object.defineProperty(window, '__VT_LAN_BROWSER_PREVIEW__', { value: html => backend.preview(html) });
     let state = null;
     installWebHost({
@@ -53,6 +63,9 @@ async function start() {
     await import('../../init.js');
     const main = await import('../../script.js');
     main.eventSource.on(main.event_types.APP_READY, async () => {
+        // Record mobile defaults locally before the first user edit.
+        await main.saveSettings();
+        backend.enableSettingsEdits();
         const model = await backend.approvedProvider();
         if (model) { main.setOnlineStatus(model); main.resultCheckStatus(); }
     });
@@ -78,6 +91,7 @@ async function start() {
         try {
             await main.waitForGenerationIdle();
             await main.saveChatConditional();
+            if (!await main.saveSettings()) throw new Error('Settings not saved');
             await backend.end();
             sessionStorage.removeItem('vt-browser-tab');
             location.replace('/#ended');

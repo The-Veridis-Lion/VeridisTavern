@@ -13,6 +13,8 @@ fn registered_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
         #[cfg(desktop)]
         super::lan_web_commands::lan_web_status,
         #[cfg(desktop)]
+        super::lan_web_commands::resume::lan_web_resume,
+        #[cfg(desktop)]
         super::lan_web_commands::lan_web_start,
         #[cfg(desktop)]
         super::lan_web_commands::lan_web_pick_file,

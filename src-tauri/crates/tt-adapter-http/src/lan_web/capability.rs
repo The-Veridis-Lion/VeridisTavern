@@ -2,6 +2,14 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod completion_preset;
+pub use completion_preset::browser_preset;
+mod helper_scripts;
+mod presentation_settings;
+pub use presentation_settings::{PresentationSettingsWrite, browser_quick_reply, browser_theme};
+mod settings_patch;
+pub use settings_patch::SettingsPatch;
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CapabilityRequest {
@@ -15,8 +23,15 @@ pub struct CapabilityRequest {
 pub enum Capability {
     Version(Option<()>),
     SettingsRead(Empty),
+    ThemeWrite(PresentationSettingsWrite),
+    QuickReplyWrite(PresentationSettingsWrite),
+    SettingsPatch(SettingsPatch),
+    CompletionPresetRead(WorldRef),
+    CompletionPresetSave(CompletionPresetSave),
     CharacterList(Empty),
     CharacterRead(CharacterRef),
+    CharacterCreate(CharacterSave),
+    CharacterEdit(CharacterSave),
     ChatList(ChatListRef),
     ChatSearch(ChatSearch),
     GroupSearch(GroupSearch),
@@ -24,6 +39,8 @@ pub enum Capability {
     RecentGroupChats(RecentGroupChats),
     GroupList(Empty),
     AvatarList(Empty),
+    PersonaList(Empty),
+    PersonaAvatarUpload(PersonaAvatarUpload),
     ProviderPresence(Empty),
     BackgroundList(Empty),
     BackgroundFolderList(Empty),
@@ -36,7 +53,12 @@ pub enum Capability {
     WriteFinish(WriteFinish),
     WriteAbort(WriteAbort),
     WorldRead(WorldRef),
+    WorldList(Empty),
+    WorldName(WorldName),
     WorldWriteBegin(WorldWriteBegin),
+    UserFileRead(UserFileRef),
+    UserFileUpload(UserFileUpload),
+    UserFileDelete(UserFileRef),
     PreviewCreate(PreviewCreate),
     TokenBatch(TokenBatch),
     TokenPrefixes(TokenPrefixes),
@@ -49,6 +71,24 @@ pub enum Capability {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Empty {}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorldName {
+    pub name: String,
+    pub import_filename: bool,
+}
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UserFileRef {
+    pub name: String,
+}
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UserFileUpload {
+    pub name: String,
+    pub data: String,
+}
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BackgroundMetadata {
@@ -59,6 +99,65 @@ pub struct BackgroundMetadata {
 #[serde(deny_unknown_fields)]
 pub struct CharacterRef {
     pub avatar_url: String,
+}
+
+pub const MAX_CREATE_AVATAR_BYTES: usize = 320 * 1024;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CharacterSave {
+    pub avatar_url: Option<String>,
+    pub character: Value,
+    pub avatar: Option<String>,
+    pub crop: Option<CharacterAvatarCrop>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CharacterAvatarCrop {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub want_resize: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PersonaAvatarUpload {
+    pub avatar: String,
+    pub overwrite_name: Option<String>,
+    pub crop: Option<CharacterAvatarCrop>,
+}
+
+impl CharacterSave {
+    pub fn extensions_only(&self) -> bool {
+        self.character
+            .as_object()
+            .is_some_and(|c| c.len() == 1 && c.get("extensions").is_some_and(Value::is_object))
+            && self.avatar.is_none()
+            && self.crop.is_none()
+    }
+
+    fn valid(&self) -> bool {
+        if self.avatar_url.is_some() && self.extensions_only() {
+            return true;
+        }
+        self.character
+            .get("name")
+            .and_then(Value::as_str)
+            .is_some_and(name)
+            && ["file_name", "json_data", "chat"]
+                .into_iter()
+                .all(|key| self.character.get(key).is_none())
+            && self.avatar.as_ref().is_none_or(|data| {
+                !data.is_empty() && data.len() <= MAX_CREATE_AVATAR_BYTES.div_ceil(3) * 4
+            })
+            && self
+                .crop
+                .as_ref()
+                .is_none_or(|crop| self.avatar.is_some() && crop.width > 0 && crop.height > 0)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -190,6 +289,25 @@ pub struct WorldRef {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct CompletionPresetSave {
+    pub name: String,
+    pub source: Option<String>,
+    pub changes: serde_json::Map<String, Value>,
+    pub script_layout: Option<Vec<Value>>,
+}
+
+impl CompletionPresetSave {
+    pub fn apply_to(&self, native: &mut Value) -> Option<()> {
+        if let Some(layout) = &self.script_layout {
+            let scripts = native.pointer_mut("/extensions/tavern_helper/scripts")?;
+            return helper_scripts::apply_layout(scripts, layout);
+        }
+        completion_preset::apply_browser_edits(native, &self.changes)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GenerationStatus {
     pub profile: String,
 }
@@ -199,6 +317,66 @@ pub struct GenerationStatus {
 pub struct GenerationStart {
     pub profile: String,
     pub messages: Vec<Value>,
+    pub parameters: Option<serde_json::Map<String, Value>>,
+}
+
+impl GenerationStart {
+    pub fn into_provider_payload(self, plan: &Value) -> Option<serde_json::Map<String, Value>> {
+        let mut payload = plan.as_object()?.clone();
+        if let Some(parameters) = self.parameters {
+            Self::apply_request_parameters(&mut payload, parameters);
+        }
+        payload.insert("messages".into(), Value::Array(self.messages));
+        Some(payload)
+    }
+
+    fn apply_request_parameters(
+        payload: &mut serde_json::Map<String, Value>,
+        mut parameters: serde_json::Map<String, Value>,
+    ) {
+        // Keep authentication, endpoints, routing and provider overrides in the native plan.
+        // The browser rebuilds these fields for the current chat. Their absence is meaningful.
+        for key in [
+            "type",
+            "temperature",
+            "frequency_penalty",
+            "presence_penalty",
+            "top_p",
+            "top_k",
+            "top_a",
+            "min_p",
+            "repetition_penalty",
+            "logit_bias",
+            "stop",
+            "include_reasoning",
+            "reasoning_effort",
+            "verbosity",
+            "seed",
+            "assistant_prefill",
+            "json_schema",
+            "user_name",
+            "char_name",
+            "group_names",
+        ] {
+            if let Some(value) = parameters.remove(key) {
+                payload.insert(key.into(), value);
+            } else {
+                payload.remove(key);
+            }
+        }
+        if let Some(stream) = parameters.remove("stream") {
+            payload.insert("stream".into(), stream);
+        }
+        // Preserve the desktop's ceiling even if a phone-side script changes response length.
+        for key in ["max_tokens", "max_completion_tokens"] {
+            if let (Some(maximum), Some(requested)) = (
+                payload.get(key).and_then(Value::as_u64),
+                parameters.get(key).and_then(Value::as_u64),
+            ) {
+                payload.insert(key.into(), Value::from(maximum.min(requested)));
+            }
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -239,7 +417,7 @@ fn uuid(value: &str) -> bool {
 
 impl CapabilityRequest {
     pub fn parse(body: &[u8]) -> Option<Self> {
-        if body.len() > 512 * 1024 {
+        if body.len() > super::request::DOCUMENT_LIMIT {
             return None;
         }
         // Verify envelope before decoding the tagged operation. No extra properties.
@@ -252,6 +430,19 @@ impl CapabilityRequest {
         {
             return None;
         }
+        if body.len() > super::request::BODY_LIMIT
+            && !matches!(
+                obj["operation"].as_str()?,
+                "settingsPatch"
+                    | "completionPresetSave"
+                    | "generationStart"
+                    | "characterEdit"
+                    | "characterCreate"
+                    | "userFileUpload"
+            )
+        {
+            return None;
+        }
         let request: Self = serde_json::from_value(obj).ok()?;
         (uuid(&request.id) && request.capability.valid()).then_some(request)
     }
@@ -260,7 +451,19 @@ impl CapabilityRequest {
 impl Capability {
     fn valid(&self) -> bool {
         match self {
+            Self::ThemeWrite(v) => v.valid_theme(),
+            Self::QuickReplyWrite(v) => v.valid_quick_reply(),
             Self::CharacterRead(v) => name(&v.avatar_url),
+            Self::PersonaAvatarUpload(v) => {
+                v.overwrite_name.as_deref().is_none_or(name)
+                    && !v.avatar.is_empty()
+                    && v.avatar.len() <= MAX_CREATE_AVATAR_BYTES.div_ceil(3) * 4
+                    && v.crop
+                        .as_ref()
+                        .is_none_or(|crop| crop.width > 0 && crop.height > 0)
+            }
+            Self::CharacterCreate(v) => v.avatar_url.is_none() && v.valid(),
+            Self::CharacterEdit(v) => v.avatar_url.as_deref().is_some_and(name) && v.valid(),
             Self::ChatList(v) => name(&v.avatar_url),
             Self::ChatRead(v) | Self::ChatSelect(v) => name(&v.avatar_url) && name(&v.file_name),
             Self::ChatSearch(v) => {
@@ -278,7 +481,25 @@ impl Capability {
             Self::RecentGroupChats(v) => {
                 v.chat_ids.iter().all(|id| name(id)) && v.pinned.iter().all(|p| name(&p.chat_id))
             }
-            Self::WorldRead(v) => name(&v.name),
+            Self::WorldRead(v) | Self::CompletionPresetRead(v) => name(&v.name),
+            Self::WorldName(v) => !v.name.is_empty() && v.name.len() <= 1024,
+            Self::UserFileRead(v) | Self::UserFileDelete(v) => name(&v.name),
+            Self::UserFileUpload(v) => {
+                name(&v.name)
+                    && !v.data.is_empty()
+                    && v.data.len() <= (8 * 1024 * 1024_usize).div_ceil(3) * 4
+            }
+            Self::SettingsPatch(v) => v.valid(),
+            Self::CompletionPresetSave(v) => {
+                name(&v.name)
+                    && !v.name.trim().is_empty()
+                    && v.source.as_deref().is_none_or(name)
+                    && if v.script_layout.is_some() {
+                        v.source.as_deref() == Some(v.name.as_str()) && v.changes.is_empty()
+                    } else {
+                        !v.changes.is_empty()
+                    }
+            }
             Self::WorldWriteBegin(v) => (1..=32 * 1024 * 1024).contains(&v.expected_size),
             Self::PreviewCreate(v) => !v.html.is_empty() && v.html.len() <= 256 * 1024,
             Self::ChatWriteBegin(v) => {
@@ -301,6 +522,10 @@ impl Capability {
             Self::GenerationClose(v) => uuid(&v.stream),
             Self::GenerationStart(v) => {
                 uuid(&v.profile)
+                    && v.parameters
+                        .as_ref()
+                        .and_then(|p| p.get("stream"))
+                        .is_none_or(Value::is_boolean)
                     && !v.messages.is_empty()
                     && v.messages.len() <= 10000
                     && v.messages.iter().all(|m| {
@@ -322,7 +547,16 @@ impl Capability {
     pub fn mutates(&self) -> bool {
         matches!(
             self,
-            Self::ChatSelect(_)
+            Self::CharacterCreate(_)
+                | Self::UserFileUpload(_)
+                | Self::UserFileDelete(_)
+                | Self::CharacterEdit(_)
+                | Self::SettingsPatch(_)
+                | Self::ThemeWrite(_)
+                | Self::QuickReplyWrite(_)
+                | Self::CompletionPresetSave(_)
+                | Self::PersonaAvatarUpload(_)
+                | Self::ChatSelect(_)
                 | Self::ChatWriteBegin(_)
                 | Self::WorldWriteBegin(_)
                 | Self::WriteChunk(_)
@@ -349,84 +583,51 @@ pub fn project_browser_settings(defaults: &Value, aggregate: &Value) -> Option<V
     let mut settings = defaults.clone();
     let out = settings.as_object_mut()?;
     let input = incoming.as_object()?;
-    for key in [
-        "username",
-        "user_avatar",
-        "active_character",
-        "active_group",
-        "amount_gen",
-        "max_context",
-        "firstRun",
-        "background",
-        "swipes",
-        "tags",
-        "tag_map",
-        "world_info_settings",
-    ] {
+    for &key in settings_patch::COMMON {
         if let Some(v) = input.get(key) {
             out.insert(key.to_owned(), v.clone());
         }
     }
     out.insert("firstRun".into(), Value::Bool(false));
+    if input.get("main_api").and_then(Value::as_str) == Some("openai") {
+        out.insert("main_api".into(), Value::String("openai".into()));
+    }
     // Visual/prompt conventions and persona records only. Native provider credentials,
     // request proxy, API URL, auth headers and arbitrary plugin settings are omitted.
     if let (Some(dst), Some(src)) = (
         out.get_mut("power_user").and_then(Value::as_object_mut),
         input.get("power_user").and_then(Value::as_object),
     ) {
-        for key in [
-            "theme",
-            "fast_ui_mode",
-            "theme_bindings",
-            "theme_fallback",
-            "avatar_style",
-            "chat_display",
-            "chat_width",
-            "font_scale",
-            "blur_strength",
-            "shadow_width",
-            "main_text_color",
-            "italics_text_color",
-            "underline_text_color",
-            "quote_text_color",
-            "chat_tint_color",
-            "blur_tint_color",
-            "user_mes_blur_tint_color",
-            "bot_mes_blur_tint_color",
-            "shadow_color",
-            "custom_css",
-            "noShadows",
-            "waifuMode",
-            "auto_fix_generated_markdown",
-            "markdown_escape_strings",
-            "send_on_enter",
-            "timestamps_enabled",
-            "mesIDDisplay_enabled",
-            "hideChatAvatars_enabled",
-            "auto_scroll_chat_to_bottom",
-            "auto_load_chat",
-            "personas",
-            "persona_descriptions",
-            "persona",
-            "tokenizer",
-            "token_padding",
-            "collapse_newlines",
-            "strip_examples",
-            "pin_examples",
-            "trim_sentences",
-        ] {
+        for &key in settings_patch::POWER {
             if let Some(v) = src.get(key) {
                 dst.insert(key.to_owned(), v.clone());
             }
         }
     }
     if let (Some(dst), Some(src)) = (
+        out.get_mut("power_user").and_then(Value::as_object_mut),
+        incoming
+            .pointer("/power_user/reasoning")
+            .and_then(Value::as_object),
+    ) {
+        let keys = settings_patch::REASONING.iter().copied();
+        let reasoning = keys
+            .into_iter()
+            .filter_map(|key| {
+                src.get(key)
+                    .filter(|v| v.is_string() || v.is_boolean() || v.is_number())
+                    .map(|v| (key.to_owned(), v.clone()))
+            })
+            .collect();
+        dst.insert("reasoning".into(), Value::Object(reasoning));
+    }
+    if let (Some(dst), Some(src)) = (
         out.get_mut("extension_settings")
             .and_then(Value::as_object_mut),
         input.get("extension_settings").and_then(Value::as_object),
     ) {
-        // Only the display options and feature flags. Never copy script libraries,
-        // global variables, listener URLs or other extension-owned private data.
+        // Expose the helper's executable definitions and scope decisions, never
+        // its private variable stores, listener configuration or account data.
         for (key, sections) in [
             ("tavern_helper", &["render", "macro"][..]),
             ("TavernHelper", &["render", "macro"][..]),
@@ -441,42 +642,70 @@ pub fn project_browser_settings(defaults: &Value, aggregate: &Value) -> Option<V
                                 v.is_boolean()
                                     || v.is_number()
                                     || (*k == "collapse_code_block"
-                                        && matches!(v.as_str(), Some("all" | "none" | "rendered")))
+                                        && matches!(
+                                            v.as_str(),
+                                            Some("all" | "none" | "frontend_only")
+                                        ))
                             })
                             .map(|(k, v)| (k.clone(), v.clone()))
                             .collect();
                         fields.insert(section.to_owned(), Value::Object(safe));
                     }
                 }
-                // Preserve explicit, per-character script decisions. Never export
-                // global/preset scripts, variables or their enable switches.
                 if let Some(script) = value.get("script") {
-                    let mut decisions = serde_json::Map::new();
-                    for key in ["enabled", "popuped"] {
-                        if let Some(avatars) = script
-                            .get(key)
-                            .and_then(|v| v.get("characters"))
-                            .and_then(Value::as_array)
-                        {
-                            let characters: Vec<_> = avatars
-                                .iter()
-                                .filter_map(Value::as_str)
-                                .filter(|v| name(v))
-                                .collect();
-                            decisions.insert(
-                                key.into(),
-                                serde_json::json!({ "characters": characters, "global": false }),
-                            );
-                        }
-                    }
-                    if !decisions.is_empty() {
-                        fields.insert("script".into(), Value::Object(decisions));
-                    }
+                    fields.insert("script".into(), helper_scripts::global(script));
                 }
                 if let Some(enabled) = value.get("enabled_extension").and_then(Value::as_bool) {
                     fields.insert("enabled_extension".into(), Value::Bool(enabled));
                 }
                 dst.insert(key.to_owned(), Value::Object(fields));
+            }
+        }
+        if let Some(transfer) = src.get("presetTransfer") {
+            dst.insert(
+                "presetTransfer".into(),
+                settings_patch::project_groups(transfer),
+            );
+        }
+        if let Some(options) = src.get("mvu_settings") {
+            // MVU announces migrations again when these already-set flags are absent.
+            // Its settings also contain extra-model credentials, so project individual flags.
+            let mut mvu = serde_json::Map::new();
+            for (section, keys) in [
+                (
+                    "通知",
+                    &[
+                        "MVU框架加载成功",
+                        "变量初始化成功",
+                        "变量更新出错",
+                        "额外模型解析中",
+                    ][..],
+                ),
+                (
+                    "internal",
+                    &[
+                        "已提醒更新了配置界面",
+                        "已提醒自动清理旧变量功能",
+                        "已提醒更新了API温度等配置",
+                        "已默认开启自动清理旧变量功能",
+                        "已提醒内置破限",
+                        "已提醒额外模型同时请求",
+                    ][..],
+                ),
+            ] {
+                let flags: serde_json::Map<_, _> = keys
+                    .iter()
+                    .filter_map(|&key| {
+                        let value = options.get(section)?.get(key)?.as_bool()?;
+                        Some((key.to_owned(), Value::Bool(value)))
+                    })
+                    .collect();
+                if !flags.is_empty() {
+                    mvu.insert(section.to_owned(), Value::Object(flags));
+                }
+            }
+            if !mvu.is_empty() {
+                dst.insert("mvu_settings".into(), Value::Object(mvu));
             }
         }
         if let Some(options) = src.get("EjsTemplate").and_then(Value::as_object) {
@@ -533,6 +762,31 @@ pub fn project_browser_settings(defaults: &Value, aggregate: &Value) -> Option<V
             result.insert(key.to_owned(), v.clone());
         }
     }
+    if let Some(themes) = aggregate["themes"].as_array() {
+        result.insert(
+            "browserThemeBaselines".into(),
+            Value::Array(themes.iter().map(browser_theme).collect()),
+        );
+    }
+    if let Some(sets) = aggregate["quickReplyPresets"].as_array() {
+        result.insert(
+            "browserQuickReplyBaselines".into(),
+            Value::Array(
+                sets.iter()
+                    .filter(|set| browser_quick_reply(set))
+                    .cloned()
+                    .collect(),
+            ),
+        );
+    }
+    if let Some(dst) = out.get_mut("oai_settings") {
+        completion_preset::project(
+            dst,
+            input.get("oai_settings").unwrap_or(&incoming),
+            aggregate,
+            &mut result,
+        )?;
+    }
     result.insert(
         "settings".into(),
         Value::String(serde_json::to_string(&settings).ok()?),
@@ -546,6 +800,7 @@ pub fn project_browser_settings(defaults: &Value, aggregate: &Value) -> Option<V
                 .unwrap_or(true),
         ),
     );
+    result.insert("editable".into(), settings_patch::editable());
     result.insert("enable_extensions_auto_update".into(), Value::Bool(false));
     result.insert("enable_accounts".into(), Value::Bool(false));
     for key in [
@@ -558,7 +813,9 @@ pub fn project_browser_settings(defaults: &Value, aggregate: &Value) -> Option<V
         "textgenerationwebui_presets",
         "textgenerationwebui_preset_names",
     ] {
-        result.insert(key.to_owned(), Value::Array(vec![]));
+        result
+            .entry(key.to_owned())
+            .or_insert_with(|| Value::Array(vec![]));
     }
     Some(Value::Object(result))
 }

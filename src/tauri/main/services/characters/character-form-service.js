@@ -1,7 +1,7 @@
 // @ts-check
 
 import { getByPath, mergeObjects, setByPath, unsetByPath } from './form-object-utils.js';
-import { formDataToCreateCharacterDto } from './character-create-mapper.js';
+import { formDataToCreateCharacterDto, parseJsonObjectStrict } from './character-create-mapper.js';
 import { assertCharacterAvatarFileName } from './character-identity.js';
 import { parseCropParam } from './character-request-utils.js';
 
@@ -123,14 +123,28 @@ export function createCharacterFormService({
     /** @param {FormData} formData @param {URL} requestUrl */
     async function editCharacterFromForm(formData, requestUrl) {
         const avatar = avatarUrlFromForm(formData);
+        const file = formData.get('avatar');
+        const crop = parseCropParam(requestUrl);
+        const saveInLan = Reflect.get(globalThis, '__VT_LAN_BROWSER_SAVE_CHARACTER__');
+        if (saveInLan) {
+            // Helper scripts persist extension fields on the outgoing card. The
+            // rest of that form is a snapshot, not an edit of the open card.
+            if (!formData.has('json_data') && !file && formData.has('extensions')) {
+                const extensions = parseJsonObjectStrict(formData.get('extensions'));
+                await saveInLan({ extensions }, null, null, avatar);
+                return;
+            }
+            formData.delete('json_data');
+            const dto = formDataToCreateCharacterDto(formData);
+            await saveInLan(dto, file instanceof Blob && file.size ? file : null, crop, avatar);
+            return;
+        }
         const originalCharacterId = await resolveCharacterId({ avatar });
 
         if (!originalCharacterId) {
             throw new Error('Character not found for edit');
         }
 
-        const file = formData.get('avatar');
-        const crop = parseCropParam(requestUrl);
         const card = buildCharacterCardFromForm(formData);
 
         if (file instanceof Blob && file.size > 0) {
@@ -211,6 +225,8 @@ export function createCharacterFormService({
         const overwriteNameRaw = formData.get('overwrite_name');
         const overwriteName = overwriteNameRaw ? String(overwriteNameRaw) : null;
         const crop = parseCropParam(requestUrl);
+        const uploadViaLan = /** @type {any} */ (window).__VT_LAN_UPLOAD_PERSONA_AVATAR__;
+        if (uploadViaLan) return uploadViaLan(file, overwriteName, crop);
 
         const preferredName = file instanceof File ? file.name : '';
         const fileInfo = await materializeUploadFile(file, {

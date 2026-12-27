@@ -5,6 +5,8 @@ import type { SettingsTranslate } from './SettingsContract';
 
 type LanStatus = {
     running: boolean;
+    resume_pending?: boolean;
+    fingerprint?: string | null;
     addresses: string[];
     url: string | null;
     qr: string | null;
@@ -56,12 +58,13 @@ function LanWeb({ initial, actions, tr, getTopmostModalLayer, open, setOpen }: P
     const [operation, setOperation] = useState<'' | 'approve' | 'change'>('');
     const [error, setError] = useState('');
     const [readError, setReadError] = useState('');
-    const [address, setAddress] = useState(initial.addresses.length === 1 ? initial.addresses[0]! : '');
-    const [port, setPort] = useState('8443');
+    const [endpoint] = useState(() => initial.url ? new URL(initial.url) : null);
+    const [address, setAddress] = useState(endpoint?.hostname ?? (initial.addresses.length === 1 ? initial.addresses[0]! : ''));
+    const [port, setPort] = useState(endpoint?.port || '8443');
     const [http, setHttp] = useState(initial.url?.startsWith('http:') ?? false);
     const [manual, setManual] = useState(false);
     const [paths, setPaths] = useState<Credentials>(noPaths);
-    const [fingerprint, setFingerprint] = useState('');
+    const [fingerprint, setFingerprint] = useState(initial.fingerprint ?? '');
     const [checkedAddress, setCheckedAddress] = useState('');
     // Backend holds one selected identity; serialize lookups and manual operations
     // so a slow previous address cannot overwrite a newer selection.
@@ -275,6 +278,9 @@ function LanWeb({ initial, actions, tr, getTopmostModalLayer, open, setOpen }: P
             ) : (
                 <section>
                     <strong>{tr('Web access is off')}</strong>
+                    {status.resume_pending && <button type="button" disabled={working} onClick={() => void run(actions.stop)}>
+                        {tr('Cancel automatic restart')}
+                    </button>}
                     <p>{tr('Use the same trusted Wi-Fi on both devices. Select this computer’s address.')}</p>
                     <div className="tt-lan-row">
                         <label>{tr('Protocol')}

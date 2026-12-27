@@ -13,6 +13,7 @@ use tt_ports::repositories::secret_repository::SecretRepository;
 pub struct FileSecretRepository {
     secrets_file: PathBuf,
     cache: Arc<Mutex<Option<Secrets>>>,
+    writes: Mutex<()>,
 }
 
 impl FileSecretRepository {
@@ -25,6 +26,7 @@ impl FileSecretRepository {
         Self {
             secrets_file,
             cache: Arc::new(Mutex::new(None)),
+            writes: Mutex::new(()),
         }
     }
 
@@ -116,6 +118,7 @@ impl SecretRepository for FileSecretRepository {
         value: &str,
         label: &str,
     ) -> Result<String, DomainError> {
+        let _write = self.writes.lock().await;
         let mut secrets = self.load().await?;
         let id = secrets.write_secret(key.to_string(), value.to_string(), label.to_string());
         self.save(&secrets).await?;
@@ -132,6 +135,7 @@ impl SecretRepository for FileSecretRepository {
     }
 
     async fn delete_secret(&self, key: &str, id: Option<&str>) -> Result<(), DomainError> {
+        let _write = self.writes.lock().await;
         let mut secrets = self.load().await?;
         if secrets.delete_secret(key, id) {
             self.save(&secrets).await?;
@@ -140,6 +144,7 @@ impl SecretRepository for FileSecretRepository {
     }
 
     async fn rotate_secret(&self, key: &str, id: &str) -> Result<(), DomainError> {
+        let _write = self.writes.lock().await;
         let mut secrets = self.load().await?;
         if secrets.rotate_secret(key, id) {
             self.save(&secrets).await?;
@@ -148,11 +153,29 @@ impl SecretRepository for FileSecretRepository {
     }
 
     async fn rename_secret(&self, key: &str, id: &str, label: &str) -> Result<(), DomainError> {
+        let _write = self.writes.lock().await;
         let mut secrets = self.load().await?;
         if secrets.rename_secret(key, id, label.to_string()) {
             self.save(&secrets).await?;
         }
         Ok(())
+    }
+
+    async fn replace_secret_value(
+        &self,
+        key: &str,
+        id: &str,
+        value: &str,
+    ) -> Result<(), DomainError> {
+        let _write = self.writes.lock().await;
+        let mut secrets = self.load().await?;
+        let entry = secrets
+            .secrets
+            .get_mut(key)
+            .and_then(|entries| entries.iter_mut().find(|entry| entry.id == id))
+            .ok_or_else(|| DomainError::NotFound("API key no longer exists".into()))?;
+        entry.value = value.into();
+        self.save(&secrets).await
     }
 }
 

@@ -87,7 +87,7 @@ pub fn install_windows_tray(
             }
             MENU_STOP_WEB => {
                 use super::commands::lan_web_commands::LanWeb;
-                app.state::<Arc<LanWeb>>().shutdown();
+                app.state::<Arc<LanWeb>>().disable_access();
                 show_web_status(app, false);
                 let _ = present_main_window(&main_window_for_menu);
             }

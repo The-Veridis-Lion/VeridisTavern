@@ -23,11 +23,31 @@ function localize(frame) {
     }
 }
 
+// ACU asks the main window for its live worldbook module before sending a
+// message. Resolve that one request directly. The inline script never runs.
+function installWorldbookBridge() {
+    const head = document.head;
+    const append = head.appendChild;
+    const request = `import("${location.origin}/scripts/world-info.js").then(`;
+    head.appendChild = function (node) {
+        if (node instanceof HTMLScriptElement && node.type === 'module' && !node.src && node.textContent.startsWith(request)) {
+            const id = node.textContent.match(/window\["(__ACU_WI_MODULE_\d+_[a-z0-9]+)"\]/)?.[1];
+            const pending = id && window[id];
+            if (typeof pending?.resolve === 'function' && typeof pending.reject === 'function') {
+                import('../../scripts/world-info.js').then(pending.resolve, pending.reject);
+                return node;
+            }
+        }
+        return append.call(this, node);
+    };
+}
+
 export function installExtensionFrames() {
     const meta = document.querySelector('meta[name="vt-frame-nonce"]');
     if (!meta) return;
     const nonce = meta.content;
     meta.remove();
+    installWorldbookBridge();
     const prototype = HTMLIFrameElement.prototype;
     const descriptor = Object.getOwnPropertyDescriptor(prototype, 'srcdoc');
     if (!descriptor?.set || !descriptor.configurable) return;

@@ -205,11 +205,11 @@ export class SettingsUi {
                 this.color.color = qrs.color;
                 return;
             }
-            // The picker also reports colors set from code, which are not changes.
+            // The picker echoes the initial transparent color as an RGBA value.
             // @ts-ignore
-            if (evt.detail.rgb === qrs.color) return;
-            // @ts-ignore
-            qrs.color = evt.detail.rgb;
+            const color = evt.detail.rgb;
+            if (!qrs.name || color === qrs.color || (qrs.color === 'transparent' && color === 'rgba(0, 0, 0, 0)')) return;
+            qrs.color = color;
             qrs.save();
             this.currentQrSet.updateColor();
         });

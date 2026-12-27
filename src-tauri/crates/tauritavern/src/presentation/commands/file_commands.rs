@@ -126,7 +126,7 @@ fn normalize_relative_path(raw: &str) -> Result<PathBuf, CommandError> {
     Ok(path)
 }
 
-fn validate_upload_name(raw: &str) -> Result<String, CommandError> {
+pub(crate) fn validate_upload_name(raw: &str) -> Result<String, CommandError> {
     let name = String::from(raw).trim().to_string();
     if name.is_empty() {
         return Err(CommandError::BadRequest(
@@ -169,7 +169,7 @@ fn validate_upload_name(raw: &str) -> Result<String, CommandError> {
     Ok(name)
 }
 
-fn normalize_user_file_reference(raw: &str) -> Result<PathBuf, CommandError> {
+pub(crate) fn normalize_user_file_reference(raw: &str) -> Result<PathBuf, CommandError> {
     let mut value = String::from(raw).trim().to_string();
     if value.is_empty() {
         return Err(CommandError::BadRequest("No path specified".to_string()));

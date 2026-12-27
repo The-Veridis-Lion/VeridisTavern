@@ -2750,6 +2750,10 @@ async function saveTheme(name = undefined, theme = undefined) {
         }
 
         name = await getSanitizedFilename(String(newName));
+        if (globalThis.__VT_LAN_BROWSER__ && themes.some(item => item.name === name)) {
+            const confirmed = await callGenericPopup(t`A theme with this name already exists. Update it?`, POPUP_TYPE.CONFIRM);
+            if (!confirmed) return;
+        }
     }
 
     if (typeof theme !== 'object') {
@@ -2763,7 +2767,8 @@ async function saveTheme(name = undefined, theme = undefined) {
     });
 
     if (!response.ok) {
-        toastr.error('Check the server connection and reload the page to prevent data loss.', 'Theme could not be saved');
+        const detail = globalThis.__VT_LAN_BROWSER__ ? await response.text() : '';
+        toastr.error(detail || 'Check the server connection and reload the page to prevent data loss.', 'Theme could not be saved');
         console.error('Theme could not be saved', response);
         throw new Error('Theme could not be saved');
     }
