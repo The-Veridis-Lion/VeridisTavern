@@ -9,6 +9,7 @@ use crate::png_card_metadata::{read_character_data_from_png, write_character_dat
 use tt_adapter_storage_core::file_system::{replace_file, unique_temp_path};
 use tt_contracts::client_asset_paths::validate_path_segment;
 use tt_domain::errors::DomainError;
+use tt_domain::json_merge::merge_json_value;
 use tt_domain::models::character::Character;
 use tt_domain::models::chat::{
     humanized_date as humanized_chat_date,
@@ -31,6 +32,8 @@ pub(super) enum CharacterImportMode<'a> {
     Replace {
         file_stem: &'a str,
         primary_lorebook: &'a str,
+        local_card: Option<&'a Value>,
+        preserve_local_fields: bool,
     },
 }
 
@@ -502,20 +505,35 @@ impl FileCharacterRepository {
         source_path: &Path,
         mode: CharacterImportMode<'_>,
     ) -> Result<String, DomainError> {
-        let (file_stem, primary_lorebook) = match mode {
-            CharacterImportMode::New { preserve_file_name } => (
-                self.resolve_import_file_stem(character, source_path, preserve_file_name)?,
-                None,
-            ),
-            CharacterImportMode::Replace {
-                file_stem,
-                primary_lorebook,
-            } => (file_stem.to_string(), Some(primary_lorebook)),
+        let file_stem = match mode {
+            CharacterImportMode::New { preserve_file_name } => {
+                self.resolve_import_file_stem(character, source_path, preserve_file_name)?
+            }
+            CharacterImportMode::Replace { file_stem, .. } => file_stem.to_string(),
         };
 
         Self::prepare_imported_character_for_storage(character, &file_stem);
-        if let Some(primary_lorebook) = primary_lorebook {
+        if let CharacterImportMode::Replace {
+            primary_lorebook,
+            local_card,
+            ..
+        } = mode
+        {
             character.data.extensions.set_world(primary_lorebook);
+            if let Some(local) = local_card.and_then(Character::from_card_value) {
+                if let Some(chat) = normalize_domain_chat_file_stem(&local.chat) {
+                    character.chat = chat;
+                }
+                if !local.create_date.is_empty() {
+                    character.create_date = local.create_date;
+                }
+                character.fav = if local.data.extensions.get("fav").is_some() {
+                    local.data.extensions.fav()
+                } else {
+                    local.fav
+                };
+                character.data.extensions.set_fav(character.fav);
+            }
         }
 
         Ok(file_stem)
@@ -550,7 +568,7 @@ impl FileCharacterRepository {
             "create_date".to_string(),
             Value::String(character.create_date.clone()),
         );
-        root.insert("fav".to_string(), Value::Bool(false));
+        root.insert("fav".to_string(), Value::Bool(character.fav));
 
         let Some(data) = root.get_mut("data").and_then(Value::as_object_mut) else {
             return Ok(());
@@ -559,7 +577,7 @@ impl FileCharacterRepository {
 
         match data.get_mut("extensions").and_then(Value::as_object_mut) {
             Some(extensions) => {
-                extensions.insert("fav".to_string(), Value::Bool(false));
+                extensions.insert("fav".to_string(), Value::Bool(character.fav));
                 if let Some(primary_lorebook) = primary_lorebook {
                     extensions.insert(
                         "world".to_string(),
@@ -571,7 +589,7 @@ impl FileCharacterRepository {
                 if let Some(primary_lorebook) = primary_lorebook {
                     data.insert(
                         "extensions".to_string(),
-                        json!({ "fav": false, "world": primary_lorebook }),
+                        json!({ "fav": character.fav, "world": primary_lorebook }),
                     );
                 }
             }
@@ -581,6 +599,7 @@ impl FileCharacterRepository {
     }
 
     fn prepare_imported_card_value(
+        &self,
         card_value: &mut Value,
         character: &Character,
         mode: CharacterImportMode<'_>,
@@ -589,7 +608,9 @@ impl FileCharacterRepository {
             Self::merge_existing_character_projection_into_card_value(card_value, character)?;
             card_value["spec"] = Value::String("chara_card_v2".to_string());
             card_value["spec_version"] = Value::String("2.0".to_string());
-            return Ok(());
+            if matches!(mode, CharacterImportMode::New { .. }) {
+                return Ok(());
+            }
         }
 
         let primary_lorebook = match mode {
@@ -598,7 +619,71 @@ impl FileCharacterRepository {
             } => Some(primary_lorebook),
             CharacterImportMode::New { .. } => None,
         };
-        Self::apply_spec_card_import_state(card_value, character, primary_lorebook)
+        Self::apply_spec_card_import_state(card_value, character, primary_lorebook)?;
+        if let CharacterImportMode::Replace {
+            local_card: Some(local_card),
+            preserve_local_fields: true,
+            ..
+        } = mode
+        {
+            self.merge_local_card_fields(card_value, local_card, primary_lorebook)?;
+        }
+        Ok(())
+    }
+
+    fn merge_local_card_fields(
+        &self,
+        incoming: &mut Value,
+        local: &Value,
+        primary_lorebook: Option<&str>,
+    ) -> Result<(), DomainError> {
+        let mut local = local.clone();
+        if !Self::has_canonical_data_payload(&local) {
+            let mut character = Character::from_card_value(&local).ok_or_else(|| {
+                DomainError::InvalidData("Local character card must be a JSON object".to_string())
+            })?;
+            self.apply_legacy_aliases(&mut character, &local);
+            Self::normalize_imported_character(&mut character)?;
+            Self::merge_existing_character_projection_into_card_value(&mut local, &character)?;
+        }
+        let Some(root) = local.as_object_mut() else {
+            return Err(DomainError::InvalidData(
+                "Local character card must be a JSON object".to_string(),
+            ));
+        };
+        // The new card supplies its version and embedded book. Book adoption
+        // separately handles the existing binding and any edits to that book.
+        for field in [
+            "spec",
+            "spec_version",
+            "creator",
+            "character_version",
+            "assets",
+            "character_book",
+            "file_name",
+            "avatar",
+            "json_data",
+            "chat",
+            "create_date",
+            "fav",
+        ] {
+            root.remove(field);
+        }
+        if let Some(data) = root.get_mut("data").and_then(Value::as_object_mut) {
+            for field in ["creator", "character_version", "assets", "character_book"] {
+                data.remove(field);
+            }
+            if let Some(extensions) = data.get_mut("extensions").and_then(Value::as_object_mut) {
+                extensions.remove("fav");
+                extensions.remove("world");
+            }
+        }
+        merge_json_value(incoming, local);
+        let mut merged = Character::from_card_value(incoming).ok_or_else(|| {
+            DomainError::InvalidData("Merged character card must be a JSON object".to_string())
+        })?;
+        Self::sync_canonical_data_fields(&mut merged, incoming);
+        Self::apply_spec_card_import_state(incoming, &merged, primary_lorebook)
     }
 
     async fn persist_character_card_json(
@@ -636,7 +721,7 @@ impl FileCharacterRepository {
             mut card_value,
         } = self.parse_imported_character_json(&card_json)?;
         let file_stem = self.prepare_imported_character(&mut character, source_path, mode)?;
-        Self::prepare_imported_card_value(&mut card_value, &character, mode)?;
+        self.prepare_imported_card_value(&mut card_value, &character, mode)?;
         let stored_card_json = Self::serialize_card_value(&card_value, "imported character card")?;
 
         let target_path = self
@@ -660,12 +745,25 @@ impl FileCharacterRepository {
             mut card_value,
         } = self.parse_imported_character_json(&card_json)?;
         let file_stem = self.prepare_imported_character(&mut character, source_path, mode)?;
-        Self::prepare_imported_card_value(&mut card_value, &character, mode)?;
+        self.prepare_imported_card_value(&mut card_value, &character, mode)?;
         let stored_card_json = Self::serialize_card_value(&card_value, "imported character card")?;
 
-        let default_avatar = self.read_default_avatar().await?;
+        let avatar = match mode {
+            CharacterImportMode::Replace {
+                file_stem,
+                local_card: Some(_),
+                ..
+            } => fs::read(self.get_character_path(file_stem))
+                .await
+                .map_err(|error| {
+                    DomainError::InternalError(format!(
+                        "Failed to read current character avatar: {error}"
+                    ))
+                })?,
+            _ => self.read_default_avatar().await?,
+        };
         let target_path = self
-            .persist_character_card_json(&file_stem, &default_avatar, &stored_card_json)
+            .persist_character_card_json(&file_stem, &avatar, &stored_card_json)
             .await?;
 
         self.read_character_from_file(&target_path).await

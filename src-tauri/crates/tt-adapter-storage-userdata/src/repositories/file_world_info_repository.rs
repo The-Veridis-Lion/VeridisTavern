@@ -134,6 +134,27 @@ fn world_file_name(name: &str) -> Result<String, DomainError> {
     Ok(file_name)
 }
 
+fn read_world_info_file(path: &Path) -> Result<Option<Vec<u8>>, DomainError> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(DomainError::InternalError(format!(
+                "Failed to read world info {}: {error}",
+                path.display()
+            )));
+        }
+    };
+    serde_json::from_slice::<&RawValue>(&bytes).map_err(|error| {
+        DomainError::InvalidData(format!("World info {}: {error}", path.display()))
+    })?;
+    Ok(Some(bytes))
+}
+
+fn world_info_read_task_error(error: tokio::task::JoinError) -> DomainError {
+    DomainError::InternalError(format!("World info read task failed: {error}"))
+}
+
 #[async_trait]
 impl WorldInfoRepository for FileWorldInfoRepository {
     async fn read_world_info_json(&self, name: &str) -> Result<Option<Vec<u8>>, DomainError> {
@@ -141,26 +162,56 @@ impl WorldInfoRepository for FileWorldInfoRepository {
             return Ok(None);
         }
         let path = self.get_world_path(&world_file_name(name)?);
+        tokio::task::spawn_blocking(move || read_world_info_file(&path))
+            .await
+            .map_err(world_info_read_task_error)?
+    }
+
+    async fn read_world_info_by_file_id(
+        &self,
+        file_id: &str,
+    ) -> Result<Option<Vec<u8>>, DomainError> {
+        use std::io::ErrorKind::NotFound;
+
+        let file_name = format!("{file_id}.{WORLD_INFO_EXTENSION}");
+        let Ok(normalized) = world_file_name(file_id) else {
+            return Ok(None);
+        };
+        if file_id.is_empty() || normalized != file_name {
+            return Ok(None);
+        }
+
+        let worlds_dir = self.worlds_dir.clone();
         tokio::task::spawn_blocking(move || {
-            let bytes = match std::fs::read(&path) {
-                Ok(bytes) => bytes,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            let entries = match std::fs::read_dir(&worlds_dir) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == NotFound => return Ok(None),
                 Err(error) => {
                     return Err(DomainError::InternalError(format!(
-                        "Failed to read world info {}: {error}",
-                        path.display()
+                        "Failed to list world info in {}: {error}",
+                        worlds_dir.display()
                     )));
                 }
             };
-            serde_json::from_slice::<&RawValue>(&bytes).map_err(|error| {
-                DomainError::InvalidData(format!("World info {}: {error}", path.display()))
-            })?;
-            Ok(Some(bytes))
+            // Compare actual directory names to reject filesystem aliases, including
+            // case variants on Windows. Only the matching entry needs to be opened.
+            for entry in entries {
+                let entry = entry.map_err(|error| {
+                    DomainError::InternalError(format!("Failed to read world info entry: {error}"))
+                })?;
+                if entry.file_name() == OsStr::new(&file_name) {
+                    let path = entry.path();
+                    return if path.is_file() {
+                        read_world_info_file(&path)
+                    } else {
+                        Ok(None)
+                    };
+                }
+            }
+            Ok(None)
         })
         .await
-        .map_err(|error| {
-            DomainError::InternalError(format!("World info read task failed: {error}"))
-        })?
+        .map_err(world_info_read_task_error)?
     }
 
     async fn write_world_info_json(&self, name: &str, json: Vec<u8>) -> Result<(), DomainError> {
@@ -295,6 +346,7 @@ mod tests {
     use serde_json::json;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
+    use tt_domain::errors::DomainError;
     use tt_ports::repositories::world_info_repository::WorldInfoRepository;
 
     fn repository(root: &Path) -> (PathBuf, FileWorldInfoRepository) {
@@ -326,6 +378,65 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&items).expect("encode list"),
             r#"[{"file_id":"Broken","name":"Broken","extensions":{}},{"file_id":"Lore - 2","name":"Lore - 2","extensions":{}},{"file_id":"Lore","name":"Display","extensions":{"z": 1, "a": 2}}]"#
+        );
+    }
+
+    #[tokio::test]
+    async fn read_by_file_id_uses_the_current_document_at_the_exact_catalogue_name() {
+        let temp = tempfile::tempdir().expect("create temp dir");
+        let (worlds_dir, repository) = repository(temp.path());
+        let path = worlds_dir.join(" Index.json");
+        let original = br#"{"name":"Displayed Title","entries":{}}"#;
+        std::fs::write(&path, original).expect("write world");
+        std::fs::create_dir(worlds_dir.join("Directory.json")).expect("create directory");
+        std::fs::write(worlds_dir.join("Other.json"), b"broken unrelated JSON")
+            .expect("write unrelated world");
+
+        assert_eq!(
+            repository
+                .read_world_info_by_file_id(" Index")
+                .await
+                .unwrap(),
+            Some(original.to_vec())
+        );
+        for missing in ["Displayed Title", " index", " Index?", "Directory"] {
+            assert_eq!(
+                repository
+                    .read_world_info_by_file_id(missing)
+                    .await
+                    .unwrap(),
+                None,
+                "{missing}"
+            );
+        }
+
+        let updated = br#"{"name":"New Title","entries":{"1":{"content":"edited"}}}"#;
+        repository
+            .write_world_info_json(" Index", updated.to_vec())
+            .await
+            .expect("replace the indexed world");
+        assert_eq!(
+            repository
+                .read_world_info_by_file_id(" Index")
+                .await
+                .unwrap(),
+            Some(updated.to_vec())
+        );
+        std::fs::write(&path, b"broken target JSON").expect("damage target");
+        assert!(matches!(
+            repository.read_world_info_by_file_id(" Index").await,
+            Err(DomainError::InvalidData(_))
+        ));
+        repository
+            .delete_world_info(" Index")
+            .await
+            .expect("delete indexed world");
+        assert_eq!(
+            repository
+                .read_world_info_by_file_id(" Index")
+                .await
+                .unwrap(),
+            None
         );
     }
 

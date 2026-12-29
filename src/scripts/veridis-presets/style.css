@@ -1,0 +1,112 @@
+@import url("./folders.css");
+
+#vp-open { margin: 0; }
+#completion_prompt_manager_list .vp-folded { display: none !important; }
+#vp-tools, #vp-work, .vp-fold {
+    --vp-line: color-mix(in srgb,currentColor 20%,transparent);
+    --vp-tint: color-mix(in srgb,currentColor 7%,transparent);
+    --vp-focus: var(--SmartThemeQuoteColor,currentColor);
+    color: inherit;
+    text-align: start;
+    width: 100%;
+}
+#vp-tools, .vp-line, .vp-fold, #vp-work .vp-entry {
+    display: flex; gap: .45em; align-items: center; min-width: 0;
+}
+#vp-tools { justify-content: flex-end; margin-block: .5em; scroll-margin-top: 12px; }
+#vp-tools .menu_button, #vp-work .menu_button { width: auto; margin: 0; white-space: nowrap; font: inherit; }
+#vp-tools [aria-pressed=true] { background: var(--vp-tint); border-color: currentColor; }
+.vp-fold {
+    margin: .35em 0 .45em;
+    background: var(--vp-tint);
+    border-radius: 6px;
+    padding-inline: .25em;
+}
+.vp-fold button, #vp-work button:not(.menu_button) {
+    color: inherit; font: inherit; border: 0; background: transparent; text-align: start;
+    padding: .45em; cursor: pointer; margin: 0; border-radius: 5px;
+}
+.vp-fold button:disabled { opacity: .5; cursor: default; }
+.vp-fold .vp-name { font-weight: 600; flex: 1; overflow-wrap: anywhere; }
+
+#vp-work [hidden], .vp-editing > #completion_prompt_manager { display: none !important; }
+.vp-editing { display: block !important; }
+#vp-work {
+    display: grid; grid-template-columns: minmax(0,2fr) minmax(0,3fr); gap: .8em;
+    height: min(72dvh, 760px); min-height: 230px; padding-block: .25em;
+}
+#vp-work > div { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: .45em; }
+#vp-work .vp-line { min-height: 2.2em; }
+#vp-work .vp-line strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#vp-work :is(select,input:not([type=checkbox])) { flex: 1 1 0; min-width: 0; margin: 0; max-height: 2.6em; }
+#vp-work input[type=search] { flex: none; width: 100%; }
+#vp-work .vp-scroll { overflow: auto; overscroll-behavior: contain; flex: 1; padding-inline-end: .25em; }
+#vp-work details { padding: 0; margin-bottom: .4em; }
+#vp-work :is(summary, .vp-anchor) {
+    padding: .55em; cursor: pointer; background: var(--vp-tint); border-radius: 6px;
+    font-weight: 600; overflow-wrap: anywhere; min-height: 2.6em;
+}
+#vp-work button.vp-anchor { width: 100%; background: var(--vp-tint); font-weight: 600; }
+#vp-work button.vp-copy-group { float: right; padding: 0 .55em; font-size: 1.15em; line-height: 1; }
+#vp-work .vp-entry {
+    border-bottom: 1px solid var(--vp-line); min-height: 2.6em; width: 100%; padding: .45em;
+    overflow-wrap: anywhere; cursor: pointer;
+}
+#vp-work label[draggable=true] { cursor: grab; }
+#vp-work .vp-entry small { margin-inline-start: auto; opacity: .75; }
+#vp-work .vp-entry:has(:checked), #vp-work .vp-entry:hover, .vp-fold button:hover { background: var(--vp-tint); }
+#vp-work button.vp-insert {
+    display: block; width: 100%; text-align: center; border: 1px dashed currentColor;
+    color: var(--vp-focus); font-weight: 600; margin: .2em 0; min-height: 2.5em;
+}
+#vp-work.vp-dragging button.vp-insert { height: 0; min-height: 0; padding: 0; font-size: 0; border-style: solid; }
+#vp-work.vp-classifying { grid-template-columns: minmax(0,1fr); }
+#vp-work.vp-classifying .vp-target { display: none; }
+@media (min-width: 761px) {
+    #left-nav-panel:has(#vp-work:not(.vp-classifying)) { width: min(950px,94vw) !important; max-width: 96vw; }
+    #vp-work #vp-back { display: none; }
+}
+@media (max-width: 760px) {
+    #vp-work { grid-template-columns: minmax(0,1fr); height: 71dvh; }
+    #vp-work:not(.vp-picking) .vp-target, #vp-work.vp-picking .vp-source { display: none; }
+    #vp-work :is(input:not([type=checkbox]),select) { font-size: 16px; }
+    #vp-work .vp-entry, .vp-fold button { min-height: 42px; }
+    #vp-work .vp-actions .menu_button:only-of-type, #vp-work:not(.vp-classifying) #vp-next { width: 100%; }
+    #vp-work button.vp-copy-group { padding: .5em .85em; margin-block: -.5em; }
+}
+/* The host uses white overlays for inactive prompt names, even in light themes. */
+#completion_prompt_manager_list:has(.vp-fold) .completion_prompt_manager_prompt_disabled {
+    --white30a: color-mix(in srgb, var(--SmartThemeBodyColor) 62%, transparent);
+}
+#vp-work .vp-entry input[type=checkbox] { flex: none; }
+#vp-work .vp-entry small { flex: none; }
+#vp-work .vp-line input, #vp-work input[type=search] { min-height: 2.3em; }
+#vp-work .vp-target { padding-inline-start: .65em; border-inline-start: 1px solid var(--vp-line); }
+@media (min-width: 761px) {
+    #vp-work:not(.vp-classifying) .vp-actions { display: none; }
+}
+@media (max-width: 760px) {
+    #vp-work .vp-target { padding: 0; border: 0; }
+    #vp-work .vp-actions .menu_button { min-height: 42px; }
+    #vp-work button.vp-copy-group { font-size: .94em; }
+}
+#completion_prompt_manager_list .vp-fold { gap: 0; }
+.vp-fold .vp-state .prompt-manager-toggle-action {
+    font-size: calc(var(--mainFontSize, 16px) * 1.2);
+    vertical-align: middle;
+    -webkit-text-fill-color: color-mix(in srgb, currentColor 40%, transparent);
+}
+.vp-fold .vp-state:is(:hover, :focus-visible) .prompt-manager-toggle-action { -webkit-text-fill-color: currentColor; }
+.vp-fold .vp-state .fa-toggle-on { color: var(--SmartThemeQuoteColor); }
+.vp-fold :is(.vp-state, .vp-send-group, .vp-delete) { min-width: 2.2em; text-align: center; }
+#vp-work .vp-summary { display: block; padding: .55em; overflow-wrap: anywhere; background: var(--vp-tint); border-radius: 6px; }
+#vp-work.vp-outgoing .vp-source .vp-entry { cursor: default; }
+#completion_prompt_manager_list.vp-sorting .ui-sortable-placeholder { display: none !important; }
+#completion_prompt_manager_list.vp-sorting .vp-origin { display: grid !important; opacity: .4; }
+#completion_prompt_manager_list [data-vp-drop="inside"] { outline: 2px solid var(--SmartThemeQuoteColor); }
+#completion_prompt_manager_list [data-vp-drop="before"] { box-shadow: 0 -2px var(--SmartThemeQuoteColor); }
+#completion_prompt_manager_list [data-vp-drop="after"] { box-shadow: 0 2px var(--SmartThemeQuoteColor); }
+#completion_prompt_manager_list.vp-sorting .completion_prompt_manager_list_head span:nth-child(2)::after {
+    content: "移出分组";
+    white-space: nowrap;
+}

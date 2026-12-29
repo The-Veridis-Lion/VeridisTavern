@@ -25,6 +25,7 @@ pub enum Capability {
     SettingsRead(Empty),
     ThemeWrite(PresentationSettingsWrite),
     QuickReplyWrite(PresentationSettingsWrite),
+    ReasoningWrite(PresentationSettingsWrite),
     SettingsPatch(SettingsPatch),
     CompletionPresetRead(WorldRef),
     CompletionPresetSave(CompletionPresetSave),
@@ -47,6 +48,8 @@ pub enum Capability {
     BackgroundMetadata(BackgroundMetadata),
     ExtensionsList(Option<()>),
     ChatRead(ChatRef),
+    GroupChatRead(PinnedGroup),
+    GroupChatSelect(GroupChatSelection),
     ChatSelect(ChatRef),
     ChatWriteBegin(ChatWriteBegin),
     WriteChunk(WriteChunk),
@@ -237,6 +240,13 @@ pub struct PinnedGroup {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct GroupChatSelection {
+    pub group_id: String,
+    pub chat_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorldWriteBegin {
     pub expected_size: u64,
 }
@@ -249,20 +259,49 @@ pub struct ChatRef {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(untagged)]
+pub enum ChatWriteTarget {
+    Character(ChatRef),
+    Group(PinnedGroup),
+}
+
+#[derive(Debug, Deserialize)]
 pub struct ChatWriteBegin {
-    pub avatar_url: String,
-    pub file_name: String,
+    #[serde(flatten)]
+    pub target: ChatWriteTarget,
     pub integrity: String,
     pub expected_size: u64,
 }
+// Allow for base64 and the RPC envelope within the normal 512 KiB body.
+pub const FRAME_BYTES: usize = 360 * 1024;
+pub const GZIP_FRAME_BYTES: usize = 1024 * 1024;
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WriteChunk {
+    #[serde(default)]
+    pub gzip: bool,
     pub commit: String,
     pub offset: u64,
     pub data: String,
 }
+
+impl WriteChunk {
+    pub fn unpack(&self, bytes: Vec<u8>, limit: usize) -> Option<Vec<u8>> {
+        use std::io::Read;
+        if !self.gzip {
+            return (bytes.len() <= limit).then_some(bytes);
+        }
+        let mut decoder = flate2::bufread::GzDecoder::new(bytes.as_slice());
+        let mut out = Vec::new();
+        (&mut decoder)
+            .take(limit as u64 + 1)
+            .read_to_end(&mut out)
+            .ok()?;
+        (out.len() <= limit && decoder.into_inner().is_empty()).then_some(out)
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WriteFinish {
@@ -453,6 +492,7 @@ impl Capability {
         match self {
             Self::ThemeWrite(v) => v.valid_theme(),
             Self::QuickReplyWrite(v) => v.valid_quick_reply(),
+            Self::ReasoningWrite(v) => v.valid_reasoning(),
             Self::CharacterRead(v) => name(&v.avatar_url),
             Self::PersonaAvatarUpload(v) => {
                 v.overwrite_name.as_deref().is_none_or(name)
@@ -466,6 +506,8 @@ impl Capability {
             Self::CharacterEdit(v) => v.avatar_url.as_deref().is_some_and(name) && v.valid(),
             Self::ChatList(v) => name(&v.avatar_url),
             Self::ChatRead(v) | Self::ChatSelect(v) => name(&v.avatar_url) && name(&v.file_name),
+            Self::GroupChatRead(v) => name(&v.chat_id),
+            Self::GroupChatSelect(v) => name(&v.group_id) && name(&v.chat_id),
             Self::ChatSearch(v) => {
                 v.character_filter.as_deref().is_none_or(name)
                     && v.query.as_ref().is_none_or(|q| q.len() <= 4096)
@@ -503,15 +545,20 @@ impl Capability {
             Self::WorldWriteBegin(v) => (1..=32 * 1024 * 1024).contains(&v.expected_size),
             Self::PreviewCreate(v) => !v.html.is_empty() && v.html.len() <= 256 * 1024,
             Self::ChatWriteBegin(v) => {
-                name(&v.avatar_url)
-                    && name(&v.file_name)
+                let valid_target = match &v.target {
+                    ChatWriteTarget::Character(c) => name(&c.avatar_url) && name(&c.file_name),
+                    ChatWriteTarget::Group(g) => name(&g.chat_id),
+                };
+                valid_target
                     && !v.integrity.is_empty()
                     && v.integrity.len() <= 1024
                     && v.expected_size > 0
                     && v.expected_size <= 32 * 1024 * 1024
             }
             Self::WriteChunk(v) => {
-                uuid(&v.commit) && v.data.len() <= 180 * 1024 && v.offset <= 32 * 1024 * 1024
+                uuid(&v.commit)
+                    && v.data.len() <= FRAME_BYTES.div_ceil(3) * 4
+                    && v.offset <= 32 * 1024 * 1024
             }
             Self::WriteFinish(v) => uuid(&v.commit) && v.expected_size <= 32 * 1024 * 1024,
             Self::WriteAbort(v) => uuid(&v.commit),
@@ -554,9 +601,11 @@ impl Capability {
                 | Self::SettingsPatch(_)
                 | Self::ThemeWrite(_)
                 | Self::QuickReplyWrite(_)
+                | Self::ReasoningWrite(_)
                 | Self::CompletionPresetSave(_)
                 | Self::PersonaAvatarUpload(_)
                 | Self::ChatSelect(_)
+                | Self::GroupChatSelect(_)
                 | Self::ChatWriteBegin(_)
                 | Self::WorldWriteBegin(_)
                 | Self::WriteChunk(_)
@@ -573,7 +622,6 @@ impl Capability {
 pub struct ProviderPresence {
     pub configured: bool,
 }
-
 
 /// Positive projection: defaults are public build-time settings. Only explicitly
 /// audited presentation/card fields are copied from private native settings.
@@ -819,4 +867,3 @@ pub fn project_browser_settings(defaults: &Value, aggregate: &Value) -> Option<V
     }
     Some(Value::Object(result))
 }
-

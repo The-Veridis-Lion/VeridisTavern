@@ -23,6 +23,7 @@ use crate::app::LanServer;
 
 pub(super) struct SyncServices {
     pub(super) lan: Arc<LanServer>,
+    pub(super) sync_job_coordinator: Arc<SyncJobCoordinator>,
     pub(super) tt_sync_service: Arc<TtSyncService>,
     pub(super) sync_automation_service: Arc<SyncAutomationService>,
 }
@@ -30,6 +31,9 @@ pub(super) struct SyncServices {
 pub(super) fn build(
     environment: &HostEnvironment,
     data_directory: &DataDirectory,
+    backup_runtime: Arc<dyn tt_ports::settings::ChatBackupRuntime>,
+    settings: Arc<dyn tt_ports::repositories::settings_repository::SettingsRepository>,
+    store_lock: Arc<tokio::sync::Mutex<()>>,
     data_change_reconciler: Arc<adapters::ServiceCacheReconciler>,
     ios_policy: &IosPolicyActivationReport,
     local_mutation_gate: Arc<Semaphore>,
@@ -57,6 +61,9 @@ pub(super) fn build(
         product_user_agent.to_string(),
         local_mutation_gate.clone(),
         data_change_reconciler.clone(),
+        backup_runtime,
+        settings,
+        store_lock,
     ));
     let tt_runtime = Arc::new(TtSyncRuntime::new(
         data_directory.root().to_path_buf(),
@@ -129,11 +136,12 @@ pub(super) fn build(
         lan_settings_store,
         adapters::sync_automation_endpoint_catalog(tt_sync_service.clone()),
         lan.clone(),
-        sync_job_coordinator,
+        sync_job_coordinator.clone(),
     ));
 
     SyncServices {
         lan,
+        sync_job_coordinator,
         tt_sync_service,
         sync_automation_service,
     }

@@ -16,6 +16,8 @@ let editorBundle = null;
  * @property {((host: HTMLDivElement) => () => void) | undefined} onFullscreen
  * @property {() => void} focus
  * @property {() => void} requestMeasure
+ * @property {() => number} getScrollTop
+ * @property {(top: number|null) => void} setScrollTop
  * @property {() => void} reset
  * @property {() => void} updateReadOnly
  * @property {() => void} updateName
@@ -137,6 +139,8 @@ export async function mountCodeMirrorEditor(source, { onChange, onFullscreen, si
         onFullscreen,
         focus: editor.focus,
         requestMeasure: editor.requestMeasure,
+        getScrollTop: editor.getScrollTop,
+        setScrollTop: editor.setScrollTop,
         updateReadOnly() {
             editor.setReadOnly(source.disabled || source.readOnly);
         },

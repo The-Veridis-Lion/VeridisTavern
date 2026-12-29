@@ -47,6 +47,10 @@ impl ByteReader for EntryReader {
 }
 
 impl FileExtensionStoreRepository {
+    pub fn publication_lock(&self) -> Arc<Mutex<()>> {
+        self.mutation.clone()
+    }
+
     pub fn new(
         base_dir: PathBuf,
         staging_dir: PathBuf,

@@ -42,10 +42,35 @@ pub(crate) fn run() {
     // Builder order is part of the host contract: install native capabilities,
     // run setup to publish managed state and create the window, then expose the
     // fixed command registry.
-    plugins::install(tauri::Builder::default())
+    let builder = plugins::install(tauri::Builder::default());
+    #[cfg(target_os = "ios")]
+    let builder = builder.on_web_content_process_terminate(|webview| {
+        tracing::warn!(
+            host_pid = std::process::id(),
+            "WKWebView content process terminated"
+        );
+        // Tauri installs its default reload only when no custom hook is present.
+        if webview.reload().is_err() {
+            tracing::warn!(
+                host_pid = std::process::id(),
+                "Could not request WKWebView reload after content process termination"
+            );
+        }
+    });
+
+    builder
         .setup(setup::setup)
         .invoke_handler(invoke_handler())
         .on_page_load(|webview, payload| {
+            #[cfg(target_os = "ios")]
+            if webview.label() == "main" {
+                tracing::info!(
+                    host_pid = std::process::id(),
+                    phase = ?payload.event(),
+                    "Main WKWebView page load"
+                );
+            }
+
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 if webview.label() == "main" {
                     #[cfg(desktop)]

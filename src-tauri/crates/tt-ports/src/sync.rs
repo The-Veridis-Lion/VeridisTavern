@@ -1,5 +1,8 @@
 use async_trait::async_trait;
-use tt_contracts::sync::{SyncExecutionFailure, SyncExecutionReport, SyncJob, SyncJobEvent};
+use tt_contracts::sync::{
+    MirrorDownloadPreview, SyncEndpointRef, SyncExecutionFailure, SyncExecutionReport, SyncJob,
+    SyncJobEvent, SyncOperationOptions,
+};
 use tt_domain::errors::DomainError;
 use tt_domain::models::tt_sync::{TtSyncIdentity, TtSyncPairedServer};
 use ttsync_contract::pair::{PairCompleteRequest, PairCompleteResponse, PairUri};
@@ -13,6 +16,16 @@ pub trait DataChangeReconciler: Send + Sync {
 #[async_trait]
 pub trait SyncJobExecutor: Send + Sync {
     async fn execute(&self, job: SyncJob) -> Result<SyncExecutionReport, SyncExecutionFailure>;
+
+    async fn preview_mirror_download(
+        &self,
+        _endpoint: SyncEndpointRef,
+        _options: SyncOperationOptions,
+    ) -> Result<MirrorDownloadPreview, DomainError> {
+        Err(DomainError::InvalidData(
+            "Mirror download preview is unavailable".into(),
+        ))
+    }
 }
 
 pub trait SyncJobEventPublisher: Send + Sync {

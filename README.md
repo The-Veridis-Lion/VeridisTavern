@@ -20,15 +20,16 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.4/VeridisTavern-1.0.4-Windows-x64-Setup.exe"><img width="154" src="docs/images/veridis/windows.svg" alt="下载 Windows"></a>
-  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.4/VeridisTavern-1.0.4-macOS-Universal.dmg"><img width="154" src="docs/images/veridis/macos.svg" alt="下载 macOS"></a>
-  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.4/VeridisTavern-1.0.4-Android-arm64-v8a.apk"><img width="154" src="docs/images/veridis/android.svg" alt="下载 Android"></a>
-  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.4/VeridisTavern-1.0.4-iPhone.ipa"><img width="154" src="docs/images/veridis/iphone.svg" alt="下载 iPhone"></a>
+  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-Windows-x64-Setup.exe"><img width="154" src="docs/images/veridis/windows.svg" alt="下载 Windows"></a>
+  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-macOS-Universal.dmg"><img width="154" src="docs/images/veridis/macos.svg" alt="下载 macOS"></a>
+  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-Android-arm64-v8a.apk"><img width="154" src="docs/images/veridis/android.svg" alt="下载 Android"></a>
+  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-iPhone.ipa"><img width="154" src="docs/images/veridis/iphone.svg" alt="下载 iPhone"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.4/VeridisTavern-1.0.4-Windows-x64-Portable.zip">Windows 免安装版</a> ·
-  <a href="docs/Changes-1.0.4.md">1.0.4 更新内容</a> ·
+  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-Windows-x64-Portable.zip">Windows 免安装版</a> ·
+  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-HarmonyOS-NEXT-arm64-v8a-unsigned.hap">HarmonyOS NEXT（未签名测试包）</a> ·
+  <a href="docs/Changes-1.1.0.md">1.1.0 更新内容</a> ·
   <a href="https://docs.google.com/document/d/15UIQJF3X31NdXtbjE6JEnxiZlgLIPxy6Thwk0MIc3P8/edit">四端图文安装指南</a> ·
   <a href="https://docs.google.com/forms/d/e/1FAIpQLScxarD1kDH9K92EQIlzhECnR2ln9VhiJRnUWUn22M2ObOKw_w/viewform?usp=publish-editor">问题反馈</a>
 </p>
@@ -83,7 +84,7 @@
 
 ### 两台设备都装了 VeridisTavern？
 
-开启「跨设备接续」并完成一次配对。之后在同一可信网络中启动应用，便可自动发现已配对设备，只同步发生变化的资料。两台设备上独立发展的剧情分支会分别保留，避免彼此覆盖。
+开启「跨设备接续」并完成一次配对。之后在同一可信网络中启动应用，便可自动发现已配对设备，只同步发生变化的资料。两台设备上的新内容可以双向合并；自动和手动共用可选资料范围。独立发展的剧情分支会分别保留，避免彼此覆盖。
 
 ### 手机没有装 App？
 
@@ -126,6 +127,7 @@ Windows 或 macOS 开启「局域网网页访问」，手机连上同一 Wi-Fi�
 - **macOS**：打开 DMG，将应用拖入「应用程序」，兼容 Apple 芯片与 Intel。
 - **Android**：安装 ARM64 APK。
 - **iPhone**：下载 IPA，使用 AltStore 或 Sideloadly 签名安装。
+- **HarmonyOS NEXT**：未签名测试 HAP，需要匹配证书和 Profile。
 
 [四端图文安装指南（含 iOS 签名与续签）](https://docs.google.com/document/d/15UIQJF3X31NdXtbjE6JEnxiZlgLIPxy6Thwk0MIc3P8/edit)
 

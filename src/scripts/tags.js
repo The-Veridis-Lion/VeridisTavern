@@ -2576,9 +2576,13 @@ function registerTagsSlashCommands() {
 export function applyCharacterTagsToMessageDivs({ mesIds = [] } = {}) {
     try {
         const ids = Array.isArray(mesIds) ? mesIds : (mesIds == null ? [] : [mesIds]);
-        const messages = ids.length > 0
-            ? $('#chat > ' + ids.map(id => `.mes[mesid="${id}"]`).join(', #chat > '))
-            : $('#chat').children('.mes');
+        // The old selector matched every descendant against a clause per id.
+        // Tags belong only to the mounted top-level rows.
+        const rows = $('#chat').children('.mes');
+        const requested = new Set(ids.map(String));
+        const messages = requested.size
+            ? rows.filter((_, row) => requested.has(row.getAttribute('mesid')))
+            : rows;
 
         // Clear existing tags
         messages.each(function () {

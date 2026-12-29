@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "VeridisTavern"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "VeridisTavern"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "VeridisTavern"
+    }
+  ]
+}

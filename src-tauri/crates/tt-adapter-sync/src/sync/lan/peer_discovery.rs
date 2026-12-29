@@ -104,13 +104,23 @@ impl LanPeerDiscovery {
         device: LanDiscoveryAnnouncement,
     ) -> Result<(), DomainError> {
         validate_announcement(&device)?;
+        let mut runtime = self.inner.runtime.lock().await;
+        runtime.local = Some(device);
         #[cfg(test)]
         if self.disable_multicast {
             return Ok(());
         }
-        let mut runtime = self.inner.runtime.lock().await;
-        runtime.local = Some(device);
         runtime.announce(self.inner.host.as_ref()).await
+    }
+
+    pub(super) async fn local_port(&self) -> Option<u16> {
+        self.inner
+            .runtime
+            .lock()
+            .await
+            .local
+            .as_ref()
+            .map(|d| d.port)
     }
 
     pub fn snapshot(&self) -> Vec<LanDiscoveredDevice> {
@@ -153,12 +163,18 @@ impl LanPeerDiscovery {
 
     /// Refresh the advertisement and Android multicast access after resume.
     pub async fn refresh(&self) -> Result<(), DomainError> {
-        self.inner
-            .runtime
-            .lock()
-            .await
-            .announce(self.inner.host.as_ref())
-            .await
+        #[cfg(test)]
+        if self.disable_multicast {
+            return Ok(());
+        }
+        let mut runtime = self.inner.runtime.lock().await;
+        // A suspended iOS app can retain a Registration whose Bonjour service
+        // has disappeared. Updating TXT alone does not recreate that service.
+        #[cfg(target_os = "ios")]
+        if runtime.local.is_some() {
+            runtime.backend.take();
+        }
+        runtime.announce(self.inner.host.as_ref()).await
     }
 
     pub(super) async fn browse_once(&self) -> Result<(), DomainError> {
@@ -220,7 +236,9 @@ impl DiscoveryInner {
         let result = if temporary || result.is_err() {
             // A failed stop_browse must never leave a background query running.
             let released = runtime.release(self.host.as_ref()).await;
-            if !temporary {
+            if runtime.local.is_some() {
+                // A failed registration keeps its intent, even when this scan
+                // had to create a fresh backend after a permission prompt.
                 runtime.announce(self.host.as_ref()).await?;
             }
             result.and(released)

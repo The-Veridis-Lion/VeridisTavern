@@ -21,9 +21,26 @@ const parkedById = new Map();
 
 let lastMaxIframes = 0;
 let lastTtlMs = 0;
+/** @type {ReturnType<typeof setTimeout> | undefined} */
+let expiryTimer;
 
 function nowMs() {
     return globalThis.performance?.now?.() ?? Date.now();
+}
+
+// A hidden WebView can remain idle for much longer than the parking budget.
+// Keep one wake-up for the lot, even if no further park/take occurs.
+function scheduleExpiry() {
+    if (expiryTimer !== undefined) clearTimeout(expiryTimer);
+    expiryTimer = undefined;
+    if (!parkedById.size || !(lastTtlMs > 0)) return;
+    let oldest = Infinity;
+    for (const entry of parkedById.values()) oldest = Math.min(oldest, entry.parkedAt);
+    expiryTimer = setTimeout(() => {
+        expiryTimer = undefined;
+        evictIfNeeded(lastMaxIframes, lastTtlMs);
+        scheduleExpiry();
+    }, Math.max(1, Math.ceil(oldest + lastTtlMs - nowMs())));
 }
 
 function requireLot() {
@@ -63,7 +80,7 @@ function evictIfNeeded(maxIframes, ttlMs) {
     const now = nowMs();
     if (ttlMs > 0) {
         for (const [id, entry] of parkedById.entries()) {
-            if (now - entry.parkedAt <= ttlMs) {
+            if (now - entry.parkedAt < ttlMs) {
                 continue;
             }
             dropParkedManagedIframe(id);
@@ -108,6 +125,7 @@ export function parkManagedIframe({ id, iframe, maxIframes, ttlMs }) {
     requireLot().append(iframe);
     parkedById.set(id, { iframe, parkedAt: nowMs() });
     evictIfNeeded(maxIframes, ttlMs);
+    scheduleExpiry();
 }
 
 /**
@@ -124,6 +142,7 @@ export function takeParkedManagedIframe(id) {
         return null;
     }
     parkedById.delete(id);
+    if (!parkedById.size) scheduleExpiry();
     return entry.iframe;
 }
 
@@ -144,6 +163,7 @@ export function dropParkedManagedIframe(id) {
     // An upstream renderer may already have moved the element out of the lot.
     if (lot?.contains(entry.iframe)) entry.iframe.remove();
     parkedById.delete(id);
+    if (!parkedById.size) scheduleExpiry();
 }
 
 /**

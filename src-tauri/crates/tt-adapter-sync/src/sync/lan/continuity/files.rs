@@ -1,5 +1,5 @@
-//! Narrow, blocking filesystem boundary for paired-device chat continuity.
-//! Only complete, published character cards and single-character chats cross it.
+//! Narrow, blocking filesystem boundary for paired-device continuity.
+//! Only complete, published character cards, single-character chats and lorebooks cross it.
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{File, Metadata};
 use std::io::{self, Cursor, Read, Write};
@@ -12,8 +12,13 @@ use tt_domain::errors::DomainError;
 use tt_domain::models::chat::normalize_chat_file_name;
 use tt_domain::models::filename::sanitize_filename;
 
-use super::delta::digest as hash;
+use super::{ContinuitySelection, delta::digest as hash, preferences, scope};
 use platform::Dir;
+
+mod references;
+pub(super) use references::remap_world_references;
+#[cfg(test)]
+pub(super) use references::world_reference;
 
 const LIMIT: usize = 128 * 1024 * 1024;
 
@@ -59,6 +64,16 @@ fn safe_component(part: &str) -> bool {
 }
 
 pub(super) fn validate_path(path: &str) -> Result<(), DomainError> {
+    if preferences::dataset(path).is_some() {
+        return Ok(());
+    }
+    if scope::file_dataset(path).is_some() {
+        return (path.len() <= 1024
+            && path.split('/').count() <= 16
+            && path.split('/').all(safe_component))
+        .then_some(())
+        .ok_or_else(invalid);
+    }
     let mut parts = path.split('/');
     let valid = match (parts.next(), parts.next(), parts.next(), parts.next()) {
         (Some("characters"), Some(card), None, None) => {
@@ -69,6 +84,7 @@ pub(super) fn validate_path(path: &str) -> Result<(), DomainError> {
                 && safe_component(chat)
                 && normalize_chat_file_name(chat).as_deref() == Some(chat)
         }
+        (Some("worlds"), Some(book), None, None) => book.ends_with(".json") && safe_component(book),
         _ => false,
     };
     valid.then_some(()).ok_or_else(invalid)
@@ -159,7 +175,7 @@ pub(super) fn fork_chat(data: &[u8], id: &str) -> Result<Vec<u8>, DomainError> {
     Ok(out)
 }
 
-fn validate_chat(data: &[u8]) -> Result<(), DomainError> {
+pub(super) fn validate_chat(data: &[u8]) -> Result<Option<String>, DomainError> {
     let text = std::str::from_utf8(data).map_err(|_| invalid())?;
     let h = header(text)?;
     let end = h.raw.as_ptr() as usize - text.as_ptr() as usize + h.raw.len();
@@ -182,7 +198,10 @@ fn validate_chat(data: &[u8]) -> Result<(), DomainError> {
             return Err(invalid());
         }
     }
-    Ok(())
+    Ok(h.metadata
+        .get("world_info")
+        .and_then(|v| serde_json::from_str::<String>(v.get()).ok())
+        .filter(|name| !name.is_empty()))
 }
 
 // Cards written by the app use tEXt after IDAT. Honor v3 before v2, including
@@ -218,7 +237,7 @@ fn card_text(info: &png::Info<'_>) -> Result<String, DomainError> {
     Err(invalid())
 }
 
-fn validate_card(data: &[u8], incoming: bool) -> Result<(), DomainError> {
+fn card_reader(data: &[u8], incoming: bool) -> Result<png::Reader<Cursor<&[u8]>>, DomainError> {
     let mut decoder =
         png::Decoder::new_with_limits(Cursor::new(data), png::Limits { bytes: LIMIT });
     decoder.set_ignore_iccp_chunk(true);
@@ -232,6 +251,11 @@ fn validate_card(data: &[u8], incoming: bool) -> Result<(), DomainError> {
         while reader.next_row().map_err(|_| invalid())?.is_some() {}
     }
     reader.finish().map_err(|_| invalid())?;
+    Ok(reader)
+}
+
+fn validate_card(data: &[u8], incoming: bool) -> Result<Option<String>, DomainError> {
+    let reader = card_reader(data, incoming)?;
     let encoded = card_text(reader.info())?;
     let decoded = STANDARD.decode(encoded.trim()).map_err(|_| invalid())?;
     let card: Value = serde_json::from_slice(&decoded).map_err(|_| invalid())?;
@@ -244,15 +268,33 @@ fn validate_card(data: &[u8], incoming: bool) -> Result<(), DomainError> {
     {
         return Err(invalid());
     }
-    Ok(())
+    Ok(card
+        .pointer("/data/extensions/world")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned))
 }
 
-fn validate_data(path: &str, data: &[u8], incoming: bool) -> Result<(), DomainError> {
+fn validate_data(path: &str, data: &[u8], incoming: bool) -> Result<Option<String>, DomainError> {
     if data.is_empty() || data.len() > LIMIT {
         return Err(invalid());
     }
-    if path.starts_with("characters/") {
+    if path.starts_with("User Avatars/") {
+        card_reader(data, incoming)?;
+        references::persona_world(data)
+    } else if let Some(id) = scope::file_dataset(path) {
+        scope::validate_payload(id, path, data)?;
+        Ok(None)
+    } else if path.starts_with("characters/") {
         validate_card(data, incoming)
+    } else if path.starts_with("worlds/") {
+        let book: Object<'_> = serde_json::from_slice(data).map_err(|_| invalid())?;
+        // SillyTavern reads an entry map, and can also read an entry array.
+        // Borrow the entries to preserve imported formats and opaque plugin data.
+        book.get("entries")
+            .filter(|entries| entries.get().starts_with(['{', '[']))
+            .map(|_| None)
+            .ok_or_else(invalid)
     } else {
         validate_chat(data)
     }
@@ -303,11 +345,17 @@ fn snapshot(file: &File, stamp: &Stamp) -> Result<Vec<u8>, DomainError> {
     Ok(data)
 }
 
+#[derive(Clone)]
+struct Revision {
+    digest: String,
+    world: Option<String>,
+}
+
 pub(super) struct Files {
     root: PathBuf,
     // Negative entries keep malformed/unsupported local files from being
     // decoded over and over. Never use this cache as a write precondition.
-    cache: BTreeMap<String, (Stamp, Option<String>)>,
+    cache: BTreeMap<String, (Stamp, Option<Revision>)>,
 }
 
 impl Files {
@@ -320,13 +368,37 @@ impl Files {
 
     #[cfg(test)]
     fn scan(&mut self) -> Result<BTreeMap<String, String>, DomainError> {
-        self.scan_selected(true, true)
+        self.scan_selected(true, true, true)
     }
 
-    pub(super) fn scan_selected(
+    #[cfg(test)]
+    fn scan_selected(
         &mut self,
         chats: bool,
         characters: bool,
+        worlds: bool,
+    ) -> Result<BTreeMap<String, String>, DomainError> {
+        self.scan_scope(&ContinuitySelection {
+            chats,
+            characters,
+            worlds,
+            ..Default::default()
+        })
+    }
+
+    fn base(&self, path: &str, create: bool) -> Result<Dir, DomainError> {
+        if path == "extension-store" || path.starts_with("extension-store/") {
+            let parent = self.root.parent().ok_or_else(invalid)?;
+            return Dir::root(parent)
+                .and_then(|dir| dir.child("_tauritavern", create))
+                .map_err(io_error);
+        }
+        Dir::root(&self.root).map_err(io_error)
+    }
+
+    pub(super) fn scan_scope(
+        &mut self,
+        s: &ContinuitySelection,
     ) -> Result<BTreeMap<String, String>, DomainError> {
         let root = Dir::root(&self.root).map_err(io_error)?;
         let mut next = BTreeMap::new();
@@ -361,17 +433,24 @@ impl Files {
                         let data = snapshot(&file, &stamp)?;
                         validate_data(&relative, &data, false)
                             .ok()
-                            .map(|_| hash(&data))
+                            .map(|world| Revision {
+                                digest: hash(&data),
+                                world,
+                            })
                     }
                 };
                 next.insert(relative, (stamp, digest));
             }
             Ok(())
         };
-        if characters && let Some(cards) = root.existing_child("characters")? {
+        if s.characters
+            && let Some(cards) = root.existing_child("characters")?
+        {
             collect(&cards, "characters")?;
         }
-        if chats && let Some(chats) = root.existing_child("chats")? {
+        if s.chats
+            && let Some(chats) = root.existing_child("chats")?
+        {
             for (owner, _) in chats.entries(true).map_err(io_error)? {
                 if safe_component(&owner)
                     && let Some(dir) = chats.existing_child(&owner)?
@@ -380,22 +459,80 @@ impl Files {
                 }
             }
         }
+        if s.worlds
+            && let Some(worlds) = root.existing_child("worlds")?
+        {
+            collect(&worlds, "worlds")?;
+        }
+        for &(id, prefix) in scope::ROOTS.iter() {
+            if !scope::selected(s, id) {
+                continue;
+            }
+            let mut dir = if id == "extensions.store" {
+                let parent = self.root.parent().ok_or_else(invalid)?;
+                let Some(base) = Dir::root(parent)
+                    .map_err(io_error)?
+                    .existing_child("_tauritavern")?
+                else {
+                    continue;
+                };
+                Some(base)
+            } else {
+                Some(Dir::root(&self.root).map_err(io_error)?)
+            };
+            for part in prefix.split('/') {
+                let Some(d) = dir else { break };
+                dir = d.existing_child(part)?;
+            }
+            let Some(dir) = dir else { continue };
+            let nested = matches!(
+                id,
+                "user.files"
+                    | "user.workflows"
+                    | "media.user_images"
+                    | "media.assets"
+                    | "extensions.store"
+            );
+            let mut stack = vec![(dir, prefix.to_owned())];
+            while let Some((dir, path)) = stack.pop() {
+                collect(&dir, &path)?;
+                if nested && path.split('/').count() < 15 {
+                    for (name, _) in dir.entries(true).map_err(io_error)? {
+                        if safe_component(&name)
+                            && !ttsync_core::dataset::is_excluded(&name)
+                            && let Some(child) = dir.existing_child(&name)?
+                        {
+                            stack.push((child, format!("{path}/{name}")));
+                        }
+                    }
+                }
+            }
+        }
         let index = next
             .iter()
-            .filter_map(|(path, (_, digest))| digest.as_ref().map(|h| (path.clone(), h.clone())))
+            .filter_map(|(path, (_, digest))| {
+                digest.as_ref().map(|h| (path.clone(), h.digest.clone()))
+            })
             .collect();
-        self.cache.retain(|path, _| {
-            (!chats && path.starts_with("chats/"))
-                || (!characters && path.starts_with("characters/"))
-        });
+        self.cache.retain(|path, _| !scope::allows(s, path));
         self.cache.append(&mut next);
         Ok(index)
+    }
+
+    pub(super) fn bindings(&self) -> BTreeMap<String, String> {
+        self.cache
+            .iter()
+            .filter_map(|(path, (_, entry))| Some((path.clone(), entry.as_ref()?.world.clone()?)))
+            .collect()
     }
 
     fn parent<'a>(&self, path: &'a str, create: bool) -> Result<(Dir, &'a str), DomainError> {
         validate_path(path)?;
         let (parent, name) = path.rsplit_once('/').ok_or_else(invalid)?;
-        let mut dir = Dir::root(&self.root).map_err(io_error)?;
+        if preferences::dataset(path).is_some() {
+            return Err(invalid());
+        }
+        let mut dir = self.base(path, create)?;
         for part in parent.split('/') {
             dir = dir.child(part, create).map_err(io_error)?;
         }
@@ -715,11 +852,11 @@ mod tests {
             BTreeMap::from([(CARD.into(), hash(&card)), (PATH.into(), hash(STORY))])
         );
         assert_eq!(
-            files.scan_selected(true, false).unwrap(),
+            files.scan_selected(true, false, false).unwrap(),
             BTreeMap::from([(PATH.into(), hash(STORY))])
         );
         assert_eq!(
-            files.scan_selected(false, true).unwrap(),
+            files.scan_selected(false, true, false).unwrap(),
             BTreeMap::from([(CARD.into(), hash(&card))])
         );
         assert_eq!(files.read(CARD, &hash(&card)).unwrap(), card);
@@ -732,7 +869,7 @@ mod tests {
             "characters/a\\b.png",
             "chats/../x.jsonl",
             "chats/a/.tauritavern/x.jsonl",
-            "group chats/x.jsonl",
+            "group chats/sub/x.jsonl",
             "chats/dir./x.jsonl",
             "/characters/a.png",
             "characters/C:/x.png",
@@ -747,6 +884,56 @@ mod tests {
                     .write("characters/fake.png", None, bad, &hash(bad), || Ok(()))
                     .is_err()
             );
+        }
+    }
+
+    #[test]
+    fn syncs_only_safe_published_lorebooks_when_selected() {
+        let root = tempfile::tempdir().unwrap();
+        let mut files = Files::new(root.path().to_owned());
+        let valid = [
+            (
+                "worlds/独立世界书 .json",
+                br#"{"entries":{"9":{"content":"\ud800"}},"extension":9007199254740993}"#
+                    .as_slice(),
+            ),
+            ("worlds/BIMBO (1).json", br#"{"entries":[]}"#.as_slice()),
+        ];
+        for (path, data) in valid {
+            files
+                .write(path, None, data, &hash(data), || Ok(()))
+                .unwrap();
+        }
+        fs::write(
+            root.path().join("worlds/broken.json"),
+            b"{\"entries\":null}",
+        )
+        .unwrap();
+        fs::write(
+            root.path().join("worlds/unrelated.json"),
+            b"{\"secret\":{}}",
+        )
+        .unwrap();
+        assert_eq!(
+            files.scan_selected(false, false, true).unwrap(),
+            valid
+                .into_iter()
+                .map(|(path, data)| (path.into(), hash(data)))
+                .collect()
+        );
+        assert!(files.scan_selected(true, true, false).unwrap().is_empty());
+        for (path, data) in valid {
+            assert_eq!(files.read(path, &hash(data)).unwrap(), data);
+        }
+        for path in [
+            "worlds/sub/book.json",
+            "worlds/../secret.json",
+            "worlds/.hidden.json",
+            "worlds/CON .json",
+            "worlds/book:alt.json",
+            "worlds/old.json.bak",
+        ] {
+            assert!(validate_path(path).is_err(), "{path}");
         }
     }
 

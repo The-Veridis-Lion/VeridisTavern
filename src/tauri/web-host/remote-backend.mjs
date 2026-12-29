@@ -5,6 +5,7 @@ const routes = Object.freeze({
     'GET /version': 'version',
     'POST /api/settings/get': 'settingsRead',
     'POST /api/settings/save': 'settingsWrite',
+    'POST /api/presets/save': 'reasoningWrite',
     'POST /api/characters/all': 'characterList',
     'POST /api/characters/get': 'characterRead',
     'POST /api/characters/chats': 'chatList',
@@ -20,6 +21,7 @@ const routes = Object.freeze({
     'POST /api/tokenizers/openai/batch': 'tokenBatch',
     'POST /api/tokenizers/openai/prefixes': 'tokenPrefixes',
     'POST /api/chats/get': 'chatRead',
+    'POST /api/chats/group/get': 'groupChatRead',
     'POST /api/chats/search': 'chatSearch',
     'POST /api/chats/group/search': 'groupSearch',
     'POST /api/chats/recent': 'recentChats',
@@ -105,8 +107,19 @@ export async function pairRemote({ fetcher = fetch.bind(window), tab, onExpired,
     let editable, ready = false;
     function local(body) { return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }; }
     async function rpc(operation, payload) {
-        const response = await fetcher('/capability', { method: 'POST', mode: 'same-origin', referrerPolicy: 'same-origin', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ id: crypto.randomUUID(), operation, payload }), credentials: 'same-origin', cache: 'no-store' });
-        const body = await response.text();
+        // Recheck between upload frames too. An iPhone may have slept mid-transfer.
+        await ensureAccess();
+        let response, body;
+        try {
+            response = await fetcher('/capability', { method: 'POST', mode: 'same-origin', referrerPolicy: 'same-origin', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ id: crypto.randomUUID(), operation, payload }), credentials: 'same-origin', cache: 'no-store' });
+            body = await response.text();
+        } catch (error) {
+            disconnected();
+            throw error;
+        }
+        // A refusal can be specific to this resource. Confirm ownership without
+        // repeating the request, especially after losing a commit acknowledgement.
+        if (response.status === 403) await check();
         return { status: response.status, headers: Object.fromEntries(response.headers), body };
     }
     function streamFor(stream) {
@@ -149,48 +162,55 @@ export async function pairRemote({ fetcher = fetch.bind(window), tab, onExpired,
     // One writer lease has one native upload slot. Hold it for the entire
     // upload so a plugin's metadata save cannot interrupt a world book save.
     let writes = Promise.resolve();
+    let pendingWrites = 0;
     function write(action) {
-        const result = writes.then(() => {
-            if (closed) throw new Error('This browser no longer controls the chat');
-            return action();
-        });
+        pendingWrites++;
+        const result = writes.then(ensureAccess).then(action).finally(() => { pendingWrites--; });
         writes = result.catch(() => {});
         return result;
     }
-    let checking = false, closed = false;
-    async function check() {
-        if (checking || closed || document.hidden)
-            return;
-        checking = true;
-        try {
-            const current = await call('/status');
-            if (closed)
-                return;
+    let checking, closed = false, lastCheck = Date.now();
+    function disconnected() {
+        lastCheck = -Infinity;
+        if (!closed) onOffline?.(true);
+    }
+    function check() {
+        if (closed || checking) return checking;
+        const started = Date.now();
+        checking = call('/status').then(current => {
+            if (closed) return;
             if (current.state !== 'approved' || current.csrf !== csrf) {
                 stop();
-                onExpired(current);
+                onExpired?.(current, pendingWrites > 0);
+                return;
             }
-            else
-                onOffline(false);
-        }
-        catch {
-            if (!closed)
-                onOffline(true);
-        }
-        finally {
-            checking = false;
+            lastCheck = started;
+            onOffline?.(false);
+        }, disconnected).finally(() => { checking = null; });
+        return checking;
+    }
+    async function ensureAccess() {
+        if (checking || Date.now() - lastCheck >= 30000) await check();
+        if (closed) throw new Error('This browser no longer controls the chat');
+        if (!Number.isFinite(lastCheck)) throw new Error('Computer unavailable');
+    }
+    function resume() {
+        if (document.hidden) {
+            lastCheck = -Infinity;
+        } else {
+            void check();
         }
     }
-    const heartbeat = setInterval(check, 15000);
-    window.addEventListener('online', check);
-    window.addEventListener('pageshow', check);
-    document.addEventListener('visibilitychange', check);
+    const heartbeat = setInterval(() => { if (!document.hidden) void check(); }, 15000);
+    window.addEventListener('online', resume);
+    window.addEventListener('pageshow', resume);
+    document.addEventListener('visibilitychange', resume);
     function stop() {
         closed = true;
         clearInterval(heartbeat);
-        window.removeEventListener('online', check);
-        window.removeEventListener('pageshow', check);
-        document.removeEventListener('visibilitychange', check);
+        window.removeEventListener('online', resume);
+        window.removeEventListener('pageshow', resume);
+        document.removeEventListener('visibilitychange', resume);
     }
     return {
         platform: state.platform,
@@ -284,6 +304,10 @@ export async function pairRemote({ fetcher = fetch.bind(window), tab, onExpired,
                 return true;
             });
         },
+        async selectGroupChat(groupId, chatId) {
+            const response = await write(() => rpc('groupChatSelect', { group_id: String(groupId), chat_id: chatId }));
+            if (response.status !== 200) throw Error(`Group chat selection failed: ${response.status}`);
+        },
         async commitChatPayload(address, text, force) {
             await write(() => commitRemoteChat(rpc, { ...address, force }, text));
         },
@@ -298,7 +322,7 @@ export async function pairRemote({ fetcher = fetch.bind(window), tab, onExpired,
                 if (browserSettings && !browserSettings.world_names?.includes(JSON.parse(body).name)) {
                     const list = await rpc('worldList', {});
                     if (list.status !== 200) return list;
-                    browserSettings.world_names = JSON.parse(list.body).map(entry => entry.name);
+                    browserSettings.world_names = JSON.parse(list.body).map(entry => entry.file_id);
                 }
                 return saved;
             }
@@ -355,6 +379,19 @@ export async function pairRemote({ fetcher = fetch.bind(window), tab, onExpired,
                 browserSettings.settings = JSON.stringify(payload);
                 return local({ result: 'ok' });
             }
+            if (operation === 'reasoningWrite' && browserSettings) return write(async () => {
+                const { name, preset } = payload;
+                const formats = browserSettings.reasoning ??= [];
+                const current = formats.find(item => item.name === name);
+                const fields = ({ prefix, suffix, separator = '' }) => ({ name, prefix, suffix, separator });
+                const data = fields(preset);
+                const response = await rpc(operation, { data, expected: current ? fields(current) : null });
+                if (response.status === 200) {
+                    if (current) Object.assign(current, data);
+                    else formats.push(data);
+                }
+                return response;
+            });
             if (operation === 'themeWrite' && browserSettings) return write(async () => {
                 const { custom_css: customCss, ...data } = payload;
                 const themes = browserSettings.themes ?? [];

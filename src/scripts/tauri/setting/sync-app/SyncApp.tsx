@@ -5,14 +5,18 @@ import {
     automationTargetValue,
     validateSyncMainBoundary,
     type ContinuityClient,
+    type SyncActions,
     type WebDevice,
     type SyncMainHandle,
     type SyncTranslate,
 } from './SyncContract';
 import { SyncButton, SyncDeviceCard, SyncOverview, SyncSwitch, SyncTabs, type SyncTab } from './SyncComponents';
-import { ContinuityCard, useContinuity } from './Continuity';
+import { CONTINUITY_STATUS_TEXT, ContinuityCard, useContinuity } from './Continuity';
+import { continuityScopeCatalog, continuityScopeIds, continuityScopePatch } from './ContinuityScope';
+import { BackupArchive } from './BackupArchive';
 import { createSyncController, type SyncController } from './SyncController';
 import { deviceCardList } from './SyncDevices';
+import { syncDatasetLabel } from './SyncScopeApp';
 import {
     automationStatusText,
     automationTargetOptions,
@@ -25,10 +29,12 @@ const AUTO_SYNC_INTERVAL_OPTIONS = [5, 15, 30, 60, 180, 360, 720, 1440];
 type SyncMainViewProps = {
     controller: SyncController;
     continuity: ContinuityClient;
+    actions: SyncActions;
     tr: SyncTranslate;
+    openBackupArchive: boolean;
 };
 
-function SyncMainView({ controller, continuity, tr }: SyncMainViewProps) {
+function SyncMainView({ controller, continuity, actions, tr, openBackupArchive }: SyncMainViewProps) {
     const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
     const continuityModel = useContinuity(continuity);
     const { status } = state;
@@ -38,6 +44,7 @@ function SyncMainView({ controller, continuity, tr }: SyncMainViewProps) {
     const isBusy = state.loading || state.busy !== '' || continuityModel.busy;
 
     const [tab, setTab] = useState<SyncTab>('continuity');
+    const [archiveRequest, setArchiveRequest] = useState(openBackupArchive ? 1 : 0);
     const [browsers, setBrowsers] = useState<WebDevice[]>([]);
     const [browserError, setBrowserError] = useState(false);
     useEffect(() => {
@@ -62,16 +69,29 @@ function SyncMainView({ controller, continuity, tr }: SyncMainViewProps) {
     });
     const selection = continuityModel.status;
     const selectedPeers = state.devices.filter(device => selection?.deviceIds.includes(device.id)).map(device => device.id);
+    const nativeCatalog = state.datasetCatalog && continuityScopeCatalog(state.datasetCatalog);
+    const nativeIds = selection ? continuityScopeIds(selection) : [];
+    const nativeLabels = nativeIds.map(id => tr(syncDatasetLabel(id, true)));
+    const scopeSummary = nativeLabels.slice(0, 4).join(' · ') + (nativeLabels.length > 4 ? ` +${nativeLabels.length - 4}` : '');
+
+    async function editNativeScope() {
+        if (!selection || !nativeCatalog || !actions.editContinuityScope) return;
+        const next = await actions.editContinuityScope({
+            catalog: nativeCatalog,
+            selection: { policy_version: nativeCatalog.policyVersion, dataset_ids: nativeIds },
+            openBackups: continuity.archiveRole?.() && continuity.backupArchive ? () => {
+                setTab('continuity');
+                setArchiveRequest(value => value + 1);
+            } : undefined,
+        });
+        if (next) await continuityModel.select(continuityScopePatch(next.dataset_ids));
+    }
 
     const effectiveMode = status?.syncMode ?? 'Incremental';
     const modeLabel = effectiveMode === 'Mirror'
         ? tr(status?.syncModeOverridden ? 'Mirror Mode (session)' : 'Mirror Mode')
         : tr('Incremental Mode');
     const scopeText = scopeSummaryText(state.syncSelection, state.datasetCatalog, tr);
-    const conflictLabel = tr(status?.overwritePolicy === 'prefer-newer'
-        ? 'Newer copy wins'
-        : 'Initiator wins (default)');
-
     const statusText = automationStatusText(state.automationStatus, tr);
     const targetOptions = automationTargetOptions(state.servers, config);
     const targetValue = automationTargetValue(config.target);
@@ -89,11 +109,6 @@ function SyncMainView({ controller, continuity, tr }: SyncMainViewProps) {
         || !state.automationDraft
         || !state.syncSelection
         || (config.autoSyncEnabled && (!target || target.disabled));
-    const preferencesSummary = [
-        scopeText,
-        conflictLabel,
-    ].join(' · ');
-
     const { pairingCode } = state;
 
     return (
@@ -122,6 +137,42 @@ function SyncMainView({ controller, continuity, tr }: SyncMainViewProps) {
                             await controller.refreshNearbyDevices();
                         }}
                     />
+                )}
+
+                {tab === 'manual' && (
+                    <section className="tt-sync-section">
+                        <SyncOverview
+                            status={status}
+                            disabled={isBusy || continuityModel.failed || !selection || (selection.enabled && running)}
+                            tr={tr}
+                            onStart={() => void controller.startServer()}
+                            onStop={() => void controller.stopServer()}
+                        />
+                        {running && selection?.enabled && (
+                            <small className="tt-sync-muted">{tr('Turn off continuity before stopping LAN sync.')}</small>
+                        )}
+                        {selection && selection.state !== 'off' && (
+                            <div role="status">{tr(selection.waitReason ?? CONTINUITY_STATUS_TEXT[selection.state])}</div>
+                        )}
+                    </section>
+                )}
+
+                {tab !== 'remote' && (
+                    <section className="tt-sync-section tt-sync-preferences-card" aria-label={tr('Continuity content')}>
+                        <div className="tt-sync-preference-row">
+                            <div className="tt-sync-preference-copy">
+                                <b>{tr('Sync content')}</b>
+                                <span className="tt-sync-muted" title={nativeLabels.join(' · ')}>{scopeSummary || tr('Loading...')}</span>
+                            </div>
+                            {actions.editContinuityScope && (
+                                <SyncButton label={tr('Choose sync content')} icon="fa-list-check"
+                                    disabled={isBusy || !selection || continuityModel.failed || !nativeCatalog?.supportedDatasetIds.length}
+                                    onClick={() => void editNativeScope().catch(actions.reportError)} />
+                            )}
+                        </div>
+                        {tab === 'manual' && <small className="tt-sync-muted">{tr('Select each other on both devices. LAN sync must be running on the receiving device.')}</small>}
+                        {selection?.reopenRequired && <small role="status">{tr('Reopen VeridisTavern to apply the synced settings, presets or extension data.')}</small>}
+                    </section>
                 )}
 
                 <section className="tt-sync-section">
@@ -230,14 +281,17 @@ function SyncMainView({ controller, continuity, tr }: SyncMainViewProps) {
                             key={`${card.kind === 'paired' ? card.target.type : card.kind}:${card.id}`}
                             card={card}
                             pairingView={tab === 'continuity'}
-                            running={running}
-                            continuity={tab === 'continuity' && selection?.enabled && card.kind === 'paired' && card.target.type === 'lan' ? {
+                            continuity={tab !== 'remote' && selection && card.kind === 'paired' && card.target.type === 'lan' ? {
                                 selected: selectedPeers.includes(card.id),
                                 disabled: continuityModel.failed,
                                 onSelect: checked => void continuityModel.select({
                                     deviceIds: checked ? [...selectedPeers, card.id] : selectedPeers.filter(id => id !== card.id),
                                 }),
                             } : null}
+                            merge={tab === 'manual' && card.kind === 'paired' && card.target.type === 'lan' ? {
+                                disabled: !selectedPeers.includes(card.id) || continuityModel.failed || selection?.state === 'syncing',
+                                onClick: () => void continuityModel.syncNow(card.id),
+                            } : undefined}
                             tr={tr}
                             disabled={isBusy}
                             onPair={controller.pairNearbyDevice}
@@ -249,129 +303,48 @@ function SyncMainView({ controller, continuity, tr }: SyncMainViewProps) {
                     ))}
                 </section>
 
+                {tab === 'continuity' && (
+                    <BackupArchive client={continuity} devices={state.devices} running={running} disabled={isBusy}
+                        openRequest={archiveRequest} tr={tr} />
+                )}
+
                 {tab === 'manual' && (
-                    <>
-                        <section className="tt-sync-section">
-                            <header className="tt-sync-header">
-                                <b>{tr('Manual sync')}</b>
-                                <SyncButton
-                                    label={modeLabel}
-                                    icon="fa-code-branch"
-                                    danger={status?.syncMode === 'Mirror'}
-                                    title={tr('Sync mode')}
-                                    disabled={isBusy}
-                                    onClick={() => void controller.changeSyncMode()}
-                                />
-                            </header>
-                            <SyncOverview
-                                status={status}
-                                disabled={isBusy || continuityModel.failed || !continuityModel.status || Boolean(continuityModel.status.enabled && running)}
-                                tr={tr}
-                                onStart={() => void controller.startServer()}
-                                onStop={() => void controller.stopServer()}
-                            />
-                            {running && continuityModel.status?.enabled && (
-                                <small className="tt-sync-muted">{tr('Turn off continuity before stopping LAN sync.')}</small>
-                            )}
-                        </section>
-
-                        <details open className="tt-sync-section tt-sync-fold tt-sync-preferences-fold">
-                            <summary>
-                                <b className="tt-sync-fold-title">{tr('Sync preferences')}</b>
-                                <small className="tt-sync-fold-summary">{preferencesSummary}</small>
-                                <i className="fa-solid fa-chevron-down tt-sync-fold-chevron" aria-hidden="true"></i>
-                            </summary>
-                            <div className="tt-sync-fold-body">
-                                <small className="tt-sync-muted">
-                                    {tr('These preferences apply to manual sync and scheduled server uploads. Continuity has its own settings.')}
-                                </small>
-                                <div className="tt-sync-preferences-card">
-                                    <div className="tt-sync-preference-row">
-                                        <div className="tt-sync-preference-copy">
-                                            <b>{tr('Device name')}</b>
-                                            <span className="tt-sync-muted">{status?.deviceName || 'VeridisTavern'}</span>
-                                        </div>
-                                        <SyncButton
-                                            label={tr('Rename')}
-                                            title={tr('Rename this device')}
-                                            disabled={isBusy || !status}
-                                            onClick={() => void controller.renameLocalDevice()}
-                                        />
-                                    </div>
-                                    <div className="tt-sync-preference-row">
-                                        <div className="tt-sync-preference-copy">
-                                            <b>{tr('Sync content')}</b>
-                                            <span className="tt-sync-muted">{scopeText}</span>
-                                        </div>
-                                        <SyncButton
-                                            label={tr('Choose')}
-                                            icon="fa-list-check"
-                                            disabled={isBusy || !state.datasetCatalog}
-                                            onClick={() => void controller.editSyncScope()}
-                                        />
-                                    </div>
-                                    <div className="tt-sync-preference-row tt-sync-overwrite-row">
-                                        <div className="tt-sync-preference-copy">
-                                            <div className="tt-sync-preference-title">
-                                                <b>{tr('When files conflict')}</b>
-                                                <button
-                                                    type="button"
-                                                    className="tt-sync-help-button"
-                                                    title={tr('Learn more')}
-                                                    aria-label={tr('Learn more')}
-                                                    onClick={() => controller.showOverwritePolicyHelp()}
-                                                >
-                                                    <i className="fa-solid fa-circle-question" aria-hidden="true"></i>
-                                                </button>
-                                            </div>
-                                            <span id="tt-sync-overwrite-description" className="tt-sync-muted" aria-live="polite">
-                                                {tr(status?.overwritePolicy === 'prefer-newer'
-                                                    ? 'Keep the copy with the later modification time.'
-                                                    : "Keep the initiator's copy.")}
-                                            </span>
-                                        </div>
-                                        <div
-                                            className="tt-sync-overwrite-options"
-                                            role="radiogroup"
-                                            aria-label={tr('When files conflict')}
-                                            aria-describedby="tt-sync-overwrite-description"
-                                        >
-                                            {([
-                                                { value: 'exact', label: tr('Initiator wins (default)') },
-                                                { value: 'prefer-newer', label: tr('Newer copy wins') },
-                                            ] as const).map(option => (
-                                                <label key={option.value} className="tt-sync-overwrite-option">
-                                                    <input
-                                                        type="radio"
-                                                        name="tt-sync-overwrite-policy"
-                                                        value={option.value}
-                                                        checked={status?.overwritePolicy === option.value}
-                                                        disabled={isBusy || !status}
-                                                        onChange={() => void controller.setOverwritePolicy(option.value)}
-                                                    />
-                                                    <span>{option.label}</span>
-                                                </label>
-                                            ))}
-                                        </div>
-                                    </div>
-                                    <div className="tt-sync-preference-row">
-                                        <div className="tt-sync-preference-copy">
-                                            <b>{tr('Allow manual sync requests at startup')}</b>
-                                            <span className="tt-sync-muted">{tr('Starts LAN sync without scheduling transfers.')}</span>
-                                        </div>
-                                        <SyncSwitch
-                                            checked={config.lanServerAutoStart}
-                                            title={tr('Allow manual sync requests at startup')}
-                                            disabled={isBusy}
-                                            onChange={enabled => void controller.setLanServerAutoStart(enabled)}
-                                        />
-                                    </div>
-                                </div>
-
+                    <details className="tt-sync-section tt-sync-fold">
+                        <summary>
+                            <b className="tt-sync-fold-title">{tr('Device connection')}</b>
+                            <i className="fa-solid fa-chevron-down tt-sync-fold-chevron" aria-hidden="true"></i>
+                        </summary>
+                        <div className="tt-sync-fold-body">
+                            <div className="tt-sync-preference-row">
+                                <b>{tr('Device name')}</b>
+                                <SyncButton label={tr('Rename')} title={tr('Rename this device')} disabled={isBusy || !status}
+                                    onClick={() => void controller.renameLocalDevice()} />
                             </div>
-                        </details>
+                            <div className="tt-sync-preference-row">
+                                <b>{tr('Start LAN sync at startup')}</b>
+                                <SyncSwitch checked={config.lanServerAutoStart} title={tr('Start LAN sync at startup')} disabled={isBusy}
+                                    onChange={enabled => void controller.setLanServerAutoStart(enabled)} />
+                            </div>
+                        </div>
+                    </details>
+                )}
 
-                    </>
+                {tab === 'remote' && (
+                    <section className="tt-sync-section tt-sync-preferences-card">
+                        <div className="tt-sync-preference-row">
+                            <b>{tr('Server transfer mode')}</b>
+                            <SyncButton label={modeLabel} icon="fa-code-branch" danger={effectiveMode === 'Mirror'}
+                                disabled={isBusy} onClick={() => void controller.changeSyncMode()} />
+                        </div>
+                        <div className="tt-sync-preference-row">
+                            <div className="tt-sync-preference-copy">
+                                <b>{tr('Sync content')}</b>
+                                <span className="tt-sync-muted">{scopeText}</span>
+                            </div>
+                            <SyncButton label={tr('Choose')} icon="fa-list-check" disabled={isBusy || !state.datasetCatalog}
+                                onClick={() => void controller.editSyncScope()} />
+                        </div>
+                    </section>
                 )}
                 {tab === 'remote' && (
                     <details open className="tt-sync-section tt-sync-fold tt-sync-remote-fold">
@@ -475,13 +448,13 @@ export function mountTauriTavernSyncApp(
         throw new Error('TauriTavern Sync mount element is required');
     }
     validateSyncMainBoundary(options);
-    const { client, continuity, actions, tr } = options;
+    const { client, continuity, actions, tr, openBackupArchive = false } = options;
 
     const controller = createSyncController({ client, actions, tr });
     const root = createRoot(mount);
     root.render(
         <StrictMode>
-            <SyncMainView controller={controller} continuity={continuity} tr={tr} />
+            <SyncMainView controller={controller} continuity={continuity} actions={actions} tr={tr} openBackupArchive={openBackupArchive} />
         </StrictMode>,
     );
     // The initial load is owned by the mount, not by a React effect, so

@@ -1,7 +1,13 @@
-//! Event-driven, pull-only LAN continuity. Pairing, the HTTPS listener and
+//! Event-driven LAN merge. Each side pulls under its own read grant. Pairing, the HTTPS listener and
 //! trust decisions belong to LAN sync. No scheduled task or UI job is started.
+pub(super) mod archive;
 mod delta;
 mod files;
+mod groups;
+pub(super) mod preferences;
+mod scope;
+pub use scope::native_dataset_ids;
+use tt_ports::repositories::settings_repository::SettingsRepository;
 mod plan;
 mod policy;
 
@@ -30,6 +36,8 @@ type Result<T> = std::result::Result<T, DomainError>;
 pub struct Manifest {
     files: Index,
     links: Links,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) confirmed: Option<bool>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -43,6 +51,8 @@ pub struct FileRequest {
 #[derive(Default, Serialize, Deserialize)]
 struct Book {
     links: Links,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    preferences: BTreeMap<String, serde_json::Value>,
     // Write ahead for a new alias. A crash between file and index publication
     // must not turn an already delivered branch into another copy on restart.
     pending: Option<(String, Link)>,
@@ -67,6 +77,9 @@ impl Book {
 #[derive(Clone)]
 pub struct Continuity(Arc<Inner>);
 struct Inner {
+    settings: Arc<dyn SettingsRepository>,
+    store_lock: Arc<AsyncMutex<()>>,
+    archive: archive::Archive,
     store: LanPeerStore,
     discovery: LanPeerDiscovery,
     agent: String,
@@ -76,6 +89,7 @@ struct Inner {
     init: OnceCell<()>,
     config: AsyncMutex<()>,
     publication: AsyncMutex<()>,
+    applying: AsyncMutex<()>,
     state: Mutex<State>,
 }
 #[derive(Default)]
@@ -99,7 +113,7 @@ impl State {
         self.status.enabled && !self.busy && self.foreground
     }
     fn check(&self, epoch: u64) -> Result<()> {
-        if self.ready() && self.epoch == epoch {
+        if self.foreground && !self.busy && self.epoch == epoch {
             Ok(())
         } else {
             Err(paused())
@@ -124,8 +138,14 @@ impl Continuity {
         agent: String,
         gate: Arc<Semaphore>,
         events: Arc<dyn ContinuityEvents>,
+        backup_runtime: Arc<dyn tt_ports::settings::ChatBackupRuntime>,
+        settings: Arc<dyn SettingsRepository>,
+        store_lock: Arc<AsyncMutex<()>>,
     ) -> Self {
         Self(Arc::new(Inner {
+            settings,
+            store_lock,
+            archive: archive::Archive::new(root.clone(), backup_runtime),
             store,
             discovery,
             agent,
@@ -135,6 +155,7 @@ impl Continuity {
             init: OnceCell::new(),
             config: AsyncMutex::new(()),
             publication: AsyncMutex::new(()),
+            applying: AsyncMutex::new(()),
             state: Mutex::new(State {
                 policy: Default::default(),
                 browse_when_idle: true,
@@ -164,7 +185,7 @@ impl Continuity {
         Ok(())
     }
 
-    fn schedule(&self, only: Option<&DeviceId>, browse: bool) {
+    pub(super) fn schedule(&self, only: Option<&DeviceId>, browse: bool) {
         let status = {
             let mut s = self.state();
             s.browse_when_idle |= browse;
@@ -233,6 +254,7 @@ impl Continuity {
             let _ = self.0.discovery.browse_once().await;
         }
         let mut state = "idle";
+        let mut completed = 0;
         for peer in peers {
             if !policy.authorized(&peer.grant) {
                 continue;
@@ -244,12 +266,10 @@ impl Continuity {
             if self.state().check(epoch).is_err() {
                 break;
             }
-            match self.pull(id, pending.all, epoch).await {
-                Ok(()) => {
-                    if state != "error" {
-                        state = "synced"
-                    }
-                }
+            match self.pull(id, pending.all, epoch, None, false).await {
+                Ok(true) => completed += 1,
+                Ok(false) if state != "error" => state = "partial",
+                Ok(false) => (),
                 Err(
                     DomainError::NotFound(_)
                     | DomainError::Transient(_)
@@ -273,7 +293,25 @@ impl Continuity {
                 }
             }
         }
+        if completed > 0 && state != "error" {
+            if pending.all && completed == policy.selection.device_ids.len() {
+                return "synced";
+            }
+            return "partial";
+        }
         state
+    }
+
+    pub(super) fn check_mode(&self, manual: bool) -> Result<()> {
+        if !manual && !self.state().status.enabled {
+            return Err(paused());
+        }
+        Ok(())
+    }
+    pub(super) async fn check_peer(&self, peer: &DeviceId) -> Result<u64> {
+        let epoch = self.state().epoch;
+        self.authorize(peer, epoch).await?;
+        Ok(epoch)
     }
 
     async fn authorize(&self, peer: &DeviceId, epoch: u64) -> Result<PathBuf> {
@@ -308,17 +346,30 @@ impl Continuity {
         &self,
         peer: &DeviceId,
         request: super::transport::ManifestRequest,
+        worlds: bool,
     ) -> Result<Manifest> {
         let epoch = self.state().epoch;
         let p = self.authorize(peer, epoch).await?;
         let manifest = {
             let _guard = self.0.publication.lock().await;
             let mut policy = self.state().policy.clone();
+            let complete = (!request.chats || policy.selection.chats)
+                && (!request.characters || policy.selection.characters)
+                && (!worlds || policy.selection.worlds)
+                && request
+                    .datasets
+                    .iter()
+                    .all(|id| scope::selected(&policy.selection, id));
             policy.selection.chats &= request.chats;
             policy.selection.characters &= request.characters;
-            let files = self
-                .io(move |fs| fs.scan_selected(policy.selection.chats, policy.selection.characters))
-                .await?;
+            policy.selection.worlds &= worlds;
+            policy
+                .selection
+                .dataset_ids
+                .retain(|id| request.datasets.contains(id));
+            let selection = policy.selection.clone();
+            let mut files = self.io(move |fs| fs.scan_scope(&selection)).await?;
+            self.add_preferences(&policy, &mut files).await?;
             let mut book = Book::load(&p, &files).await?;
             // The file digest already acknowledges unchanged, same-name
             // copies. Only changed or renamed entries need a second record.
@@ -330,14 +381,11 @@ impl Continuity {
             Manifest {
                 files,
                 links: book.links,
+                confirmed: Some(complete),
             }
         };
         if p != self.authorize(peer, epoch).await? {
             return Err(paused());
-        }
-        // A reciprocal pull never requests another reciprocal pull.
-        if request.reciprocal {
-            self.schedule(Some(peer), false);
         }
         Ok(manifest)
     }
@@ -349,6 +397,13 @@ impl Continuity {
             return Err(DomainError::AuthenticationError(
                 "Content not selected".into(),
             ));
+        }
+        if preferences::dataset(&req.path).is_some() {
+            let bytes = preferences::read(self.0.settings.as_ref(), &req.path).await?;
+            if delta::digest(&bytes) != req.hash || p != self.authorize(peer, epoch).await? {
+                return Err(paused());
+            }
+            return Ok(delta::encode(bytes, None));
         }
         let data = self
             .io(move |fs| {
@@ -362,19 +417,54 @@ impl Continuity {
         Ok(data)
     }
 
-    async fn pull(&self, peer: &DeviceId, reciprocal: bool, epoch: u64) -> Result<()> {
+    async fn add_preferences(
+        &self,
+        policy: &policy::Policy,
+        index: &mut Index,
+    ) -> Result<BTreeMap<String, Vec<u8>>> {
+        if !preferences::PATHS.iter().any(|path| policy.allows(path)) {
+            return Ok(BTreeMap::new());
+        }
+        let mut docs = preferences::read_all(self.0.settings.as_ref()).await?;
+        docs.retain(|path, _| policy.allows(path));
+        for (path, data) in &docs {
+            index.insert(path.clone(), delta::digest(data));
+        }
+        Ok(docs)
+    }
+
+    pub(super) async fn pull(
+        &self,
+        peer: &DeviceId,
+        reciprocal: bool,
+        epoch: u64,
+        scope: Option<(&super::transport::ManifestRequest, bool)>,
+        manual: bool,
+    ) -> Result<bool> {
         let p = self.authorize(peer, epoch).await?;
-        let remote = Remote::connect(&self.0.store, &self.0.discovery, peer, &self.0.agent).await?;
+        self.check_mode(manual)?;
+        let mut remote =
+            Remote::connect(&self.0.store, &self.0.discovery, peer, &self.0.agent).await?;
+        remote.manual = manual;
         self.state().check(epoch)?;
-        let policy = self.state().policy.clone();
+        let mut policy = self.state().policy.clone();
+        if let Some((request, worlds)) = scope {
+            policy
+                .selection
+                .dataset_ids
+                .retain(|id| request.datasets.contains(id));
+            policy.selection.chats &= request.chats;
+            policy.selection.characters &= request.characters;
+            policy.selection.worlds &= worlds;
+        }
         let mut incoming = remote
-            .selected_manifest(
-                reciprocal,
-                policy.selection.chats,
-                policy.selection.characters,
-            )
+            .selected_manifest(reciprocal, &policy.selection)
             .await?;
         incoming.check()?;
+        // A manifest request can itself trigger the partner's pull. Never take
+        // the apply lock before that request, or block serving files with it.
+        let _apply = self.0.applying.lock().await;
+        self.state().check(epoch)?;
         incoming.files.retain(|path, _| policy.allows(path));
         incoming.links.retain(|path, _| policy.allows(path));
         let paired = self.0.store.get_paired_device(peer).await?;
@@ -385,25 +475,141 @@ impl Continuity {
             Some("android") => "Android",
             _ => "其他设备",
         };
-        let (mut book, transfers) = {
+        let (mut book, mut transfers, names, aliases, group_bases) = {
             let _guard = self.0.publication.lock().await;
-            let local = self
-                .io(move |fs| fs.scan_selected(policy.selection.chats, policy.selection.characters))
+            let selection = policy.selection.clone();
+            let (mut local, bindings) = self
+                .io(move |fs| {
+                    let local = fs.scan_scope(&selection)?;
+                    let bindings = if selection.worlds {
+                        fs.bindings()
+                    } else {
+                        BTreeMap::new()
+                    };
+                    Ok((local, bindings))
+                })
                 .await?;
+            let docs = self.add_preferences(&policy, &mut local).await?;
             let mut book = Book::load(&p, &local).await?;
             let before = book.links.clone();
-            let transfers = plan::plan(&local, &mut book.links, &incoming, label)?;
-            if before != book.links {
+            let mut transfers = plan::plan(&local, &mut book.links, &incoming, label)?;
+            let mut updated = false;
+            for (path, data) in docs {
+                let Some(hash) = incoming.files.get(&path) else {
+                    continue;
+                };
+                if hash == &local[&path] {
+                    let value = serde_json::from_slice(&data).map_err(|_| paused())?;
+                    if book.preferences.get(&path) != Some(&value) {
+                        book.preferences.insert(path.clone(), value);
+                        updated = true
+                    }
+                    book.links.insert(
+                        path.clone(),
+                        Link {
+                            local_hash: hash.clone(),
+                            other_hash: hash.clone(),
+                            other: path,
+                        },
+                    );
+                } else if !book
+                    .links
+                    .get(&path)
+                    .is_some_and(|v| v.other_hash == *hash && v.local_hash == local[&path])
+                {
+                    transfers.push(Pull {
+                        source: path.clone(),
+                        dest: path.clone(),
+                        expected: Some(local[&path].clone()),
+                        hash: hash.clone(),
+                        fork: false,
+                    });
+                }
+            }
+            let aliases = Arc::new(
+                book.links
+                    .iter()
+                    .map(|(dest, l)| (&l.other, dest))
+                    .chain(transfers.iter().map(|t| (&t.source, &t.dest)))
+                    .filter(|(src, dest)| src != dest && incoming.files.contains_key(*src))
+                    .map(|(src, dest)| (src.clone(), dest.clone()))
+                    .collect::<BTreeMap<_, _>>(),
+            );
+            if aliases.keys().any(|p| p.starts_with("group chats/")) {
+                for (path, hash) in &local {
+                    if !path.starts_with("groups/") || incoming.files.get(path) != Some(hash) {
+                        continue;
+                    }
+                    let (name, expected, map) = (path.clone(), hash.clone(), aliases.clone());
+                    if self
+                        .io(move |fs| groups::needs_merge(&fs.read(&name, &expected)?, &map))
+                        .await?
+                    {
+                        transfers.push(Pull {
+                            source: path.clone(),
+                            dest: path.clone(),
+                            expected: Some(hash.clone()),
+                            hash: hash.clone(),
+                            fork: false,
+                        });
+                    }
+                }
+            }
+            let names = plan::world_names(&book.links, &incoming, &transfers);
+            // The card/chat may already have arrived before world sync was
+            // enabled. Repair only shared, byte-identical files with a missing
+            // exact binding. Never change a binding to an existing local book.
+            if !names.is_empty() {
+                for (path, name) in bindings {
+                    if names.contains_key(&name)
+                        && !local.contains_key(&format!("worlds/{name}.json"))
+                        && let Some(hash) = local.get(&path)
+                        && incoming.files.get(&path) == Some(hash)
+                        && book.links.get(&path).is_some_and(|link| link.other == path)
+                    {
+                        transfers.push(Pull {
+                            source: path.clone(),
+                            dest: path,
+                            hash: hash.clone(),
+                            expected: Some(hash.clone()),
+                            fork: false,
+                        });
+                    }
+                }
+            }
+            if updated || before != book.links {
                 self.state().check(epoch)?;
                 write_json_file(&p, &book).await?;
             }
-            (book, transfers)
+            let group_bases: Index = local
+                .into_iter()
+                .filter(|(path, _)| {
+                    path.starts_with("groups/")
+                        && book.links.get(path).is_none_or(|v| v.other == *path)
+                })
+                .collect();
+            (book, transfers, Arc::new(names), aliases, group_bases)
         };
+        transfers.sort_by_key(|item| match item.dest.split('/').next() {
+            Some("worlds") => 0,
+            Some("groups") => 2,
+            Some("settings") => 3,
+            _ => 1,
+        });
         let mut changed = Vec::new();
         let result = async {
-            for item in transfers {
+            for mut item in transfers {
                 self.state().check(epoch)?;
-                let (data, link) = self.fetch(&remote, &item).await?;
+                let group_base = group_bases.get(&item.source);
+                let (data, mut link) = self
+                    .fetch(
+                        &remote,
+                        &mut item,
+                        names.clone(),
+                        aliases.clone(),
+                        group_base,
+                    )
+                    .await?;
                 let _permit = self
                     .0
                     .gate
@@ -414,6 +620,40 @@ impl Continuity {
                 if p != self.authorize(peer, epoch).await? {
                     return Err(paused());
                 }
+                if preferences::dataset(&item.dest).is_some() {
+                    let previous = book
+                        .preferences
+                        .get(&item.dest)
+                        .map(serde_json::to_vec)
+                        .transpose()
+                        .map_err(|_| paused())?;
+                    let expected = item.expected.as_deref().ok_or_else(paused)?;
+                    let applied = preferences::apply(
+                        self.0.settings.as_ref(),
+                        &item.dest,
+                        &data,
+                        previous.as_deref(),
+                        expected,
+                        &p.with_extension("conflicts"),
+                    )
+                    .await?;
+                    link.local_hash = delta::digest(&applied.projection);
+                    if link.local_hash != expected {
+                        changed.push(item.dest.clone());
+                    }
+                    book.preferences.insert(
+                        item.dest.clone(),
+                        serde_json::from_slice(&applied.baseline).map_err(|_| paused())?,
+                    );
+                    book.links.insert(item.dest, link);
+                    write_json_file(&p, &book).await?;
+                    continue;
+                }
+                let _store_guard = if item.dest.starts_with("extension-store/") {
+                    Some(self.0.store_lock.lock().await)
+                } else {
+                    None
+                };
                 if item.fork {
                     book.pending = Some((item.dest.clone(), link.clone()));
                     write_json_file(&p, &book).await?;
@@ -440,33 +680,75 @@ impl Continuity {
         if !changed.is_empty() {
             self.0.events.changed(changed).await?;
         }
-        result
+        result?;
+        self.state().check(epoch)?;
+        Ok(incoming.confirmed == Some(true))
     }
 
-    async fn fetch(&self, remote: &Remote, item: &Pull) -> Result<(Vec<u8>, Link)> {
-        let chat = item.source.starts_with("chats/");
+    async fn fetch(
+        &self,
+        remote: &Remote,
+        item: &mut Pull,
+        names: Arc<BTreeMap<String, String>>,
+        aliases: Arc<BTreeMap<String, String>>,
+        group_base: Option<&String>,
+    ) -> Result<(Vec<u8>, Link)> {
+        let group_history = item.source.starts_with("group chats/");
+        let group = item.source.starts_with("groups/");
+        let chat = item.source.starts_with("chats/") || group_history;
         let mut req = FileRequest {
             path: item.source.clone(),
             hash: item.hash.clone(),
             prefix: None,
         };
         let mut local = Vec::new();
-        if chat && let Some(previous) = item.expected.clone() {
+        if (chat || group)
+            && let Some(previous) = item.expected.clone()
+        {
             let dest = item.dest.clone();
             (local, req.prefix) = self
                 .io(move |fs| {
                     let data = fs.read(&dest, &previous)?;
-                    let prefix = delta::prefix(&data);
+                    let prefix = if chat { delta::prefix(&data) } else { None };
                     Ok((data, prefix))
                 })
                 .await?;
         }
         let raw = remote.file(req.clone()).await?;
+        if group
+            && item.fork
+            && let Some(hash) = group_base
+        {
+            let path = item.source.clone();
+            let hash = hash.clone();
+            let old = hash.clone();
+            let candidate = self.io(move |fs| fs.read(&path, &old)).await?;
+            let incoming = delta::decode(raw.clone(), &[], None, &req.hash)?;
+            if groups::same_group_settings(&candidate, &incoming, &aliases)? {
+                item.fork = false;
+                item.dest = item.source.clone();
+                item.expected = Some(hash);
+                local = candidate;
+            }
+        }
         let fork = item.fork;
         let alias = item.source != item.dest;
+        let dest = item.dest.clone();
         tokio::task::spawn_blocking(move || {
-            let mut data = delta::decode(raw, &local, req.prefix.as_ref(), &req.hash)?;
-            if chat {
+            let data = delta::decode(raw, &local, req.prefix.as_ref(), &req.hash)?;
+            let mut data = if group && !local.is_empty() {
+                groups::merge_chat_references(&local, data, &aliases)?
+            } else if group || group_history {
+                groups::remap(&req.path, &dest, data, &aliases)?
+            } else if chat
+                || req.path.starts_with("characters/")
+                || req.path.starts_with("User Avatars/")
+            {
+                files::remap_world_references(&req.path, data, &names)?
+            } else {
+                scope::rename(&req.path, &dest, data)?
+            };
+            if chat && (!group_history || groups::has_chat_header(&data)?) {
                 let id = if fork {
                     Some(uuid::Uuid::new_v4().to_string())
                 } else if alias {
@@ -492,6 +774,14 @@ impl Continuity {
 
 #[async_trait]
 impl ContinuityService for Continuity {
+    async fn backup_archive(
+        &self,
+        device_id: String,
+        action: tt_contracts::continuity::ArchiveAction,
+    ) -> Result<tt_contracts::continuity::ArchiveReport> {
+        self.archive_action(device_id, action).await
+    }
+
     async fn status(&self) -> Result<ContinuityStatus> {
         self.configure(None, None).await
     }
@@ -510,17 +800,34 @@ impl ContinuityService for Continuity {
         Ok(self.state().status.clone())
     }
 
+    async fn merge_peer(&self, device_id: String) -> Result<ContinuityStatus> {
+        self.init().await?;
+        let peer = DeviceId::new(device_id).map_err(|_| paused())?;
+        let epoch = self.check_peer(&peer).await?;
+        let confirmed = self.pull(&peer, true, epoch, None, true).await?;
+        let mut status = self.state().status.clone();
+        status.state = if confirmed { "synced" } else { "partial" }.into();
+        if confirmed {
+            status.last_sync_ms = Some(now_ms())
+        }
+        Ok(status)
+    }
+
     async fn activity(&self, busy: bool, foreground: bool) -> Result<ContinuityStatus> {
         self.init().await?;
         let (changed, ready, status) = {
             let mut s = self.state();
             let before = s.ready();
+            let was_idle = s.foreground && !s.busy;
             if foreground && !s.foreground {
                 s.browse_when_idle = true;
             }
             s.foreground = foreground;
             s.busy = busy;
             let ready = s.ready();
+            if !s.status.enabled && was_idle != (foreground && !busy) {
+                s.epoch += 1;
+            }
             if before != ready {
                 s.epoch += 1;
                 s.pending = Pending::default();

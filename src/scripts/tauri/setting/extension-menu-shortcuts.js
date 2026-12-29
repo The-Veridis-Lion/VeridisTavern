@@ -138,10 +138,18 @@ export async function renderExtensionMenuShortcuts(ids = getExtensionMenuShortcu
 
 export async function openExtensionMenuShortcutsManager() {
     const selected = new Set(getExtensionMenuShortcutIds());
-    const [{ POPUP_RESULT, POPUP_TYPE }, { translate }, { createTauriTavernPanelPopup }] = await Promise.all([
+    const [
+        { POPUP_RESULT, POPUP_TYPE },
+        { translate },
+        { createTauriTavernPanelPopup },
+        { power_user },
+        { setRetryToolbarVisible },
+    ] = await Promise.all([
         import('../../popup.js'),
         import('../../i18n.js'),
         import('./panel-popup.js'),
+        import('../../power-user.js'),
+        import('../retry-ui.js'),
     ]);
 
     const content = document.createElement('div');
@@ -149,9 +157,31 @@ export async function openExtensionMenuShortcutsManager() {
     const title = document.createElement('h3');
     title.className = 'margin0';
     title.textContent = translate('Quick Access Menu');
+    content.append(title);
+
+    let retryVisibility;
+    if (!('__VT_LAN_BROWSER__' in window)) {
+        const row = document.createElement('label');
+        row.className = 'tt-settings-row';
+        const caption = document.createElement('span');
+        caption.textContent = translate('Show auto retry toolbar');
+        const slider = document.createElement('span');
+        slider.className = 'tt-settings-switch';
+        retryVisibility = document.createElement('input');
+        retryVisibility.type = 'checkbox';
+        retryVisibility.setAttribute('role', 'switch');
+        retryVisibility.dataset.vtRetry = 'visibility';
+        retryVisibility.checked = power_user.vt_retry_show_toolbar !== false;
+        const track = document.createElement('span');
+        track.setAttribute('aria-hidden', 'true');
+        slider.append(retryVisibility, track);
+        row.append(caption, slider);
+        content.append(row);
+    }
+
     const hint = document.createElement('small');
     hint.textContent = translate('Choose which VeridisTavern tools appear in the wand menu beside the message box.');
-    content.append(title, hint);
+    content.append(hint);
 
     const popup = createTauriTavernPanelPopup(content, POPUP_TYPE.CONFIRM, '', {
         okButton: translate('Save'),
@@ -175,5 +205,6 @@ export async function openExtensionMenuShortcutsManager() {
         .filter(shortcut => popup.inputResults?.get(`tauritavern_shortcut_toggle_${shortcut.id}`) === true)
         .map(shortcut => shortcut.id);
     setExtensionMenuShortcutIds(ids);
+    if (retryVisibility) setRetryToolbarVisible(retryVisibility.checked);
     await renderExtensionMenuShortcuts(ids);
 }

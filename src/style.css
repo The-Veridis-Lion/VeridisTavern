@@ -1664,7 +1664,7 @@ button {
     background-color: rgba(255, 0, 0, 0);
     border: 0;
     box-shadow: none;
-    padding: 6px;
+    padding: 6px var(--tt-chat-input-base-right-padding);
     font-family: var(--mainFontFamily);
     line-height: calc(var(--mainFontSize) * 1.2);
     margin: 0;
@@ -1673,6 +1673,7 @@ button {
     order: 3;
     field-sizing: content;
 
+    --tt-chat-input-base-right-padding: 6px;
     --progColor: rgb(146, 190, 252);
     --progFlashColor: rgb(215, 136, 114);
     --progSuccessColor: rgb(81, 163, 81);
@@ -1863,6 +1864,22 @@ button {
     filter: brightness(1.08);
 }
 
+.tt-chat-input-editor__button[hidden] {
+    display: none;
+}
+
+.tt-chat-input-editor__reference {
+    flex: 0 1 auto;
+    max-height: 32%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--SmartThemeBorderColor);
+    background-color: var(--SmartThemeChatTintColor);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
 .tt-chat-input-editor .tt-chat-input-editor__textarea {
     flex: 1 1 auto;
     min-height: 0;
@@ -1887,10 +1904,12 @@ button {
 
 @media screen and (max-width: 1000px) {
     .tt-chat-input-editor {
+        position: fixed;
+        top: var(--tt-chat-input-viewport-top, 0px);
         width: 100%;
-        height: var(--doc-height);
+        height: var(--tt-chat-input-viewport-height, var(--doc-height));
         max-width: none;
-        max-height: 100dvh;
+        max-height: var(--tt-chat-input-viewport-height, 100dvh);
         padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
             env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
         min-width: 0;

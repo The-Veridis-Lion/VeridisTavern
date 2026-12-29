@@ -25,6 +25,24 @@ impl Link {
 pub(super) type Links = BTreeMap<String, Link>;
 pub(super) type Index = BTreeMap<String, String>;
 
+fn world(path: &str) -> Option<&str> {
+    path.strip_prefix("worlds/")?.strip_suffix(".json")
+}
+
+pub(super) fn world_names(
+    links: &Links,
+    remote: &Manifest,
+    pulls: &[Pull],
+) -> BTreeMap<String, String> {
+    links
+        .iter()
+        .map(|(local, link)| (&link.other, local))
+        .chain(pulls.iter().map(|item| (&item.source, &item.dest)))
+        .filter(|(source, dest)| source != dest && remote.files.contains_key(*source))
+        .filter_map(|(source, dest)| Some((world(source)?.to_owned(), world(dest)?.to_owned())))
+        .collect()
+}
+
 #[derive(Debug)]
 pub(super) struct Pull {
     pub source: String,
@@ -35,6 +53,9 @@ pub(super) struct Pull {
 }
 
 fn matches_kind(a: &str, b: &str) -> bool {
+    if a.starts_with("settings/") {
+        return a == b;
+    }
     a.rsplit_once('/').map(|t| t.0) == b.rsplit_once('/').map(|t| t.0)
 }
 
@@ -70,14 +91,38 @@ impl Manifest {
 
 fn branch(path: &str, device: &str, reserved: &mut BTreeSet<String>) -> Result<String> {
     let (dir, name) = path.rsplit_once('/').expect("validated path");
-    let (stem, ext) = name.rsplit_once('.').expect("validated file extension");
+    let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
     for i in 1..=10000 {
         let suffix = if i == 1 {
             String::new()
         } else {
             format!(" ({i})")
         };
-        let label = format!(" · 来自 {device}{suffix}.{ext}");
+        if dir == "groups" {
+            let digest = super::delta::digest(format!("{path}:{device}:{i}").as_bytes());
+            let number = u64::from_str_radix(&digest[..13], 16).expect("hex digest");
+            let dest = format!("groups/{number}.json");
+            if reserved.insert(dest.clone()) {
+                return Ok(dest);
+            }
+            continue;
+        }
+        let label = if dir.starts_with("extension-store/") {
+            format!(
+                "-{}-{i}{}",
+                &super::delta::digest(device.as_bytes())[..8],
+                if ext.is_empty() {
+                    String::new()
+                } else {
+                    format!(".{ext}")
+                }
+            )
+        } else {
+            format!(" · 来自 {device}{suffix}.{ext}")
+        };
+        if label.len() > 234 {
+            return Err(DomainError::InvalidData("Invalid branch suffix".into()));
+        }
         let mut base = stem.to_string();
         while base.len() + label.len() > 235 {
             base.pop();
@@ -112,6 +157,9 @@ pub(super) fn plan(
     device: &str,
 ) -> Result<Vec<Pull>> {
     remote.check()?;
+    // Even a case-sensitive source can contain two names that land on a single
+    // Windows path. Allocate aliases for both existing and in-flight collisions.
+    let mut occupied: BTreeSet<_> = local.keys().map(|path| path.to_lowercase()).collect();
     let mut reserved: BTreeSet<_> = local
         .keys()
         .chain(remote.files.keys())
@@ -159,6 +207,9 @@ pub(super) fn plan(
     let before = links.clone();
     let mut pulls = Vec::new();
     for (r, hash) in &remote.files {
+        if r.starts_with("settings/") {
+            continue;
+        }
         let l = pairs.get(r).unwrap_or(r);
         let taken = !pairs.contains_key(r)
             && (used.contains(l) || before.get(l).is_some_and(|x| x.other != *r));
@@ -212,6 +263,9 @@ pub(super) fn plan(
                 fork = true;
             }
         }
+        if current.is_none() && !occupied.insert(l.to_lowercase()) {
+            fork = true;
+        }
         let dest = if fork {
             branch(l, device, &mut reserved)?
         } else {
@@ -226,4 +280,76 @@ pub(super) fn plan(
         });
     }
     Ok(pulls)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn three_world_names_cross_case_insensitive_boundary_and_back() {
+        let names = [
+            "worlds/Bimbo.json",
+            "worlds/BIMBO.json",
+            "worlds/BIMBO (1).json",
+        ];
+        let phone: Index = names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.to_string(), format!("{i:064x}")))
+            .collect();
+        let remote = Manifest {
+            files: phone.clone(),
+            links: Links::new(),
+            confirmed: None,
+        };
+        // The old peer deserializes the same response without new fields.
+        assert!(
+            serde_json::to_value(&remote)
+                .unwrap()
+                .get("confirmed")
+                .is_none()
+        );
+        for mut pc in [
+            Index::new(),
+            Index::from([
+                (names[0].into(), phone[names[0]].clone()),
+                (names[2].into(), phone[names[2]].clone()),
+            ]),
+        ] {
+            let mut links = Links::new();
+            let pulls = plan(&pc, &mut links, &remote, "iPhone").unwrap();
+            let mapped = world_names(&links, &remote, &pulls);
+            assert_eq!(mapped.len(), 1);
+            for item in pulls {
+                assert!(pc.insert(item.dest.clone(), item.hash.clone()).is_none());
+                bind(
+                    &mut links,
+                    item.dest,
+                    Link {
+                        other: item.source,
+                        local_hash: item.hash.clone(),
+                        other_hash: item.hash,
+                    },
+                );
+            }
+            assert_eq!(
+                pc.keys()
+                    .map(|n| n.to_lowercase())
+                    .collect::<BTreeSet<_>>()
+                    .len(),
+                3
+            );
+            assert!(plan(&pc, &mut links, &remote, "iPhone").unwrap().is_empty());
+            let reply = Manifest {
+                files: pc,
+                links,
+                confirmed: Some(true),
+            };
+            assert!(
+                plan(&phone, &mut Links::new(), &reply, "Windows")
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
 }

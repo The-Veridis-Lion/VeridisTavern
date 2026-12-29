@@ -319,6 +319,17 @@ export function createCodeMirrorView(host, { isolated, doc, readOnly, ariaLabel,
     return {
         getValue: () => view.state.doc.toString(),
         getSelection: () => view.state.selection.main,
+        getScrollTop: () => view.scrollDOM.scrollTop,
+        setScrollTop(top) {
+            if (top === null) {
+                view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head) });
+                return;
+            }
+            view.requestMeasure({
+                read: () => top,
+                write: position => { view.scrollDOM.scrollTop = position; },
+            });
+        },
         reset(value, disabled = false) {
             view.setState(createState(value, disabled));
         },

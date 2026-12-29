@@ -8,11 +8,16 @@ import { registerLifecycleFlushHandler } from '../tauri/main/services/lifecycle/
 
 /** Working documents, including edits awaiting persistence. API reads still read disk. */
 export const worldInfoCache = new StructuredCloneMap({ cloneOnGet: true, cloneOnSet: false });
+export const worldInfoActivity = new EventTarget();
 const reads = new Map();
 const dirty = new Map();
 let revision = 0;
 // Serialize document writes and deletes.
 let writes = Promise.resolve();
+
+export function hasPendingWorldInfoSaves() {
+    return dirty.size > 0;
+}
 
 function enqueueWrite(task) {
     const pending = writes.then(task);
@@ -125,6 +130,7 @@ export async function saveWorldInfo(name, data, immediately = false) {
     reads.delete(name);
     worldInfoCache.set(name, data);
     dirty.set(name, { data, revision: ++revision });
+    worldInfoActivity.dispatchEvent(new Event('change'));
     if (immediately) {
         try {
             await flushWorldInfoSaves('worldinfo_immediate_save', [name]);
@@ -142,6 +148,13 @@ export function discardWorldInfoDocument(name) {
     dirty.delete(name);
     reads.delete(name);
     worldInfoCache.delete(name);
+}
+
+/** Drop only the cached read after a sync commit. Keep a newer working edit. */
+export function invalidateSyncedWorldInfo(name) {
+    if (dirty.has(name)) return false;
+    discardWorldInfoDocument(name);
+    return true;
 }
 
 export function deleteWorldInfoDocument(name) {

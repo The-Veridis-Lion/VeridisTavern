@@ -7,6 +7,7 @@ import { createTauriMainContext } from './context.js';
 import { createDownloadBridge } from './download-bridge.js';
 import { createInterceptors } from './interceptors.js';
 import { createRouteRegistry } from './router.js';
+import { beginContinuityRouteWrite } from '../../scripts/tauri/setting/setting-panel/continuity-writes.js';
 import { installBackNavigationBridge } from './back-navigation.js';
 import { installNativeShareBridge } from './share-target-bridge.js';
 import { deliverBlob, deliverRemoteFile } from '../../scripts/file-export.js';
@@ -295,8 +296,10 @@ export function bootstrapTauriMain() {
         const startedAt = globalThis.performance?.now?.() ?? Date.now();
         const traceId = nextTraceId();
         let method = 'GET';
+        let finishContinuityWrite;
         try {
             method = await getMethod(input, init);
+            finishContinuityWrite = beginContinuityRouteWrite(method, url.pathname);
             const body = await readRequestBody(input, init, router.bodyMode(method, url.pathname));
             const response = await router.handle({
                 url,
@@ -331,6 +334,8 @@ export function bootstrapTauriMain() {
                 error,
             });
             return finalResponse;
+        } finally {
+            finishContinuityWrite?.();
         }
     };
 

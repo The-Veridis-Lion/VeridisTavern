@@ -16,6 +16,10 @@ export function createWriteCommands(backend) {
         throw commandErrorForStatus(response.status, message);
     }
     return {
+        save_preset: ({ dto }) => {
+            if (dto.apiId !== 'reasoning') throw { Unsupported: 'Unsupported preset type' };
+            return backend.json('/api/presets/save', dto);
+        },
         save_theme: ({ dto }) => savePresentationSettings('/api/themes/save', dto,
             'This theme contains unsupported settings. Save it on the computer.'),
         save_quick_reply_set: ({ payload }) => savePresentationSettings('/api/quick-replies/save', payload,

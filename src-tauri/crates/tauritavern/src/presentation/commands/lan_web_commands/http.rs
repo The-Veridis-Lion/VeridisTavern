@@ -64,8 +64,10 @@ fn json_response(status: u16, value: Value) -> WebResponse {
 pub(super) fn failure(status: u16) -> WebResponse {
     let error = match status {
         401 | 403 => "Access denied",
-        409 => "Refresh the current chat before retrying",
+        404 => "Item not found",
+        409 => "This edit no longer matches the current state",
         429 => "Please try again later",
+        500 => "The computer could not complete the operation",
         503 | 504 => "Computer unavailable",
         _ => "Invalid request",
     };

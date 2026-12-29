@@ -50,6 +50,8 @@
     <link rel="stylesheet" type="text/css" href="css/toggle-dependent.css">
     <link rel="stylesheet" type="text/css" href="css/world-info.css">
     <link rel="stylesheet" type="text/css" href="css/extensions-panel.css">
+    <link rel="stylesheet" type="text/css" href="css/extension-menu.css">
+    <link rel="stylesheet" type="text/css" href="scripts/veridis-presets/style.css">
     <link rel="stylesheet" type="text/css" href="css/select2-overrides.css">
     <link rel="stylesheet" type="text/css" href="css/mobile-styles.css">
     <link rel="stylesheet" type="text/css" href="css/macros.css">
@@ -5197,6 +5199,14 @@ Using a draft model is preferred. Speculative ngram is not as effective." id="sp
                             </select>
                             <div id="world_refresh" class="menu_button fa-solid fa-arrows-rotate" title="Refresh" data-i18n="[title]Refresh"></div>
                             <div id="world_info_pagination"></div>
+                            <button type="button" id="world_entry_batch_toggle" class="menu_button" aria-pressed="false" style="display: none" data-i18n="Select entries">Select entries</button>
+                        </div>
+                        <div id="world_entry_batch_controls" class="flex-container alignitemscenter" style="display: none">
+                            <button type="button" id="world_entry_batch_match" class="menu_button" data-i18n="Select matching entries">Select matching entries</button>
+                            <button type="button" id="world_entry_batch_clear" class="menu_button" data-i18n="Clear selection">Clear selection</button>
+                            <span id="world_entry_batch_count" role="status"></span>
+                            <button type="button" id="world_entry_batch_enable" class="menu_button" data-i18n="Enable selected entries">Enable selected entries</button>
+                            <button type="button" id="world_entry_batch_disable" class="menu_button" data-i18n="Disable selected entries">Disable selected entries</button>
                         </div>
                         <div id="world_popup_entries_list">
                         </div>
@@ -5677,6 +5687,10 @@ Using a draft model is preferred. Speculative ngram is not as effective." id="sp
                                 <div id="CustomCSS-textAreaBlock" class="flex-container flexnowrap alignitemscenter">
                                     <textarea id="customCSS" class="text_pole margin0 margin-r5 textarea_compact monospace" rows="8"></textarea>
                                 </div>
+                                <label for="extension_menu_enabled" class="checkbox_label">
+                                    <input type="checkbox" id="extension_menu_enabled" />
+                                    <span data-i18n="Group and collapse extension menu items">Group and collapse extension menu items</span>
+                                </label>
                             </div>
                         </div>
                     </div>

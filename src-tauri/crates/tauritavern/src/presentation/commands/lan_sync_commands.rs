@@ -68,15 +68,31 @@ pub async fn continuity_enable(
 }
 
 #[tauri::command]
-pub async fn continuity_sync(
+pub async fn lan_backup_archive(
     app_state: State<'_, Arc<AppState>>,
-) -> Result<ContinuityStatus, CommandError> {
+    device_id: String,
+    action: tt_contracts::continuity::ArchiveAction,
+) -> Result<tt_contracts::continuity::ArchiveReport, CommandError> {
     ensure_lan_sync_allowed(&app_state)?;
     app_state
         .services
         .lan
         .continuity
-        .sync_now()
+        .backup_archive(device_id, action)
+        .await
+        .map_err(map_command_error("Backup transfer failed"))
+}
+
+#[tauri::command]
+pub async fn continuity_sync(
+    app_state: State<'_, Arc<AppState>>,
+    device_id: Option<String>,
+) -> Result<ContinuityStatus, CommandError> {
+    ensure_lan_sync_allowed(&app_state)?;
+    app_state
+        .services
+        .lan
+        .sync_continuity(device_id)
         .await
         .map_err(map_command_error("Failed to sync continuity changes"))
 }
@@ -171,6 +187,7 @@ pub async fn lan_sync_create_pairing_code(
 pub struct LanSyncPairedDeviceDto {
     pub device_id: String,
     pub device_name: String,
+    pub platform: Option<String>,
     pub last_known_address: Option<String>,
     pub paired_at_ms: u64,
     pub last_sync_ms: Option<u64>,
@@ -181,6 +198,7 @@ impl From<LanSyncPairedDeviceSummary> for LanSyncPairedDeviceDto {
         Self {
             device_id: device.device_id,
             device_name: device.device_name,
+            platform: device.platform,
             last_known_address: device.last_known_address,
             paired_at_ms: device.paired_at_ms,
             last_sync_ms: device.last_sync_ms,

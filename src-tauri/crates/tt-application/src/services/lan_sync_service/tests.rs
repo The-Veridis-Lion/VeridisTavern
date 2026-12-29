@@ -212,6 +212,10 @@ impl LanServerControl for MemoryServerControl {
         Ok(())
     }
 
+    async fn recover_if_started(&self) -> Result<(), DomainError> {
+        Ok(())
+    }
+
     async fn running_info(&self) -> Option<LanServerInfo> {
         self.0.lock().await.clone()
     }

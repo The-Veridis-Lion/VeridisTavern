@@ -117,6 +117,7 @@ export function createChatSurfaceParticipantRegistry() {
     return Object.freeze({
         register,
         freeze,
+        get size() { return participants.size; },
         has: /** @param {string} id */ id => participants.has(id),
     });
 }

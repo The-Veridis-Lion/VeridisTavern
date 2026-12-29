@@ -161,6 +161,13 @@ export function installChatSurfaceRuntime({
 
     return Object.freeze({
         getMessageElement: controller.getMessageElement,
+        adoptPreviewRewrite: controller.adoptPreviewRewrite,
+        // External processors/participants may need to run even on identical source.
+        canReusePlainContent(/** @type {any} */ message) {
+            const registry = getChatSurfaceParticipantRegistry();
+            return !contentPreparation.isTransient(message) && !contentPreparation.hasProcessors
+                && registry.size === 1 && registry.has('tauritavern/html-code-preview');
+        },
         getMountedMessageIds: controller.getMountedMessageIds,
         finishContent,
         refreshContent,

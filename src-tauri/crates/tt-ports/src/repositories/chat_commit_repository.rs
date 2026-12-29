@@ -7,6 +7,8 @@ use tt_domain::errors::DomainError;
 pub enum ChatCommitOperation {
     /// Replace the complete JSONL.
     Payload { force: bool },
+    /// Reject an identity mismatch or a change during a remote upload.
+    CheckedPayload { integrity: String, exists: bool },
     /// Replace `chat_metadata` on an existing file, retaining header fields and body bytes.
     Metadata,
     /// Set one namespace on the latest disk metadata; a staged JSON null deletes it.

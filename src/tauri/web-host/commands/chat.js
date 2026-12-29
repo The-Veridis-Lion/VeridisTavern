@@ -16,7 +16,12 @@ const READ_CHUNK_BYTES = 4 * 1024 * 1024;
 export function createChatCommands(backend, resources) {
     return {
         open_chat_payload_jsonl: async ({ target, allowNotFound }) => {
-            if (target.kind !== 'character') throw { Unsupported: 'Web Host supports character chat reads' };
+            if (target.kind === 'group') {
+                const text = await backend.json('/api/chats/group/get', { chat_id: target.chatId });
+                if (typeof text !== 'string') throw new Error('Invalid group chat payload');
+                return resources.open(new TextEncoder().encode(text), READ_CHUNK_BYTES);
+            }
+            if (target.kind !== 'character') throw { Unsupported: 'Unknown chat target' };
             const { characterId, fileName } = target;
             const payload = await readChatRecords(backend, { avatar_url: characterAvatarFileNameFromStem(characterId), file_name: fileName });
             if (payload !== null) {

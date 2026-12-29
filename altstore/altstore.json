@@ -1,0 +1,39 @@
+{
+  "name": "VeridisTavern",
+  "apps": [
+    {
+      "name": "VeridisTavern",
+      "bundleIdentifier": "com.veridistavern.client",
+      "developerName": "The Veridis Lion",
+      "subtitle": "带上角色卡，接着上次的故事。",
+      "localizedDescription": "在 iPhone 上与 AI 角色聊天。导入 SillyTavern 角色卡和聊天记录，管理世界书与预设，也可以与电脑配对，在两台设备间接续对话。",
+      "iconURL": "https://raw.githubusercontent.com/The-Veridis-Lion/VeridisTavern/v1.0.5/src-tauri/crates/tauritavern/gen/apple/Assets.xcassets/RosePath.appiconset/Icon.png",
+      "versions": [
+        {
+          "version": "1.1.0",
+          "buildVersion": "1.1.0",
+          "minOSVersion": "15.0",
+          "size": 69208950,
+          "date": "2026-12-29T09:30:46Z",
+          "downloadURL": "https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-iPhone.ipa"
+        },
+        {
+          "version": "1.0.5",
+          "buildVersion": "1.0.5",
+          "minOSVersion": "15.0",
+          "size": 68814252,
+          "date": "2026-12-27T10:17:35Z",
+          "downloadURL": "https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.5/VeridisTavern-1.0.5-iPhone.ipa"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSLocalNetworkUsageDescription": "VeridisTavern uses your local network to find and sync with your paired devices.",
+          "NSPhotoLibraryAddUsageDescription": "VeridisTavern saves images to your photo library only when you choose to save an image."
+        }
+      }
+    }
+  ],
+  "news": []
+}

@@ -41,6 +41,7 @@ use tt_application::services::skill_service::SkillService;
 use tt_application::services::sprite_service::SpriteService;
 use tt_application::services::stable_diffusion_service::StableDiffusionService;
 use tt_application::services::sync_automation_service::SyncAutomationService;
+use tt_application::services::sync_job_coordinator::SyncJobCoordinator;
 use tt_application::services::text_completion_service::TextCompletionService;
 use tt_application::services::theme_service::ThemeService;
 use tt_application::services::tokenization_service::TokenizationService;
@@ -129,6 +130,7 @@ pub(crate) struct AppServices {
     pub(crate) tts_service: Arc<TtsService>,
     pub(crate) world_info_service: Arc<WorldInfoService>,
     pub(crate) lan: Arc<LanServer>,
+    pub(crate) sync_job_coordinator: Arc<SyncJobCoordinator>,
     pub(crate) tt_sync_service: Arc<TtSyncService>,
     pub(crate) sync_automation_service: Arc<SyncAutomationService>,
     pub(crate) data_archive_service: Arc<DataArchiveService>,

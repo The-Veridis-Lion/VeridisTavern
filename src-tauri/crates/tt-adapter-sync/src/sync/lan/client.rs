@@ -140,13 +140,15 @@ impl LanSyncClient {
         &self,
         session_token: &SessionToken,
         options: &SyncOperationOptions,
+        local_port: Option<u16>,
     ) -> Result<(), DomainError> {
         let url = self.inner.endpoint_url("/v2/lan/pull-request")?;
+        let mut post = self.inner.http().post(url);
+        if let Some(port) = local_port {
+            post = post.header(super::transport::LISTEN_PORT, port);
+        }
 
-        let response = self
-            .inner
-            .http()
-            .post(url)
+        let response = post
             .header(
                 reqwest::header::AUTHORIZATION,
                 bearer_auth_value(session_token),
@@ -349,8 +351,12 @@ pub async fn request_peer_pull(
         })
         .await?;
 
-    api.notify_pull_request(&session.session_token, &options)
-        .await
+    api.notify_pull_request(
+        &session.session_token,
+        &options,
+        discovery.local_port().await,
+    )
+    .await
 }
 
 pub(crate) async fn connect_peer(

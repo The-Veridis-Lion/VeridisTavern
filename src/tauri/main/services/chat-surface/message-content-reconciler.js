@@ -55,8 +55,8 @@ export function createMessageContentReconciler({
         assertHealthy();
     }
 
-    /** @param {HTMLElement} messageElement @param {{ content: HTMLElement; commit: () => unknown }} transaction */
-    function resolve(messageElement, transaction) {
+    /** @param {HTMLElement} messageElement @param {{ content: HTMLElement; commit: () => unknown }} transaction @param {boolean} [replacingDetachedSources] */
+    function resolve(messageElement, transaction, replacingDetachedSources = false) {
         assertHealthy();
         if (!(messageElement instanceof HTMLElement) || !transaction || typeof transaction.commit !== 'function') {
             throw new TypeError('ChatSurface updateContent requires a message element and content transaction');
@@ -84,7 +84,9 @@ export function createMessageContentReconciler({
             throw setFault(new Error(`ChatSurface message ${messageId} changed structure before content reconciliation`));
         }
         try {
-            assertActiveRuntimeSources([{ record }]);
+            if (!replacingDetachedSources || record.runtimeSources.some((/** @type {Element} */ source) => source.isConnected)) {
+                assertActiveRuntimeSources([{ record }]);
+            }
         } catch (error) {
             discard([transaction.content]);
             throw setFault(error);

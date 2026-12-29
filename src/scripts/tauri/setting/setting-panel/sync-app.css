@@ -379,97 +379,10 @@
     gap: 3px;
 }
 
-.tt-sync-preference-row:not(.tt-sync-overwrite-row) .tt-sync-preference-copy {
+.tt-sync-preference-row .tt-sync-preference-copy {
     flex-flow: row wrap;
     align-items: baseline;
     gap: 2px 8px;
-}
-
-.tt-sync-preference-title {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-}
-
-.tt-sync-help-button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    padding: 0;
-    border: 0;
-    border-radius: 6px;
-    color: var(--SmartThemeQuoteColor);
-    background: transparent;
-    cursor: pointer;
-}
-
-.tt-sync-help-button:hover {
-    background: var(--white20a);
-}
-
-.tt-sync-help-button:focus-visible {
-    outline: 2px solid var(--SmartThemeQuoteColor);
-    outline-offset: 2px;
-}
-
-.tt-sync-overwrite-row {
-    align-items: stretch;
-    flex-direction: column;
-}
-
-.tt-sync-overwrite-options {
-    display: grid;
-    width: 100%;
-    min-width: 0;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 3px;
-    padding: 3px;
-    border: 1px solid color-mix(in srgb, var(--SmartThemeBorderColor) 58%, transparent);
-    border-radius: 8px;
-    background: var(--black20a);
-}
-
-.tt-sync-overwrite-option {
-    position: relative;
-    min-width: 0;
-    cursor: pointer;
-}
-
-.tt-sync-overwrite-option input {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    opacity: 0;
-}
-
-.tt-sync-overwrite-option span {
-    display: flex;
-    min-height: 32px;
-    align-items: center;
-    justify-content: center;
-    padding: 5px 9px;
-    border-radius: 5px;
-    opacity: 0.72;
-    text-align: center;
-    transition: background-color var(--animation-duration), color var(--animation-duration), opacity var(--animation-duration);
-}
-
-.tt-sync-overwrite-option input:checked + span {
-    background: color-mix(in srgb, var(--SmartThemeQuoteColor) 22%, var(--black10a));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--SmartThemeQuoteColor) 72%, transparent);
-    opacity: 1;
-}
-
-.tt-sync-overwrite-option input:focus-visible + span {
-    outline: 2px solid var(--SmartThemeQuoteColor);
-    outline-offset: 1px;
-}
-
-.tt-sync-overwrite-option input:disabled + span {
-    cursor: default;
-    opacity: 0.48;
 }
 
 /* ── Automation (inside the preferences fold) ──────────────────────────── */
@@ -537,6 +450,16 @@
 }
 
 /* ── Scope dialog ──────────────────────────────────────────────────────── */
+
+.popup:has(.tt-sync-scope-dialog) .popup-controls .popup-button-ok {
+    color: var(--SmartThemeBlurTintColor);
+    background-color: var(--SmartThemeQuoteColor);
+    filter: none;
+}
+
+.popup:has(.tt-sync-scope-dialog) .popup-controls .popup-button-ok:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--SmartThemeQuoteColor) 85%, var(--SmartThemeBodyColor));
+}
 
 .tt-sync-scope-dialog {
     display: flex;

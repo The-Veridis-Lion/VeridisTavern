@@ -7,6 +7,13 @@ const EDITOR_DIALOG_ID = 'tt-chat-input-editor';
 const EDITOR_TITLE_ID = 'tt-chat-input-editor-title';
 const EXPAND_VISIBLE_ROWS = 3;
 const ROW_EPSILON_PX = 1;
+const MOBILE_EXPAND_VIEWPORT_FRACTION = 1 / 3;
+const TEXT_LAYOUT_PROPERTIES = [
+    'direction', 'font-family', 'font-size', 'font-style', 'font-weight', 'font-stretch',
+    'font-kerning', 'font-feature-settings', 'font-variation-settings', 'letter-spacing',
+    'line-height', 'overflow-wrap', 'tab-size', 'text-indent', 'text-transform',
+    'white-space', 'word-break', 'word-spacing',
+];
 
 function requireElement(id, type) {
     const element = document.getElementById(id);
@@ -85,6 +92,45 @@ function getTextareaContentMetrics(textarea) {
     return { contentHeight, lineHeight };
 }
 
+function createMobileTextMeasure() {
+    const measure = document.createElement('textarea');
+    measure.inert = true;
+    measure.setAttribute('aria-hidden', 'true');
+    Object.assign(measure.style, {
+        position: 'fixed',
+        top: '0',
+        left: '0',
+        visibility: 'hidden',
+        height: '0',
+        minHeight: '0',
+        border: '0',
+        padding: '0',
+        margin: '0',
+        overflow: 'hidden',
+        fieldSizing: 'fixed',
+    });
+    document.body.appendChild(measure);
+    return measure;
+}
+
+function getMobileTextHeight(textarea, measure) {
+    const style = getComputedStyle(textarea);
+    // Measure the unexpanded layout. The live field can be clamped, and the
+    // corner button adds right padding when visible.
+    const textWidth = textarea.offsetWidth
+        - parsePixelValue(style.borderLeftWidth, 'left border')
+        - parsePixelValue(style.borderRightWidth, 'right border')
+        - parsePixelValue(style.paddingLeft, 'left padding')
+        - parsePixelValue(style.getPropertyValue('--tt-chat-input-base-right-padding'), 'right padding');
+    measure.style.width = `${Math.max(textWidth, 1)}px`;
+    for (const property of TEXT_LAYOUT_PROPERTIES) {
+        measure.style.setProperty(property, style.getPropertyValue(property));
+    }
+    measure.wrap = textarea.wrap;
+    measure.value = textarea.value;
+    return measure.scrollHeight;
+}
+
 function createEditorDialog(sourceTextarea) {
     const dialog = document.createElement('dialog');
     dialog.id = EDITOR_DIALOG_ID;
@@ -106,6 +152,14 @@ function createEditorDialog(sourceTextarea) {
     const actions = document.createElement('div');
     actions.className = 'tt-chat-input-editor__actions';
 
+    const referenceButton = createIconButton({
+        className: 'tt-chat-input-editor__button menu_button menu_button_icon result-control',
+        icon: 'fa-message',
+        title: 'Previous message',
+    });
+    referenceButton.setAttribute('aria-expanded', 'false');
+    referenceButton.setAttribute('aria-controls', 'tt-chat-input-editor-reference');
+
     const collapseButton = createIconButton({
         className: 'tt-chat-input-editor__button menu_button menu_button_icon result-control',
         icon: 'fa-compress',
@@ -120,8 +174,16 @@ function createEditorDialog(sourceTextarea) {
     });
     sendButton.dataset.ttChatInputEditorAction = 'send';
 
-    actions.append(collapseButton, sendButton);
+    actions.append(referenceButton, collapseButton, sendButton);
     header.append(title, actions);
+
+    const reference = document.createElement('div');
+    reference.id = 'tt-chat-input-editor-reference';
+    reference.className = 'tt-chat-input-editor__reference';
+    reference.hidden = true;
+    reference.tabIndex = 0;
+    reference.setAttribute('role', 'region');
+    reference.setAttribute('aria-label', translate('Previous message'));
 
     const textarea = document.createElement('textarea');
     textarea.className = 'tt-chat-input-editor__textarea text_pole textarea_compact mdHotkeys height100p wide100p maximized_textarea';
@@ -130,11 +192,11 @@ function createEditorDialog(sourceTextarea) {
     textarea.spellcheck = sourceTextarea.spellcheck;
     textarea.setAttribute('aria-label', sourceTextarea.getAttribute('aria-label') || 'Send a message');
 
-    surface.append(header, textarea);
+    surface.append(header, reference, textarea);
     dialog.append(surface);
     document.body.appendChild(dialog);
 
-    return { dialog, textarea, collapseButton, sendButton };
+    return { dialog, textarea, collapseButton, sendButton, reference, referenceButton };
 }
 
 /**
@@ -149,8 +211,14 @@ function createEditorDialog(sourceTextarea) {
  * @param {() => Promise<void>|void} deps.sendMessage
  * @param {(text: string) => boolean} deps.canSubmitGuidance
  * @param {() => boolean} deps.isMobileHost
+ * @param {boolean} deps.useMobileThreshold
+ * @param {() => HTMLElement|null} deps.getPreviousMessage
+ * @param {() => number|null} deps.getEditorTop
+ * @param {() => boolean} deps.isCurrent
+ * @param {() => void} deps.onDraftChange
+ * @param {(draft: object) => void} deps.onDraftCommit
  */
-export function installChatInputFullscreenEditor({ sendTextArea, sendMessage, canSubmitGuidance, isMobileHost }) {
+export function installChatInputFullscreenEditor({ sendTextArea, sendMessage, canSubmitGuidance, isMobileHost, useMobileThreshold, getPreviousMessage, getEditorTop, isCurrent, onDraftChange, onDraftCommit }) {
     if (!(sendTextArea instanceof HTMLTextAreaElement)) {
         throw new Error('sendTextArea must be an HTMLTextAreaElement');
     }
@@ -169,7 +237,7 @@ export function installChatInputFullscreenEditor({ sendTextArea, sendMessage, ca
     expandButton.setAttribute('aria-haspopup', 'dialog');
     inputHost.appendChild(expandButton);
 
-    const { dialog, textarea, collapseButton, sendButton } = createEditorDialog(sendTextArea);
+    const { dialog, textarea, collapseButton, sendButton, reference, referenceButton } = createEditorDialog(sendTextArea);
 
     const syncSendAction = () => {
         getMountedCodeMirrorEditor(textarea)?.flush();
@@ -178,17 +246,23 @@ export function installChatInputFullscreenEditor({ sendTextArea, sendMessage, ca
         sendButton.setAttribute('aria-label', translate(label));
         sendButton.dataset.i18n = `[title]${label};[aria-label]${label}`;
     };
-    textarea.addEventListener('input', syncSendAction);
+    const editorChanged = () => {
+        syncSendAction();
+        onDraftChange();
+    };
+    textarea.addEventListener('input', editorChanged);
     subscribeAgentRunState(() => { if (dialog.open) syncSendAction(); });
 
     let pendingButtonFrame = 0;
-    let pendingSourceFocus = false;
-    let closingReason = '';
     let editorMount = null;
+    let composing = false;
+    let mobileTextMeasure;
 
     const setExpandButtonVisible = (visible) => {
-        expandButton.hidden = !visible;
-        sendTextArea.classList.toggle('tt-chat-input--has-expand', visible);
+        if (expandButton.hidden === visible) {
+            expandButton.hidden = !visible;
+            sendTextArea.classList.toggle('tt-chat-input--has-expand', visible);
+        }
         if (visible) {
             positionExpandButton(expandButton, sendTextArea, inputHost);
         }
@@ -201,54 +275,110 @@ export function installChatInputFullscreenEditor({ sendTextArea, sendMessage, ca
 
         pendingButtonFrame = requestAnimationFrame(() => {
             pendingButtonFrame = 0;
+            if (!sendTextArea.value) {
+                setExpandButtonVisible(false);
+                return;
+            }
+            if (useMobileThreshold) {
+                if (!sendTextArea.offsetWidth) {
+                    setExpandButtonVisible(false);
+                    return;
+                }
+                mobileTextMeasure ??= createMobileTextMeasure();
+                const textHeight = getMobileTextHeight(sendTextArea, mobileTextMeasure);
+                const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
+                setExpandButtonVisible(textHeight >= viewportHeight * MOBILE_EXPAND_VIEWPORT_FRACTION - ROW_EPSILON_PX);
+                return;
+            }
+
             const { contentHeight, lineHeight } = getTextareaContentMetrics(sendTextArea);
-            setExpandButtonVisible(sendTextArea.value !== '' && contentHeight >= lineHeight * EXPAND_VISIBLE_ROWS - ROW_EPSILON_PX);
+            setExpandButtonVisible(contentHeight >= lineHeight * EXPAND_VISIBLE_ROWS - ROW_EPSILON_PX);
         });
     };
 
-    const commitEditorValue = () => {
-        getMountedCodeMirrorEditor(textarea)?.flush({ selection: true });
-        if (sendTextArea.value !== textarea.value) {
-            sendTextArea.value = textarea.value;
-            sendTextArea.dispatchEvent(new Event('input', { bubbles: true }));
-        }
+    const snapshot = () => {
+        if (!dialog.open) return null;
+        const editor = getMountedCodeMirrorEditor(textarea);
+        editor?.flush({ selection: true });
+        return {
+            text: textarea.value,
+            start: textarea.selectionStart,
+            end: textarea.selectionEnd,
+            direction: textarea.selectionDirection,
+            editorTop: editor?.getScrollTop() ?? textarea.scrollTop,
+        };
+    };
 
-        sendTextArea.setSelectionRange(textarea.selectionStart, textarea.selectionEnd, textarea.selectionDirection);
-        queueButtonVisibilityUpdate();
+    const showReference = (visible) => {
+        reference.hidden = !visible;
+        referenceButton.setAttribute('aria-expanded', String(visible));
+        reference.textContent = visible ? getPreviousMessage()?.innerText.trim() ?? '' : '';
+        getMountedCodeMirrorEditor(textarea)?.requestMeasure();
+    };
+
+    const fitVisualViewport = () => {
+        const viewport = window.visualViewport;
+        if (!viewport || viewport.scale !== 1) {
+            dialog.style.removeProperty('--tt-chat-input-viewport-height');
+            dialog.style.removeProperty('--tt-chat-input-viewport-top');
+            return;
+        }
+        dialog.style.setProperty('--tt-chat-input-viewport-height', `${viewport.height}px`);
+        dialog.style.setProperty('--tt-chat-input-viewport-top', `${viewport.offsetTop}px`);
     };
 
     const closeEditor = ({ focusSource = false, reason = 'collapse' } = {}) => {
-        if (!dialog.open) {
-            return;
-        }
-
-        pendingSourceFocus = focusSource;
-        closingReason = reason;
+        if (!dialog.open) return;
+        const draft = reason === 'chat-change' ? null : snapshot();
+        // Read the position while the editor is still laid out.
+        if (draft) onDraftCommit(draft);
         editorMount?.abort();
+        getMountedCodeMirrorEditor(textarea)?.destroy();
+        editorMount = null;
+        composing = false;
         dialog.close();
+
+        if (draft) {
+            const changed = sendTextArea.value !== draft.text;
+            sendTextArea.value = draft.text;
+            sendTextArea.setSelectionRange(draft.start, draft.end, draft.direction);
+            if (changed) sendTextArea.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        if (focusSource) sendTextArea.focus({ preventScroll: true });
+        queueButtonVisibilityUpdate();
     };
 
-    const sendFromEditor = async () => {
-        commitEditorValue();
-        closeEditor({ focusSource: false, reason: 'send' });
-        await sendMessage();
+    const sendFromEditor = () => {
+        if (!dialog.open || composing || !isCurrent()) return;
+        closeEditor({ reason: 'send' });
+        void sendMessage();
     };
 
     const openEditor = async () => {
-        if (dialog.open) return;
+        if (dialog.open || !isCurrent()) return;
         if (typeof dialog.showModal !== 'function') {
             throw new Error('HTML dialog modal API is required for the chat input fullscreen editor.');
         }
 
         textarea.value = sendTextArea.value;
         textarea.placeholder = sendTextArea.placeholder;
+        referenceButton.hidden = !getPreviousMessage();
+        showReference(false);
         syncSendAction();
 
+        const editorTop = getEditorTop();
+        fitVisualViewport();
         dialog.showModal();
-        textarea.focus();
+        textarea.focus({ preventScroll: true });
         textarea.setSelectionRange(sendTextArea.selectionStart, sendTextArea.selectionEnd, sendTextArea.selectionDirection);
+        if (editorTop !== null) textarea.scrollTop = editorTop;
         editorMount = new AbortController();
-        await mountCodeMirrorEditor(textarea, { signal: editorMount.signal, onChange: syncSendAction });
+        const { signal } = editorMount;
+        for (const event of ['resize', 'scroll']) {
+            window.visualViewport?.addEventListener(event, fitVisualViewport, { signal });
+        }
+        const editor = await mountCodeMirrorEditor(textarea, { signal, onChange: editorChanged });
+        if (!signal.aborted) editor?.setScrollTop(editorTop);
     };
 
     expandButton.addEventListener('click', (event) => {
@@ -263,24 +393,31 @@ export function installChatInputFullscreenEditor({ sendTextArea, sendMessage, ca
         closeEditor({ focusSource: !isMobileHost(), reason: 'collapse' });
     });
 
-    sendButton.addEventListener('click', () => {
-        void sendFromEditor();
-    });
+    referenceButton.addEventListener('mousedown', (event) => event.preventDefault());
+    referenceButton.addEventListener('click', () => showReference(reference.hidden));
+    sendButton.addEventListener('click', sendFromEditor);
+    dialog.addEventListener('compositionstart', () => {
+        composing = true;
+    }, { capture: true });
+    dialog.addEventListener('compositionend', () => {
+        composing = false;
+        onDraftChange();
+    }, { capture: true });
 
     // Capture before CodeMirror handles Mod-Enter as an editor command.
     dialog.addEventListener('keydown', (event) => {
         // Some IMEs report 229 after compositionend. Leave candidate confirmation
         // and cancellation to the browser, without also running editor shortcuts.
-        if ((event.key === 'Enter' || event.key === 'Escape') && (event.isComposing || event.keyCode === 229)) {
+        if ((event.key === 'Enter' || event.key === 'Escape') && (composing || event.isComposing || event.keyCode === 229)) {
             event.stopPropagation();
             return;
         }
         const origin = event.composedPath()[0];
-        if (origin !== textarea && !origin.closest('.cm-content')) return;
+        if (origin !== textarea && !(origin instanceof Element && origin.closest('.cm-content'))) return;
         if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
             event.preventDefault();
             event.stopPropagation();
-            void sendFromEditor();
+            sendFromEditor();
         }
     }, { capture: true });
 
@@ -294,26 +431,15 @@ export function installChatInputFullscreenEditor({ sendTextArea, sendMessage, ca
 
     dialog.addEventListener('cancel', (event) => {
         event.preventDefault();
-        closeEditor({ focusSource: !isMobileHost(), reason: 'cancel' });
-    });
-
-    dialog.addEventListener('close', () => {
-        editorMount?.abort();
-        if (closingReason !== 'send') {
-            commitEditorValue();
-        }
-        getMountedCodeMirrorEditor(textarea)?.destroy();
-        editorMount = null;
-
-        closingReason = '';
-        if (pendingSourceFocus) {
-            sendTextArea.focus();
-        }
-        pendingSourceFocus = false;
+        if (!composing) closeEditor({ focusSource: !isMobileHost(), reason: 'cancel' });
     });
 
     sendTextArea.addEventListener('input', queueButtonVisibilityUpdate);
     window.addEventListener('resize', queueButtonVisibilityUpdate);
+    if (useMobileThreshold) {
+        window.visualViewport?.addEventListener('resize', queueButtonVisibilityUpdate);
+        document.fonts?.addEventListener('loadingdone', queueButtonVisibilityUpdate);
+    }
     const inputResizeObserver = typeof ResizeObserver === 'function'
         ? new ResizeObserver(queueButtonVisibilityUpdate)
         : null;
@@ -324,6 +450,7 @@ export function installChatInputFullscreenEditor({ sendTextArea, sendMessage, ca
     return {
         open: openEditor,
         close: closeEditor,
+        snapshot,
         refresh: queueButtonVisibilityUpdate,
     };
 }

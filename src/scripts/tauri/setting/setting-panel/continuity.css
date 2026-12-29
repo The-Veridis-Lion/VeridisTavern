@@ -97,6 +97,10 @@
     font-size: 1em;
 }
 
+.tt-continuity-entry .tt-settings-switch {
+    flex: none;
+}
+
 .tt-continuity-heading,
 .tt-continuity-actions {
     display: flex;
@@ -165,14 +169,13 @@
     background-color: color-mix(in srgb, var(--SmartThemeQuoteColor) 14%, var(--SmartThemeBlurTintColor));
 }
 
-/* Keep the theme's contrasting color pair in the panel and its device dialogs. */
-.popup:has(.tt-continuity-entry, .tt-sync-device-dialog) .popup-controls .popup-button-ok {
+.popup:has(.tt-sync-device-dialog) .popup-controls .popup-button-ok {
     color: var(--SmartThemeBlurTintColor);
     background-color: var(--SmartThemeQuoteColor);
     filter: none;
 }
 
-.popup:has(.tt-continuity-entry, .tt-sync-device-dialog) .popup-controls .popup-button-ok:hover {
+.popup:has(.tt-sync-device-dialog) .popup-controls .popup-button-ok:hover {
     background-color: color-mix(in srgb, var(--SmartThemeQuoteColor) 85%, var(--SmartThemeBodyColor));
 }
 

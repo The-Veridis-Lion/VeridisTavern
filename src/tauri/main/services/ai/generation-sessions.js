@@ -21,6 +21,7 @@ import {
 } from './generation-notifications.js';
 import { createGenerationStatusBridge } from './generation-status-bridge.js';
 import { createErrorStreamResponse, serveGenerationStream } from './generation-stream.js';
+import { beginReply, bodyLength, providerOutcome, transientModelError } from './connection-retry.js';
 
 /**
  * @typedef {import('../../context/types.js').TauriInvokeCommand} TauriInvokeCommand
@@ -160,6 +161,7 @@ export function createGenerationSessions(context) {
     }) {
         const nonStreamForm = payload.stream ? undefined : nonStream;
         const quiet = isQuietRequest(payload);
+        const reply = payload.type === 'normal' ? beginReply(signal) : undefined;
         const lifecycle = lifecycles.createLifecycle({ quiet, chunkText });
         lifecycle.begin();
 
@@ -168,6 +170,8 @@ export function createGenerationSessions(context) {
                 return await serveGenerationStream({
                     safeInvoke: context.safeInvoke,
                     start: startStream,
+                    reply,
+                    syntheticDone: payload.api_type === 'ollama',
                     errorChunk,
                     quiet,
                     signal,
@@ -175,11 +179,34 @@ export function createGenerationSessions(context) {
                 });
             }
 
-            const completion = await nonStreamForm.run();
-            lifecycle.finish({ success: true });
-            return jsonResponse(completion ?? {});
+            let original;
+            while (true) {
+                let completion;
+                try {
+                    completion = await nonStreamForm.run();
+                } catch (error) {
+                    if (signal?.aborted || isRequestCancelled(error)) throw error;
+                    if (await reply?.retry(error)) continue;
+                    if (!original) throw error;
+                }
+                const outcome = providerOutcome(completion);
+                const choice = /** @type {any} */ (completion)?.choices?.[0];
+                const text = choice?.message?.content ?? choice?.text;
+                if (outcome === 'failed' && transientModelError(completion) && typeof text === 'string' && !choice.message?.tool_calls
+                    && await reply?.short(text)) {
+                    original ??= completion;
+                    continue;
+                }
+                const retained = original && (!reply?.current() || (outcome && outcome !== 'complete')
+                    || typeof text !== 'string' || !bodyLength(text) || choice?.message?.tool_calls || /** @type {any} */ (completion)?.error);
+                reply?.finish(retained ? 'retained' : outcome || (completion ? 'complete' : 'uncertain'));
+                lifecycle.finish({ success: !retained && outcome !== 'failed' });
+                return jsonResponse(retained ? original : completion ?? {});
+            }
         } catch (error) {
-            const aborted = isRequestCancelled(error);
+            const aborted = signal?.aborted || isRequestCancelled(error);
+            if (aborted) reply?.finish('cancelled');
+            else reply?.fail(error);
             const errorMessage = aborted ? '' : getUserFacingErrorMessage(error);
 
             lifecycle.finish({ success: false, errorMessage, notifyFailure: !aborted });

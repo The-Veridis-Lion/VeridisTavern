@@ -16,11 +16,21 @@ pub struct SyncOperationOptions {
     pub require_bundle_zstd: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SyncEndpointRef {
     LanPeer { device_id: DeviceId },
     RemoteServer { server_device_id: DeviceId },
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MirrorDownloadPreview {
+    pub transfer_files: usize,
+    pub transfer_bytes: u64,
+    pub delete_files: usize,
+    pub delete_bytes: u64,
+    pub local_only_chats: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

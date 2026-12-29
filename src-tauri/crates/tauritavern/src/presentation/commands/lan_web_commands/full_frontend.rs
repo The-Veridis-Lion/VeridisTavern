@@ -5,6 +5,7 @@ use std::{sync::Weak, time::Instant};
 use tauri::{AppHandle, Manager};
 use tt_adapter_http::lan_web::{WebRequest, WebResponse, frontend_assets::frontend_asset_path};
 use uuid::Uuid;
+use tt_adapter_http::lan_web::capability::{FRAME_BYTES, GZIP_FRAME_BYTES};
 
 pub(super) const FULL_CSP: &str = "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' blob: data:; font-src 'self'; manifest-src 'self'; worker-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' blob:; frame-ancestors 'none'";
 
@@ -509,6 +510,10 @@ pub(crate) async fn capability_with_state(
     let Some(parsed) = CapabilityRequest::parse(&request.body) else {
         return failure(400);
     };
+    let mutation = parsed.capability.mutates();
+    let continuation = matches!(&parsed.capability,
+        Capability::WriteChunk(_) | Capability::WriteFinish(_) | Capability::WriteAbort(_)
+    );
     let (writer, provider_profile, stream, browser_extensions, browser_commit) = {
         let mut session = host.lock();
         let Some(lease) = session
@@ -519,7 +524,7 @@ pub(crate) async fn capability_with_state(
             return failure(403);
         };
         lease.seen = Instant::now();
-        if parsed.capability.mutates() {
+        if mutation {
             if lease.full_mutating
                 || lease.used.len() >= 4096
                 || !lease
@@ -535,16 +540,25 @@ pub(crate) async fn capability_with_state(
             lease.provider_profile.clone(),
             lease.browser_stream,
             lease.browser_extensions.clone(),
-            lease.browser_commit.clone(),
+            // The authenticated page serializes complete uploads with all other
+            // mutations. A new top-level write supersedes an unfinished staging
+            // file (e.g. the begin reply was lost). Reads never disturb it.
+            if !mutation {
+                None
+            } else if continuation {
+                lease.browser_commit.clone()
+            } else {
+                lease.browser_commit.take()
+            },
         )
     };
-    let mutation = parsed.capability.mutates();
     let mut library_changed = matches!(
         &parsed.capability,
         Capability::CharacterCreate(_)
             | Capability::CharacterEdit(_)
             | Capability::ThemeWrite(_)
             | Capability::QuickReplyWrite(_)
+            | Capability::ReasoningWrite(_)
             | Capability::PersonaAvatarUpload(_)
             | Capability::CompletionPresetSave(_)
     ) || (matches!(&parsed.capability, Capability::WriteFinish(_))
@@ -555,18 +569,23 @@ pub(crate) async fn capability_with_state(
         host: host.clone(),
         writer,
     });
+    if !continuation && let Some(abandoned) = &browser_commit {
+        abandoned.abort(app_state).await;
+    }
     let _write_guard = if matches!(
         &parsed.capability,
         Capability::CharacterCreate(_)
             | Capability::SettingsPatch(_)
             | Capability::ThemeWrite(_)
             | Capability::QuickReplyWrite(_)
+            | Capability::ReasoningWrite(_)
             | Capability::CompletionPresetSave(_)
             | Capability::CharacterEdit(_)
             | Capability::PersonaAvatarUpload(_)
             | Capability::UserFileUpload(_)
             | Capability::UserFileDelete(_)
             | Capability::ChatSelect(_)
+            | Capability::GroupChatSelect(_)
             | Capability::ChatWriteBegin(_)
             | Capability::WorldWriteBegin(_)
             | Capability::WriteChunk(_)
@@ -606,6 +625,14 @@ pub(crate) async fn capability_with_state(
             .any(|c| c.file_name == file || c.file_name.strip_suffix(".jsonl") == Some(&file))
             .then_some(name)
     };
+    // Resolve reads, writes and history switches against the same group index.
+    let listed_group = |id: Option<String>, chat_id: String| async move {
+        let groups = services.group_service.get_all_groups().await.map_err(|_| 500u16)?;
+        groups.into_iter().find(|g| {
+            id.as_ref().is_none_or(|id| id == &g.id)
+                && (g.chat_id == chat_id || g.chats.contains(&chat_id))
+        }).ok_or(403)
+    };
     // Opening a new card uses the initial chat name supplied by the native card.
     // Existing chats and other missing names keep the normal authorization path.
     let first_chat = |avatar: String, file: String| async move {
@@ -638,6 +665,7 @@ pub(crate) async fn capability_with_state(
             | Capability::WorldRead(_)
             | Capability::WorldList(_)
             | Capability::ChatRead(_)
+            | Capability::GroupChatRead(_)
             | Capability::ChatList(_)
             | Capability::ChatSearch(_)
             | Capability::GroupSearch(_)
@@ -649,7 +677,7 @@ pub(crate) async fn capability_with_state(
     );
     let value: Option<Value> = match parsed.capability {
         Capability::UserFileRead(v) => super::browser_files::read(app_state, &v.name).await,
-        Capability::UserFileUpload(v) if browser_commit.is_none() => {
+        Capability::UserFileUpload(v) => {
             let result = super::browser_files::upload(app_state, &v.name, &v.data).await;
             if result.is_some() {
                 if let Some(lease) = host.lock().lease.as_mut().filter(|l| l.writer == writer) {
@@ -658,7 +686,7 @@ pub(crate) async fn capability_with_state(
             }
             result
         }
-        Capability::UserFileDelete(v) if browser_commit.is_none() => {
+        Capability::UserFileDelete(v) => {
             let allowed = host.lock().lease.as_ref().is_some_and(|l|
                 l.writer == writer && l.uploaded_files.contains(&v.name));
             if !allowed { return failure(403); }
@@ -670,7 +698,6 @@ pub(crate) async fn capability_with_state(
             }
             result
         }
-        Capability::UserFileUpload(_) | Capability::UserFileDelete(_) => None,
         Capability::Version(_) => {
             super::super::bridge::get_client_version()
                 .ok()
@@ -697,13 +724,13 @@ pub(crate) async fn capability_with_state(
                 None
             }
         }
-        Capability::CharacterCreate(v) if browser_commit.is_none() => {
+        Capability::CharacterCreate(v) => {
             match save_browser_character(&services.character_service, None, v).await {
                 Ok(result) => Some(result),
                 Err(response) => return response,
             }
         }
-        Capability::CharacterEdit(mut v) if browser_commit.is_none() => {
+        Capability::CharacterEdit(mut v) => {
             let Some(avatar) = v.avatar_url.take() else { return failure(400); };
             let Some(name) = resolve_character(avatar).await else { return failure(403); };
             match save_browser_character(&services.character_service, Some(&name), v).await {
@@ -711,7 +738,6 @@ pub(crate) async fn capability_with_state(
                 Err(response) => return response,
             }
         }
-        Capability::CharacterCreate(_) | Capability::CharacterEdit(_) => None,
         Capability::ChatSearch(v) => {
             let filter = v.character_filter.as_deref();
             match v.query {
@@ -796,6 +822,32 @@ pub(crate) async fn capability_with_state(
                 None
             }
         }
+        Capability::GroupChatRead(v) => {
+            use tt_application::dto::chat_history_dto::ChatHistoryLocator;
+            if let Err(status) = listed_group(None, v.chat_id.clone()).await {
+                return failure(status);
+            }
+            let target = ChatHistoryLocator::Group { chat_id: v.chat_id };
+            let mut reader = match services.chat_commit_service.open_payload_jsonl(target, false).await {
+                Ok(Some(reader)) => reader,
+                Ok(None) => return failure(404),
+                Err(error) => return document_error(error),
+            };
+            // Forward native JSONL without parsing and reserializing every swipe.
+            let mut bytes = Vec::new();
+            let mut chunk = vec![0; 256 * 1024];
+            loop {
+                match reader.read(&mut chunk).await {
+                    Ok(0) => break,
+                    Ok(n) => bytes.extend_from_slice(&chunk[..n]),
+                    Err(_) => return failure(500),
+                }
+            }
+            match String::from_utf8(bytes) {
+                Ok(text) => Some(Value::String(text)),
+                Err(_) => return failure(422),
+            }
+        }
         Capability::ChatRead(v) => {
             if let Some(name) = listed_chat(v.avatar_url.clone(), v.file_name.clone()).await {
                 services
@@ -808,9 +860,28 @@ pub(crate) async fn capability_with_state(
                 first_chat(v.avatar_url, v.file_name).await.map(|_| json!({}))
             }
         }
+        Capability::GroupChatSelect(v) => {
+            use tt_application::dto::chat_history_dto::ChatHistoryLocator;
+            let mut group = match listed_group(Some(v.group_id), v.chat_id.clone()).await {
+                Ok(group) => group,
+                Err(status) => return failure(status),
+            };
+            if group.chat_id != v.chat_id {
+                let target = ChatHistoryLocator::Group { chat_id: v.chat_id.clone() };
+                match services.chat_commit_service.open_payload_jsonl(target, false).await {
+                    Ok(Some(_)) => {}
+                    Ok(None) => return failure(404),
+                    Err(error) => return document_error(error),
+                }
+                group.chat_id = v.chat_id;
+                if services.group_service.update_group(group.into()).await.is_err() {
+                    return failure(500);
+                }
+            }
+            Some(json!({"ok":true}))
+        }
         Capability::ChatSelect(v) => {
-            if browser_commit.is_none()
-                && listed_chat(v.avatar_url.clone(), v.file_name.clone())
+            if listed_chat(v.avatar_url.clone(), v.file_name.clone())
                     .await
                     .is_some()
             {
@@ -830,75 +901,60 @@ pub(crate) async fn capability_with_state(
             }
         }
         Capability::WorldWriteBegin(v) => {
-            if browser_commit.is_some() {
-                None
-            } else if let Ok(commit) = services.world_info_service.begin_commit().await {
-                register_commit(
-                    app_state,
-                    &host,
-                    writer,
-                    super::session::CommitKind::World,
-                    commit.session_id,
-                    v.expected_size,
-                    commit.max_frame_bytes,
-                )
-                .await
-            } else {
-                None
-            }
+            let commit = match services.world_info_service.begin_commit().await {
+                Ok(commit) => commit,
+                Err(e) => return document_error(e),
+            };
+            register_commit(
+                app_state, &host, writer, super::session::CommitKind::World,
+                commit.session_id, v.expected_size, commit.max_frame_bytes,
+            ).await
         }
         Capability::ChatWriteBegin(v) => {
+            use tt_adapter_http::lan_web::capability::ChatWriteTarget;
             use tt_application::dto::chat_history_dto::ChatHistoryLocator;
             use tt_ports::repositories::chat_commit_repository::ChatCommitOperation;
-            if browser_commit.is_some() {
-                None
-            } else {
-                let name = if let Some(name) = listed_chat(v.avatar_url.clone(), v.file_name.clone()).await {
-                    let current = services.chat_service.get_chat_payload(&name, &v.file_name).await.ok();
-                    let integrity = current.as_ref()
-                        .and_then(|records| records.first())
-                        .and_then(|header| header.pointer("/chat_metadata/integrity"))
-                        .and_then(Value::as_str);
-                    (integrity == Some(v.integrity.as_str())).then_some(name)
-                } else {
-                    first_chat(v.avatar_url, v.file_name.clone()).await
-                };
-                if let Some(name) = name
-                    && let Ok(commit) = services
-                    .chat_commit_service
-                    .begin(
-                        ChatHistoryLocator::Character {
-                            character_id: name,
-                            file_name: v.file_name,
-                        },
-                        ChatCommitOperation::Payload { force: false },
-                    )
-                    .await
-                {
-                    register_commit(
-                        app_state,
-                        &host,
-                        writer,
-                        super::session::CommitKind::Chat,
-                        commit.session_id,
-                        v.expected_size,
-                        commit.max_frame_bytes,
-                    )
-                    .await
-                } else {
-                    None
+            let (target, exists) = match v.target {
+                ChatWriteTarget::Character(c) => {
+                    let (name, exists) = if let Some(name) = listed_chat(c.avatar_url.clone(), c.file_name.clone()).await {
+                        (name, true)
+                    } else if let Some(name) = first_chat(c.avatar_url, c.file_name.clone()).await {
+                        (name, false)
+                    } else {
+                        return failure(403);
+                    };
+                    (ChatHistoryLocator::Character { character_id: name, file_name: c.file_name }, exists)
                 }
-            }
+                ChatWriteTarget::Group(g) => {
+                    if let Err(status) = listed_group(None, g.chat_id.clone()).await {
+                        return failure(status);
+                    }
+                    (ChatHistoryLocator::Group { chat_id: g.chat_id }, true)
+                }
+            };
+            let commit = match services.chat_commit_service.begin(
+                target,
+                ChatCommitOperation::CheckedPayload { integrity: v.integrity, exists },
+            ).await {
+                Ok(commit) => commit,
+                Err(e) => return document_error(e),
+            };
+            register_commit(
+                app_state, &host, writer, super::session::CommitKind::Chat,
+                commit.session_id, v.expected_size, commit.max_frame_bytes,
+            ).await
         }
         Capability::WriteChunk(v) => {
             use super::session::CommitKind;
             use base64::Engine;
             if let Some(commit) =
                 browser_commit.filter(|c| c.id.to_string() == v.commit && c.offset == v.offset)
-                && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(v.data)
+                && (!v.gzip || matches!(commit.kind, CommitKind::Chat))
+                && let Ok(data) = base64::engine::general_purpose::STANDARD.decode(&v.data)
+                && let Some(bytes) = v.unpack(data, (commit.expected_size - v.offset).min(
+                    frame_limit(commit.kind, v.gzip)
+                ) as usize)
                 && !bytes.is_empty()
-                && bytes.len() <= 128 * 1024
-                && v.offset + bytes.len() as u64 <= commit.expected_size
             {
                 let offset = match commit.kind {
                     CommitKind::World => {
@@ -914,23 +970,20 @@ pub(crate) async fn capability_with_state(
                             .await
                     }
                 };
-                if let Ok(offset) = offset {
-                    let mut s = host.lock();
-                    if let Some(c) = s
-                        .lease
-                        .as_mut()
-                        .filter(|l| l.writer == writer)
-                        .and_then(|l| l.browser_commit.as_mut())
-                        .filter(|c| c.id == commit.id)
-                    {
-                        c.offset = offset;
-                    }
-                    Some(json!({"offset":offset}))
-                } else {
-                    None
-                }
+                let offset = match offset {
+                    Ok(offset) => offset,
+                    Err(e) => return document_error(e),
+                };
+                let mut s = host.lock();
+                let Some(c) = s.lease.as_mut()
+                    .filter(|l| l.writer == writer && l.releasing.is_none())
+                    .and_then(|l| l.browser_commit.as_mut())
+                    .filter(|c| c.id == commit.id)
+                else { return failure(409) };
+                c.offset = offset;
+                Some(json!({"offset":offset}))
             } else {
-                None
+                return failure(409);
             }
         }
         Capability::WriteFinish(v) => {
@@ -947,12 +1000,11 @@ pub(crate) async fn capability_with_state(
                         l.browser_commit = None;
                     }
                 }
-                let ok = match commit.kind {
+                let result = match commit.kind {
                     CommitKind::World => services
                         .world_info_service
                         .finish_commit(&commit.native_id, v.expected_size)
-                        .await
-                        .is_ok(),
+                        .await,
                     CommitKind::Chat => services
                         .chat_commit_service
                         .finish(
@@ -960,17 +1012,15 @@ pub(crate) async fn capability_with_state(
                             v.expected_size,
                             CurrentCommitReason::Mutation,
                         )
-                        .await
-                        .is_ok(),
+                        .await,
                 };
-                if ok {
-                    Some(json!({"ok":true}))
-                } else {
+                if let Err(e) = result {
                     commit.abort(app_state).await;
-                    None
+                    return document_error(e);
                 }
+                Some(json!({"ok":true}))
             } else {
-                None
+                return failure(409);
             }
         }
         Capability::WriteAbort(v) => {
@@ -984,7 +1034,7 @@ pub(crate) async fn capability_with_state(
                 commit.abort(app_state).await;
                 Some(json!({}))
             } else {
-                None
+                return failure(409);
             }
         }
         Capability::GroupList(_) => {
@@ -1014,13 +1064,12 @@ pub(crate) async fn capability_with_state(
             .await
             .ok()
             .and_then(|v| serde_json::to_value(v).ok()),
-        Capability::PersonaAvatarUpload(v) if browser_commit.is_none() => {
+        Capability::PersonaAvatarUpload(v) => {
             match upload_browser_persona_avatar(&services.avatar_service, v).await {
                 Ok(value) => Some(value),
                 Err(error) => return error,
             }
         }
-        Capability::PersonaAvatarUpload(_) => return failure(409),
         // Only get presence from the credential service. Full web never receives a native key ID or value.
         Capability::ProviderPresence(_) => services.secret_service.configured_secret_kinds().await.ok().map(|keys| {
             Value::Object(keys.into_iter().map(|key| {
@@ -1260,31 +1309,27 @@ pub(crate) async fn capability_with_state(
                     Value::Array(installed.collect())
                 })
         }
-        Capability::WorldList(_) => services.world_info_service.list_world_info().await.ok()
-            .and_then(|v| serde_json::from_slice::<Value>(&v.bytes).ok()),
-        Capability::WorldName(v) => services.world_info_service
-            .normalize_world_info_name(&v.name, v.import_filename).ok().map(|name| json!({ "name": name })),
+        Capability::WorldList(_) => match services.world_info_service.list_world_info().await {
+            Ok(payload) => match serde_json::from_slice(&payload.bytes) {
+                Ok(Value::Array(worlds)) => Some(Value::Array(worlds)),
+                _ => return failure(500),
+            },
+            Err(e) => return document_error(e),
+        },
         Capability::WorldRead(v) => {
-            let list = services
-                .world_info_service
-                .list_world_info()
-                .await
-                .ok()
-                .and_then(|v| serde_json::from_slice::<Value>(&v.bytes).ok());
-            if list.as_ref().and_then(Value::as_array).is_some_and(|l| {
-                l.iter()
-                    .any(|item| item["name"].as_str() == Some(v.name.as_str()))
-            }) {
-                services
-                    .world_info_service
-                    .get_world_info(&v.name)
-                    .await
-                    .ok()
-                    .and_then(|v| serde_json::from_slice::<Value>(&v.bytes).ok())
-            } else {
-                None
+            match services.world_info_service.get_world_info_by_file_id(&v.name).await {
+                Ok(payload) => match serde_json::from_slice(&payload.bytes) {
+                    Ok(world) => Some(world),
+                    Err(_) => return failure(500),
+                },
+                Err(e) => return document_error(e),
             }
         }
+        Capability::WorldName(v) => match services.world_info_service
+            .normalize_world_info_name(&v.name, v.import_filename) {
+                Ok(name) => Some(json!({ "name": name })),
+                Err(_) => return failure(400),
+            },
         Capability::CompletionPresetRead(v) => services
             .preset_service
             .get_preset(&v.name, &tt_domain::models::preset::PresetType::OpenAI)
@@ -1299,18 +1344,45 @@ pub(crate) async fn capability_with_state(
             }
         }
         Capability::SettingsPatch(edit) => {
-            if browser_commit.is_some() { return failure(409); }
             let preset = if let Some(name) = edit.selected_preset() {
                 let Ok(Some(preset)) = services.preset_service
                     .get_preset(name, &tt_domain::models::preset::PresetType::OpenAI).await
                 else { return failure(404); };
                 Some(preset.data)
             } else { None };
-            let Ok(changed) = services.settings_service
-                .update_user_settings(move |target| edit.apply(target, preset)).await
-            else { return failure(409); };
+            let changed = match services.settings_service
+                .update_user_settings(move |target| edit.apply(target, preset)).await {
+                Ok(changed) => changed,
+                Err(e) => return document_error(e),
+            };
             library_changed = changed;
             Some(json!({"result":"ok"}))
+        }
+        Capability::ReasoningWrite(edit) => {
+            use tt_domain::models::preset::PresetType;
+            let service = &services.preset_service;
+            let name = edit.data["name"].as_str().expect("validated template name").to_owned();
+            let mut data = match service.get_preset(&name, &PresetType::Reasoning).await {
+                Ok(Some(preset)) => preset.data,
+                Ok(None) if edit.expected.is_none() => json!({}),
+                Ok(None) => return failure(409),
+                Err(_) => return failure(500),
+            };
+            let Some(fields) = data.as_object_mut() else { return failure(409) };
+            if let Some(expected) = edit.expected {
+                if ["prefix", "suffix", "separator"].iter().any(|&key|
+                    fields.get(key).and_then(Value::as_str).unwrap_or_default() != expected[key]
+                ) {
+                    return failure(409);
+                }
+            } else if !fields.is_empty() {
+                return failure(409);
+            }
+            // Preserve desktop-owned extension fields. Only the four validated strings change.
+            fields.extend(edit.data.as_object().expect("validated template").clone());
+            let Ok(preset) = service.create_preset(name, "reasoning", data) else { return failure(400) };
+            if service.save_preset(&preset).await.is_err() { return failure(500); }
+            Some(json!({"name": preset.name}))
         }
         Capability::ThemeWrite(edit) => {
             use tt_adapter_http::lan_web::capability::browser_theme;
@@ -1406,6 +1478,20 @@ pub(crate) async fn capability_with_state(
         headers,
         body: value.to_string().into_bytes(),
     }
+}
+
+// Native errors can include paths and document contents. Only return their class.
+fn document_error(error: tt_application::errors::ApplicationError) -> WebResponse {
+    use tt_application::errors::ApplicationError::*;
+    failure(match error {
+        ValidationError(_) => 400,
+        Unauthorized(_) | PermissionDenied(_) => 403,
+        NotFound(_) => 404,
+        Conflict(_) | Cancelled(_) => 409,
+        RateLimited(_) => 429,
+        Transient(_) => 503,
+        _ => 500,
+    })
 }
 
 async fn save_browser_completion_preset(
@@ -1574,6 +1660,14 @@ impl super::session::BrowserCommit {
     }
 }
 
+fn frame_limit(kind: super::session::CommitKind, gzip: bool) -> u64 {
+    match kind {
+        super::session::CommitKind::World => 128 * 1024,
+        super::session::CommitKind::Chat if gzip => GZIP_FRAME_BYTES as u64,
+        super::session::CommitKind::Chat => FRAME_BYTES as u64,
+    }
+}
+
 async fn register_commit(
     app_state: &crate::app::AppState,
     host: &LanWeb,
@@ -1600,7 +1694,11 @@ async fn register_commit(
         {
             l.browser_commit = Some(commit);
             return Some(
-                serde_json::json!({"commit":id,"max_frame_bytes":max_frame_bytes.min(128*1024)}),
+                serde_json::json!({
+                    "commit": id,
+                    "max_frame_bytes": max_frame_bytes.min(frame_limit(kind, false)),
+                    "gzip_frame_bytes": max_frame_bytes.min(frame_limit(kind, true)),
+                }),
             );
         }
     }

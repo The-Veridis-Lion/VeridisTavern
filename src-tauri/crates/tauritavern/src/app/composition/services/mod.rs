@@ -291,6 +291,9 @@ pub(super) async fn build(
     let sync_services = sync::build(
         environment,
         data_directory,
+        repositories.chat_backup_runtime.clone(),
+        repositories.settings_repository.clone(),
+        repositories.extension_store_lock.clone(),
         data_change_reconciler,
         &ios_policy,
         local_mutation_gate.clone(),
@@ -347,6 +350,7 @@ pub(super) async fn build(
         tts_service,
         world_info_service,
         lan: sync_services.lan,
+        sync_job_coordinator: sync_services.sync_job_coordinator,
         tt_sync_service: sync_services.tt_sync_service,
         sync_automation_service: sync_services.sync_automation_service,
         data_archive_service,

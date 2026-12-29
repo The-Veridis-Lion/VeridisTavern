@@ -1,20 +1,23 @@
-import { loadSettings, patchSettings, subscribeSettings } from './settings-store';
+import { DEFAULT_AGENT_PROFILE_ID } from '../../../tauritavern/agent/agent-system-settings.js';
 import { subscribeAgentRunState } from '../../../tauritavern/agent/agent-run-controller.js';
-import { reportAgentSystemError } from './host-api';
+import { subscribeLlmConnectionsChanged } from '../../../tauritavern/agent/llm-connection-events.js';
+import { reportAgentSystemError, requireAgentApi } from './host-api';
 import { AGENT_TOGGLE_ICON } from './agent-icon';
 import { translateAgentSystem as tr } from './i18n';
 import { openAgentSystemPanel } from './panel-popup';
-import type { AgentSystemSettings } from './settings-store';
+import type { AgentSystemEntryController } from './AgentSystemEntryController';
 
 const BUTTON_ID = 'ttas_agent_send_toggle';
 const LONG_PRESS_MS = 550;
 const LONG_PRESS_MOVE_TOLERANCE_PX = 10;
 const LONG_PRESS_CLICK_SUPPRESS_MS = 800;
 
-let settings: AgentSystemSettings | null = null;
-let activeRun: TauriTavernAgentRunHandle | null = null;
+export function mountChatInputAgentToggle(controller: AgentSystemEntryController): void {
+    let activeRun: TauriTavernAgentRunHandle | null = null;
+    let checkedProfile: TauriTavernAgentProfileSummary | undefined;
+    let profileReady = false;
+    let readinessCheck = 0;
 
-export async function mountChatInputAgentToggle(): Promise<void> {
     const rightSendForm = document.getElementById('rightSendForm');
     const sendButton = document.getElementById('send_but');
     if (!(rightSendForm instanceof HTMLElement) || !(sendButton instanceof HTMLElement)) {
@@ -54,13 +57,14 @@ export async function mountChatInputAgentToggle(): Promise<void> {
     };
 
     const syncVisibility = (): void => {
-        button.classList.toggle('displayNone', sendButton.classList.contains('displayNone') || Boolean(settings?.chatInputToggleHidden));
+        const { settings } = controller.getSnapshot();
+        button.classList.toggle('displayNone', !profileReady || settings.chatInputToggleHidden || sendButton.classList.contains('displayNone'));
     };
     const sendButtonObserver = new MutationObserver(syncVisibility);
     sendButtonObserver.observe(sendButton, { attributes: true, attributeFilter: ['class'] });
 
     const render = (): void => {
-        const enabled = Boolean(settings?.agentModeEnabled);
+        const enabled = controller.getSnapshot().settings.agentModeEnabled;
         const label = activeRun
             ? tr('agentRunActive')
             : (enabled ? tr('agentModeOn') : tr('agentModeOff'));
@@ -106,7 +110,7 @@ export async function mountChatInputAgentToggle(): Promise<void> {
     button.addEventListener('pointercancel', clearLongPress);
     button.addEventListener('lostpointercapture', clearLongPress);
 
-    const handleClick = async (event: MouseEvent): Promise<void> => {
+    button.addEventListener('click', (event) => {
         if (Date.now() < suppressClickUntil) {
             suppressClickUntil = 0;
             event.preventDefault();
@@ -114,30 +118,54 @@ export async function mountChatInputAgentToggle(): Promise<void> {
             return;
         }
 
-        try {
-            settings = await patchSettings(settings || await loadSettings(), {
-                agentModeEnabled: !settings?.agentModeEnabled,
-            });
-            render();
-        } catch (error) {
-            reportAgentSystemError(error);
-            throw error;
+        if (profileReady) {
+            void controller.toggleAgentMode();
         }
-    };
-    button.addEventListener('click', event => { void handleClick(event); });
+    });
 
-    subscribeSettings((next) => {
-        settings = next;
+    function refreshProfileReadiness(force = false): void {
+        const { settings, profiles } = controller.getSnapshot();
+        // The host always supplies this read-only fallback, even before Agent setup.
+        const profile = profiles.find(item => item.id === settings.activeProfileId
+            && item.id !== DEFAULT_AGENT_PROFILE_ID && item.directRunnable !== false);
+        if (!force && profile === checkedProfile) {
+            return;
+        }
+        if (profile?.id !== checkedProfile?.id) {
+            profileReady = false;
+        }
+        checkedProfile = profile;
+        const currentCheck = ++readinessCheck;
+        if (!profile) {
+            return;
+        }
+        void requireAgentApi().profiles.diagnose({ profileId: profile.id }).then(health => {
+            if (currentCheck === readinessCheck) {
+                profileReady = health.directRunAvailable;
+                syncVisibility();
+            }
+        }).catch(error => {
+            if (currentCheck === readinessCheck) {
+                profileReady = false;
+                syncVisibility();
+                console.error('[AgentSystem] Failed to check chat profile readiness', error);
+            }
+        });
+    }
+
+    controller.subscribe(() => {
+        refreshProfileReadiness();
         syncVisibility();
         render();
     });
+    subscribeLlmConnectionsChanged(() => refreshProfileReadiness(true));
 
     subscribeAgentRunState((state) => {
         activeRun = state.activeRun;
         render();
     });
 
-    settings = await loadSettings();
+    refreshProfileReadiness();
     syncVisibility();
     render();
 }

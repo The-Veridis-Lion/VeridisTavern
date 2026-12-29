@@ -536,7 +536,7 @@ async fn failed_replace_keeps_existing_character() {
         .expect("write invalid card");
 
     repository
-        .replace_character(&import_path, "Preserved", "")
+        .replace_character(&import_path, "Preserved", "", None, false)
         .await
         .expect_err("invalid replacement must fail");
 

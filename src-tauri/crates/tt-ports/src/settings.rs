@@ -17,6 +17,15 @@ pub trait RequestProxyRuntime: Send + Sync {
 
 #[async_trait]
 pub trait ChatBackupRuntime: Send + Sync {
+    /// Compare and remove one verified backup under the same lock as automatic rotation.
+    async fn remove_archived_backup(
+        &self,
+        _name: String,
+        _remove: Box<dyn FnOnce() -> Result<(), DomainError> + Send>,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::InvalidData("Backup cleanup unavailable".into()))
+    }
+
     async fn apply_chat_backup_settings(
         &self,
         settings: ChatBackupSettings,

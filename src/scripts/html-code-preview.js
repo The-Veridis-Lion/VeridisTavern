@@ -471,7 +471,17 @@ function createPreviewContainer(sourceCode) {
     let iframe = null;
     try {
         iframe = createPreviewIframe(previewSource, previewId);
-        frameWrap.append(iframe);
+        // EJS can rewrite the complete body in its render hook. Keep the
+        // frame detached until that turn settles, so serializing the body
+        // cannot start a second copy of the same script.
+        if (window.EjsTemplate) {
+            const frame = iframe;
+            requestAnimationFrame(() => {
+                if (container.isConnected && previewFrames.get(previewId) === frame) frameWrap.append(frame);
+            });
+        } else {
+            frameWrap.append(iframe);
+        }
         const toggleButton = createPreviewToggleButton(container);
         container.append(frameWrap, toggleButton);
         return { container, iframe, previewId };

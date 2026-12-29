@@ -47,12 +47,21 @@ pub struct LanSyncServerHandle {
     pub addr: SocketAddr,
     pub spki_sha256: String,
     handle: axum_server::Handle<SocketAddr>,
-    _task: tokio::task::JoinHandle<()>,
+    task: tokio::task::JoinHandle<()>,
 }
 
 impl LanSyncServerHandle {
     pub fn shutdown(self) {
         self.handle.graceful_shutdown(Some(Duration::from_secs(5)));
+    }
+
+    pub(super) fn is_running(&self) -> bool {
+        !self.task.is_finished()
+    }
+
+    pub(super) async fn retire(&mut self) {
+        self.handle.graceful_shutdown(Some(Duration::from_secs(5)));
+        let _ = (&mut self.task).await;
     }
 
     pub fn info(&self) -> LanServerInfo {
@@ -118,6 +127,7 @@ pub(super) async fn spawn_with_continuity(
         )
         .with_status(status),
     );
+    let callback_store = store.clone();
     let lan_state = Arc::new(LanServerState {
         store,
         inbound,
@@ -138,6 +148,7 @@ pub(super) async fn spawn_with_continuity(
     let app = if let Some(service) = continuity {
         let state = Arc::new(ContinuityState {
             shared: shared_state,
+            store: callback_store,
             service,
             sessions: Default::default(),
         });
@@ -147,7 +158,12 @@ pub(super) async fn spawn_with_continuity(
             .layer(DefaultBodyLimit::max(transport::CONTROL_LIMIT))
             .route_layer(from_fn_with_state(state.clone(), authorize_read))
             .with_state(state.clone());
+        let backups = Router::new()
+            .route(transport::ARCHIVE_PATH, post(archive_backup))
+            .route_layer(from_fn_with_state(state.clone(), authorize_read))
+            .with_state(state.clone());
         app.merge(reads)
+            .merge(backups)
             .fallback_service(transfer.route_layer(from_fn_with_state(state, bind_session)))
     } else {
         app.fallback_service(transfer)
@@ -176,7 +192,19 @@ async fn spawn_router(
     let tls_config = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(server_config));
 
     let listener = std::net::TcpListener::bind(addr)
-        .map_err(|error| DomainError::InternalError(error.to_string()))?;
+        .or_else(|error| {
+            if error.kind() != std::io::ErrorKind::AddrInUse || addr.port() == 0 {
+                return Err(error);
+            }
+            tracing::warn!(
+                "LAN listener port {} is occupied; using an available port",
+                addr.port()
+            );
+            std::net::TcpListener::bind(SocketAddr::new(addr.ip(), 0))
+        })
+        .map_err(|error| {
+            DomainError::InternalError(format!("Cannot bind LAN listener: {error}"))
+        })?;
     listener
         .set_nonblocking(true)
         .map_err(|error| DomainError::InternalError(error.to_string()))?;
@@ -208,7 +236,7 @@ async fn spawn_router(
         addr,
         spki_sha256,
         handle,
-        _task: task,
+        task,
     })
 }
 
@@ -299,6 +327,7 @@ struct LanServerState {
 
 struct ContinuityState {
     shared: Arc<SharedLanServerState>,
+    store: LanPeerStore,
     service: Arc<Continuity>,
     sessions: tokio::sync::Mutex<HashMap<DeviceId, VecDeque<SessionGrant>>>,
 }
@@ -420,17 +449,102 @@ async fn authorize_read(
     .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
 }
 
+async fn archive_backup(
+    State(state): State<Arc<ContinuityState>>,
+    Extension(peer): Extension<DeviceId>,
+    request: Request,
+) -> Result<Response, StatusCode> {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    // Pairing alone never gives write access. Check consent before buffering.
+    state
+        .service
+        .check_archive_receiver(&peer)
+        .await
+        .map_err(continuity_error)?;
+    let header = request
+        .headers()
+        .get(transport::ARCHIVE_HEADER)
+        .filter(|v| v.len() <= 4096)
+        .ok_or(StatusCode::BAD_REQUEST)?;
+    let item: super::archive_files::Item = URL_SAFE_NO_PAD
+        .decode(header.as_bytes())
+        .ok()
+        .and_then(|v| serde_json::from_slice(&v).ok())
+        .ok_or(StatusCode::BAD_REQUEST)?;
+    if item.size > super::archive_files::MAX_FILE {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    let body = to_bytes(request.into_body(), item.size as usize)
+        .await
+        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+    let receipt = state
+        .service
+        .accept_archive(&peer, item, body)
+        .await
+        .map_err(continuity_error)?;
+    state
+        .service
+        .check_archive_receiver(&peer)
+        .await
+        .map_err(continuity_error)?;
+    Ok(Json(receipt).into_response())
+}
+
 async fn continuity_manifest(
     State(state): State<Arc<ContinuityState>>,
     Extension(peer): Extension<DeviceId>,
+    axum::extract::ConnectInfo(remote): axum::extract::ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     request: Result<Json<ManifestRequest>, JsonRejection>,
 ) -> Result<Response, StatusCode> {
-    let Json(request) = request.map_err(|_| StatusCode::BAD_REQUEST)?;
-    let manifest = state
+    let Json(mut request) = request.map_err(|_| StatusCode::BAD_REQUEST)?;
+    let manual = headers.get(transport::MANUAL).is_some_and(|v| v == "1");
+    let reciprocal = request.reciprocal;
+    let merge = headers.get(transport::MERGE).and_then(|v| v.to_str().ok());
+    let worlds = matches!(merge, Some("v1-worlds" | "v2-worlds"));
+    let negotiated = worlds || matches!(merge, Some("v1" | "v2"));
+    if matches!(merge, Some("v2" | "v2-worlds")) {
+        if let Some(ids) = headers.get(transport::DATASETS) {
+            let ids = ids.to_str().map_err(|_| StatusCode::BAD_REQUEST)?;
+            if ids.len() > 2048 {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            request.datasets = ids
+                .split(',')
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+                .collect();
+        }
+    }
+    state.service.check_mode(manual).map_err(continuity_error)?;
+    let mut returned = true;
+    if reciprocal {
+        let epoch = state
+            .service
+            .check_peer(&peer)
+            .await
+            .map_err(continuity_error)?;
+        if let Err(e) = verify_callback(&state.store, &peer, remote, &headers, false).await {
+            tracing::warn!("Continuity return address unavailable: {e}");
+        }
+        if negotiated {
+            // Re-scan after receiving the partner's changes, so the initiator
+            // can see new branch mappings during this same merge.
+            returned = state
+                .service
+                .pull(&peer, false, epoch, Some((&request, worlds)), manual)
+                .await
+                .unwrap_or(false);
+        } else {
+            state.service.schedule(Some(&peer), false);
+        }
+    }
+    let mut manifest = state
         .service
-        .manifest(&peer, request)
+        .manifest(&peer, request, worlds)
         .await
         .map_err(continuity_error)?;
+    manifest.confirmed = negotiated.then_some(returned && manifest.confirmed == Some(true));
     let mut body = ManifestBody(Vec::new());
     serde_json::to_writer(&mut body, &manifest).map_err(|error| {
         if error.io_error_kind() == Some(std::io::ErrorKind::FileTooLarge) {
@@ -462,8 +576,13 @@ impl std::io::Write for ManifestBody {
 async fn continuity_file(
     State(state): State<Arc<ContinuityState>>,
     Extension(peer): Extension<DeviceId>,
+    headers: HeaderMap,
     request: Result<Json<FileRequest>, JsonRejection>,
 ) -> Result<Response, StatusCode> {
+    state
+        .service
+        .check_mode(headers.get(transport::MANUAL).is_some_and(|v| v == "1"))
+        .map_err(continuity_error)?;
     let Json(request) = request.map_err(|_| StatusCode::BAD_REQUEST)?;
     let body = state
         .service
@@ -546,8 +665,58 @@ async fn handle_lan_pair_complete(
     Ok(Json(response))
 }
 
+// A paired device may move between addresses while Bonjour is unavailable.
+// Only remember a return path after checking the existing pin and device ID.
+async fn verify_callback(
+    store: &LanPeerStore,
+    id: &DeviceId,
+    remote: SocketAddr,
+    headers: &HeaderMap,
+    manual: bool,
+) -> Result<(), DomainError> {
+    let Some(port) = headers.get(transport::LISTEN_PORT) else {
+        return Ok(()); // 1.0.5 and older peers use the existing paired address.
+    };
+    let port = port
+        .to_str()
+        .ok()
+        .and_then(|s| s.parse::<u16>().ok())
+        .filter(|port| *port != 0)
+        .ok_or_else(|| DomainError::InvalidData("Invalid LAN listener port".into()))?;
+    let address = format!(
+        "https://{}",
+        SocketAddr::new(remote.ip().to_canonical(), port)
+    );
+    let paired = store.get_paired_device(id).await?;
+    if !manual && paired.base_url == address {
+        return Ok(());
+    }
+    let pin = &paired.spki_sha256;
+    let client = transport::pinned_client(pin, "VeridisTavern")?;
+    transport::verified_origin(&client, address.clone(), pin, id)
+        .await
+        .map_err(|_| {
+            DomainError::Transient(
+                "The receiving device could not connect back to the sender's LAN listener".into(),
+            )
+        })?;
+    if paired.base_url != address {
+        store
+            .update_paired_device(id, |current| {
+                if current.spki_sha256 == *pin
+                    && current.grant.paired_at_ms == paired.grant.paired_at_ms
+                {
+                    current.base_url = address;
+                }
+            })
+            .await?;
+    }
+    Ok(())
+}
+
 async fn handle_pull_request(
     State(state): State<Arc<LanServerState>>,
+    axum::extract::ConnectInfo(remote): axum::extract::ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     request: Result<Json<SyncOperationOptions>, JsonRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -561,6 +730,7 @@ async fn handle_pull_request(
             "Invalid LAN Sync pull request: {error}"
         )))
     })?;
+    verify_callback(&state.store, &peer.device_id, remote, &headers, true).await?;
     state
         .inbound
         .accept_pull_request(peer.device_id, options)
@@ -674,6 +844,9 @@ mod tests {
     use tt_domain::models::lan_sync::{LanSyncIdentity, LanSyncPairedDevice};
 
     const TEST_USER_AGENT: &str = "TauriTavern/test";
+
+    mod backup_transfer;
+    mod merge;
 
     struct NoopInboundHandler;
 
@@ -1236,6 +1409,66 @@ mod tests {
             .and_then(|value| value.to_str().ok())
             .unwrap_or_default();
         assert_eq!(content_encoding, "zstd");
+
+        let preview_target = temp.path().join("preview-target");
+        let branch = preview_target.join("default-user/chats/Example Card/Separate branch.jsonl");
+        let world = preview_target.join("default-user/worlds/Keep.json");
+        let downloaded = preview_target.join("default-user/chats/hello.json");
+        for path in [&branch, &world] {
+            tokio::fs::create_dir_all(path.parent().unwrap())
+                .await
+                .unwrap();
+            tokio::fs::write(path, b"{}\n").await.unwrap();
+        }
+        let selection = DatasetSelection::new(
+            DATASET_POLICY_VERSION,
+            vec!["chat.character.history".into()],
+        );
+        let preview = crate::sync::mirror_preview::download(
+            client.clone(),
+            &preview_target,
+            &peer_device_id,
+            &peer_seed,
+            SyncOperationOptions {
+                selection: selection.clone(),
+                overwrite_policy: ttsync_contract::sync::OverwritePolicy::Exact,
+                require_bundle_zstd: true,
+            },
+        )
+        .await
+        .expect("preview through the authenticated mirror plan route");
+        assert_eq!(preview.transfer_files, 1);
+        assert_eq!(preview.transfer_bytes, br#"{"hello":true}"#.len() as u64);
+        assert_eq!(preview.delete_files, 1);
+        assert_eq!(preview.delete_bytes, 3);
+        assert_eq!(preview.local_only_chats, ["Example Card/Separate branch"]);
+        assert_eq!(tokio::fs::read(&branch).await.unwrap(), b"{}\n");
+        assert_eq!(tokio::fs::read(&world).await.unwrap(), b"{}\n");
+        assert!(!downloaded.exists());
+
+        let preview_engine = ClientSyncEngine::new(
+            client.clone(),
+            Arc::new(TauriTavernSyncWorkspace::new(
+                preview_target,
+                crate::sync::workspace::empty_database_access(),
+            )),
+            ClientSyncTarget {
+                device_id: peer_device_id.clone(),
+                ed25519_seed_b64url: peer_seed.clone(),
+            },
+            "LAN Sync peer",
+        );
+        let actual = preview_engine
+            .pull(
+                ClientSyncOptions::new(SyncMode::Mirror, selection),
+                &NoopSyncObserver,
+            )
+            .await
+            .expect("mirror download after preview");
+        assert_eq!(actual.summary.files_total, preview.transfer_files);
+        assert_eq!(actual.summary.files_deleted, preview.delete_files);
+        assert!(!branch.exists());
+        assert_eq!(tokio::fs::read(world).await.unwrap(), b"{}\n");
 
         // Run records are opaque sync files, including incomplete or invalid history.
         let agent_files: [(&str, &[u8]); 4] = [

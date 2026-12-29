@@ -36,6 +36,18 @@ impl WorldInfoService {
         Ok(WorldInfoJsonDto { bytes })
     }
 
+    pub async fn get_world_info_by_file_id(
+        &self,
+        file_id: &str,
+    ) -> Result<WorldInfoJsonDto, ApplicationError> {
+        let bytes = self
+            .world_info_repository
+            .read_world_info_by_file_id(file_id)
+            .await?
+            .ok_or_else(|| ApplicationError::NotFound("World info not found".to_string()))?;
+        Ok(WorldInfoJsonDto { bytes })
+    }
+
     pub fn normalize_world_info_name(
         &self,
         name: &str,

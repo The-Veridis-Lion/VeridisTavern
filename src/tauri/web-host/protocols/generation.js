@@ -28,7 +28,8 @@ export function createGenerationCommands({ json, request }) {
             const seq = ++session.seq;
             if (done || value.data === '[DONE]') {
                 session.status = 'done';
-                return { events: [{ type: 'done', seq }], status: 'done' };
+                // Preserve the provider marker, just like the native stream adapter.
+                return { events: [done ? { type: 'done', seq } : { type: 'chunk', seq, data: value.data }], status: 'done' };
             }
             return { events: [{ type: 'chunk', seq, data: value.data }], status: 'running' };
         } catch (error) {

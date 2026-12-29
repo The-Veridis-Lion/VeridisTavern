@@ -369,12 +369,16 @@ export function createSyncController({
     async function pullTarget(target: SyncTarget): Promise<void> {
         await withBusy(`pull:${target.type}:${target.id}`, async () => {
             const options = syncOperationOptions();
+            const mode = state.status?.syncMode ?? 'Incremental';
+            if (mode === 'Mirror') {
+                const confirmed = await actions.confirmMirrorDownload(target, options);
+                if (!confirmed || disposed) return;
+            }
             if (target.type === 'lan') {
                 await runSyncCommand(() => client.pullLanDevice(target.id, options));
                 return;
             }
 
-            const mode = state.status?.syncMode ?? 'Incremental';
             await runSyncCommand(() => client.pullTtSyncServer(target.id, mode, options));
         });
     }

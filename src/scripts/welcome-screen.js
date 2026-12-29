@@ -803,8 +803,9 @@ export async function openPermanentAssistantChat({ tryCreate = true, created = f
 
         try {
             console.log(`Character not found for avatar ID: ${avatar}. Creating new assistant.`);
-            await createPermanentAssistant();
+            const createdAvatar = await createPermanentAssistant();
             if (!isCurrent()) return;
+            if (createdAvatar !== avatar) accountStorage.setItem(assistantAvatarKey, createdAvatar);
             return openPermanentAssistantChat({ tryCreate: false, created: true, navigation });
         }
         catch (error) {
@@ -857,7 +858,10 @@ async function createPermanentAssistant() {
         throw new Error(t`Creation request did not succeed.`);
     }
 
+    const avatar = (await fetchResult.text()).trim();
+    if (!avatar) throw new Error(t`Creation request did not succeed.`);
     await getCharacters();
+    return avatar;
 }
 
 export async function openPermanentAssistantCard() {

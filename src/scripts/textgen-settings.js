@@ -1247,25 +1247,26 @@ function setSettingByName(setting, value, adjustments) {
 export async function generateTextGenWithStreaming(generate_data, signal) {
     generate_data.stream = true;
 
-    const response = await fetch('/api/backends/text-completions/generate', {
+    const request = {
         headers: {
             ...getRequestHeaders(),
         },
         body: JSON.stringify(generate_data),
         method: 'POST',
         signal: signal,
-    });
+    };
+    const send = () => fetch('/api/backends/text-completions/generate', request);
+    const response = await send();
 
     if (!response.ok) {
         tryParseStreamingError(response, await response.text());
         throw new Error(`Got response status ${response.status}`);
     }
 
-    const eventStream = getEventSourceStream();
-    response.body.pipeThrough(eventStream);
-    const reader = eventStream.readable.getReader();
-
-    return async function* streamData() {
+    return async function* streamData(replay = false) {
+        const streamResponse = replay ? await send() : response;
+        if (!streamResponse.ok) throw new Error(`Got response status ${streamResponse.status}`);
+        const reader = streamResponse.body.pipeThrough(getEventSourceStream()).getReader();
         let text = '';
         /** @type {import('./logprobs.js').TokenLogprobs | null} */
         let logprobs = null;
@@ -1277,7 +1278,7 @@ export async function generateTextGenWithStreaming(generate_data, signal) {
             if (done) return;
             if (value.data === '[DONE]') return;
 
-            tryParseStreamingError(response, value.data);
+            tryParseStreamingError(streamResponse, value.data);
 
             let data = JSON.parse(value.data);
 

@@ -118,6 +118,7 @@ impl LanServer {
     }
 
     async fn ensure_listener(&self, owner: &mut Ownership) -> Result<(), DomainError> {
+        self.listener.recover_if_started().await?;
         if self.listener.running_info().await.is_none() {
             if let Err(error) = self.sync.start_server().await {
                 // start_server also reads status after binding. A failed read
@@ -130,6 +131,37 @@ impl LanServer {
             *owner = Ownership::Continuity;
         }
         Ok(())
+    }
+
+    pub(crate) async fn sync_continuity(
+        &self,
+        device_id: Option<String>,
+    ) -> Result<ContinuityStatus, DomainError> {
+        if let Some(id) = device_id {
+            let temporary = {
+                let mut owner = self.transition().await?;
+                let temporary = self.listener.running_info().await.is_none();
+                self.ensure_listener(&mut owner).await?;
+                temporary
+            };
+            let result = self.continuity.merge_peer(id).await;
+            if temporary {
+                let mut owner = self.transition().await?;
+                if matches!(*owner, Ownership::Continuity)
+                    && !self.continuity.status().await?.enabled
+                {
+                    self.sync.stop_server().await?;
+                    *owner = Ownership::Independent;
+                }
+            }
+            return result;
+        }
+        let status = self.continuity_status().await?;
+        if status.enabled {
+            self.continuity.sync_now().await
+        } else {
+            Ok(status)
+        }
     }
 
     pub(crate) async fn continuity_status(&self) -> Result<ContinuityStatus, DomainError> {

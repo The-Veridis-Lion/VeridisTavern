@@ -4,6 +4,7 @@ import { fnv1a32 } from '../../kernel/hash-utils.js';
 import { EmbeddedRuntimeKind } from '../../services/embedded-runtime/runtime-kinds.js';
 import { installDomEmbeddedRuntimeAdapter } from './dom-runtime-adapter.js';
 import { createManagedIframeSlot } from './managed-iframe-slot.js';
+import { preserveNestedStreamingFrames } from './jsr-streaming-content.js';
 
 /**
  * @typedef {import('../../services/embedded-runtime/embedded-runtime-manager.js').createEmbeddedRuntimeManager} createEmbeddedRuntimeManager
@@ -91,6 +92,7 @@ function registerWrapper(manager, wrapper) {
         return;
     }
 
+    if (iframe.id.startsWith('TH-message--')) preserveNestedStreamingFrames(wrapper);
     const existingId = findManagedSlotId(wrapper);
     if (existingId) {
         manager.invalidate(existingId);

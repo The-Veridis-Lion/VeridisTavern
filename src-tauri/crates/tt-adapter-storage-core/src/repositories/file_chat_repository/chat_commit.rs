@@ -47,7 +47,28 @@ fn new_content_hasher() -> Option<Sha256> {
     None
 }
 
+#[derive(PartialEq)]
+struct Revision(Option<(u64, std::time::SystemTime)>);
+
+impl Revision {
+    async fn read(path: &Path) -> Result<Self, DomainError> {
+        use super::windowed_payload_io::{
+            map_existing_metadata_error, read_existing_payload_metadata,
+        };
+        match read_existing_payload_metadata(path).await {
+            Ok(meta) => Ok(Self(Some((
+                meta.len(),
+                meta.modified()
+                    .map_err(|e| map_existing_metadata_error(path, e))?,
+            )))),
+            Err(DomainError::NotFound(_)) => Ok(Self(None)),
+            Err(error) => Err(error),
+        }
+    }
+}
+
 pub(super) struct CommitMetadata {
+    revision: Option<Revision>,
     target: ChatCommitTarget,
     target_path: PathBuf,
     operation: ChatCommitOperation,
@@ -97,7 +118,8 @@ impl FileChatRepository {
         &self,
         target_path: &Path,
         stage: CommitStage,
-        force: bool,
+        operation: ChatCommitOperation,
+        revision: Option<Revision>,
         content_hasher: Option<(u64, Sha256)>,
     ) -> Result<(), DomainError> {
         let CommitStage {
@@ -129,7 +151,14 @@ impl FileChatRepository {
         });
 
         let _write_guard = self.acquire_payload_mutation_lock(target_path).await;
-        if !force {
+        if let ChatCommitOperation::CheckedPayload { integrity, .. } = &operation {
+            if incoming_integrity.as_ref() != Some(integrity)
+                || Some(Revision::read(target_path).await?) != revision
+            {
+                return Err(DomainError::Conflict("Chat changed during upload".into()));
+            }
+        }
+        if !matches!(operation, ChatCommitOperation::Payload { force: true }) {
             let existing_integrity = self.read_chat_integrity_if_exists(target_path).await?;
             verify_integrity_match(existing_integrity.as_deref(), incoming_integrity.as_deref())?;
         }
@@ -175,21 +204,46 @@ impl ChatCommitRepository for FileChatRepository {
                 ))
             })?;
         }
+        let revision = if let ChatCommitOperation::CheckedPayload { integrity, exists } = &operation
+        {
+            let _guard = self.acquire_payload_snapshot_lock(&target_path).await;
+            let revision = Revision::read(&target_path).await?;
+            if revision.0.is_some() != *exists {
+                return Err(DomainError::Conflict("Chat identity changed".into()));
+            }
+            if *exists {
+                let stored = self.read_chat_integrity_from_path(&target_path).await?;
+                // Legacy groups get their first identity on open. Bind it only
+                // if the same file revision survives through the final frame.
+                let first_group_save =
+                    stored.is_none() && matches!(target, ChatCommitTarget::Group { .. });
+                if !first_group_save && stored.as_ref() != Some(integrity) {
+                    return Err(DomainError::Conflict("Chat identity changed".into()));
+                }
+            }
+            Some(revision)
+        } else {
+            None
+        };
         let should_hash = self
             .backup_policy
             .try_read()
             .is_ok_and(|policy| policy.automatic_enabled && !policy.history_disabled());
-        let content_hasher =
-            if should_hash && matches!(operation, ChatCommitOperation::Payload { .. }) {
-                match new_content_hasher() {
-                    Some(hasher) => Some((self.current_content_signature_epoch().await, hasher)),
-                    None => None,
-                }
-            } else {
-                None
-            };
+        let content_hasher = if should_hash
+            && matches!(
+                operation,
+                ChatCommitOperation::Payload { .. } | ChatCommitOperation::CheckedPayload { .. }
+            ) {
+            match new_content_hasher() {
+                Some(hasher) => Some((self.current_content_signature_epoch().await, hasher)),
+                None => None,
+            }
+        } else {
+            None
+        };
         self.chat_commit_sessions
             .begin(CommitMetadata {
+                revision,
                 target,
                 target_path,
                 operation,
@@ -222,6 +276,7 @@ impl ChatCommitRepository for FileChatRepository {
             .finish(session_id, expected_size, |session| async move {
                 let CommitSession { stage, metadata } = session;
                 let CommitMetadata {
+                    revision,
                     target,
                     target_path,
                     operation,
@@ -230,9 +285,16 @@ impl ChatCommitRepository for FileChatRepository {
                 let stage_path = stage.path.clone();
                 let publish_path = stage.publish_path();
                 match operation {
-                    ChatCommitOperation::Payload { force } => {
-                        self.commit_payload_stage(&target_path, stage, force, content_hasher)
-                            .await?
+                    ChatCommitOperation::Payload { .. }
+                    | ChatCommitOperation::CheckedPayload { .. } => {
+                        self.commit_payload_stage(
+                            &target_path,
+                            stage,
+                            operation,
+                            revision,
+                            content_hasher,
+                        )
+                        .await?
                     }
                     ChatCommitOperation::Metadata => {
                         drop(stage.file);

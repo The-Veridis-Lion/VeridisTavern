@@ -15,6 +15,7 @@ import { stripCommandErrorPrefixes } from './util/command-error-utils.js';
 import { toUserFacingErrorText } from './util/user-facing-error.js';
 import { SimpleMutex } from './util/SimpleMutex.js';
 import { initPopupMenu } from './popup-menu.js';
+import { setExtensionMenuEnabled, watchReadingPosition } from './extension-menu.js';
 import { createThirdPartyStylesheetResolver } from './extensions/runtime/third-party-runtime.js';
 import { createExtensionAssetLoader } from './extensions/runtime/asset-loader.js';
 import { getExtensionResourceUrl, isThirdPartyExtension } from './extensions/runtime/resource-paths.js';
@@ -696,7 +697,7 @@ async function getManifests(names) {
 
 /**
  * Tries to activate all available extensions that are not already active.
- * @returns {Promise<void>}
+ * @returns {Promise<boolean>} Whether any extension code may have run.
  */
 async function activateExtensions({ parallelism = 1, includeExtension = () => true, resetErrors = true, throwOnError = false } = {}) {
     if (resetErrors) {
@@ -826,6 +827,7 @@ async function activateExtensions({ parallelism = 1, includeExtension = () => tr
 
     let currentGroup = [];
     let currentOrder = null;
+    let attemptedActivation = false;
 
     const flushGroup = async () => {
         if (currentGroup.length === 0) {
@@ -836,6 +838,7 @@ async function activateExtensions({ parallelism = 1, includeExtension = () => tr
             const chunk = currentGroup.slice(i, i + parallelism);
             const attempted = await Promise.all(chunk.map(activateSingleExtension));
             if (attempted.some(Boolean)) {
+                attemptedActivation = true;
                 await delay(0);
             }
         }
@@ -859,6 +862,7 @@ async function activateExtensions({ parallelism = 1, includeExtension = () => tr
 
     await flushGroup();
     $('#extensions_details').toggleClass('warning', extensionLoadErrors.size > 0);
+    return attemptedActivation;
 }
 
 async function connectClickHandler() {
@@ -897,7 +901,7 @@ async function addExtensionsButtonAndMenu() {
 
     initPopupMenu(button[0], dropdown[0], {
         onOpen: () => { popper.update(); },
-        closesOnClick: target => !target.closest('#sd_gen, #roll_dice'),
+        closesOnClick: target => !target.closest('#sd_gen, #roll_dice, .vt-extension-menu-control'),
     });
 }
 
@@ -1949,16 +1953,26 @@ export function applyExtensionSettings(settings) {
 }
 
 export async function activateStartupSystemExtensions({
-    versionChanged,
-    enableAutoUpdate,
     parallelism = 1,
     forceRefresh = false,
 } = {}) {
-    await prepareOfflineExtensionsActivation({
-        versionChanged,
-        enableAutoUpdate,
-        forceRefresh,
-    });
+    await prepareOfflineExtensionsActivation({ forceRefresh });
+
+    // The built-in menu takes over the same preferences and actions as our
+    // standalone ST extension. Never attach a second observer or stylesheet.
+    const legacyMenu = extensionNames.find(name => manifests[name]?.author === 'Veridis'
+        && (/^(third-party\/)?veridis-menu$/i.test(name) || manifests[name].display_name === 'Veridis 菜单折叠与阅读定位'));
+    const legacyEnabled = Boolean(legacyMenu && !extension_settings.disabledExtensions.includes(legacyMenu));
+    if (legacyEnabled) activeExtensions.add(legacyMenu);
+    initExtensionMenu(legacyEnabled);
+
+    // Older installations can still contain our standalone editor. Keep its
+    // data and files for downgrade, but load only the native controls and CSS.
+    for (const name of extensionNames) {
+        const manifest = manifests[name];
+        if (manifest?.author === 'Veridis' && (/^(third-party\/)?veridis-presets$/i.test(name)
+            || manifest.display_name === 'Veridis 预设分类')) activeExtensions.add(name);
+    }
 
     await activateExtensions({
         parallelism,
@@ -1974,26 +1988,59 @@ export async function activateStartupSystemExtensions({
         });
     }
 
-    // JSR listens for chatLoaded to fold sources and mount panels. It must
-    // receive that first event too. Preserve prompt-template loading order
-    // without delaying the initial chat for unrelated third-party plugins.
-    const helper = findExtension('JS-Slash-Runner');
-    if (helper?.enabled && extension_settings.tavern_helper?.render?.enabled !== false) {
-        const template = findExtension('ST-Prompt-Template');
+    // Panels, chat scripts, and prompt templates need the first chat events,
+    // even when the helper's panel renderer is disabled or absent.
+    const chatExtensions = ['JS-Slash-Runner', 'ST-Prompt-Template']
+        .map(findExtension)
+        .filter(extension => extension?.enabled);
+    if (chatExtensions.length > 0) {
         await activateExtensions({
-            includeExtension: name => name === helper.name || name === template?.name,
+            includeExtension: name => chatExtensions.some(extension => extension.name === name),
             resetErrors: false,
         });
     }
 
+    await activateChatSurfaceHooks();
     return hasPendingDeferredThirdPartyActivation();
+}
+
+function initExtensionMenu(legacyEnabled) {
+    const toggle = document.getElementById('extension_menu_enabled');
+    if (!(toggle instanceof HTMLInputElement)) return;
+    const key = 'veridis.menu.v1';
+    const storage = window.__VT_LAN_BROWSER__ ? localStorage : accountStorage;
+    let preferences;
+    try { preferences = JSON.parse(storage.getItem(key)); } catch { /* First run or corrupt preferences. */ }
+    if (!preferences || typeof preferences !== 'object' || Array.isArray(preferences)) preferences = {};
+    toggle.checked = preferences.enabled === true;
+    let stopReading;
+    function syncReading() {
+        if ((legacyEnabled || toggle.checked) && preferences.steady !== false) {
+            stopReading ??= watchReadingPosition(getContext());
+        } else {
+            stopReading?.();
+            stopReading = undefined;
+        }
+    }
+    function save() {
+        syncReading();
+        try { storage.setItem(key, JSON.stringify(preferences)); }
+        catch { toastr.warning(t`Unable to save extension menu settings.`); }
+    }
+    toggle.onchange = () => {
+        preferences.enabled = toggle.checked;
+        setExtensionMenuEnabled(toggle.checked, preferences, save);
+        save();
+    };
+    setExtensionMenuEnabled(toggle.checked, preferences, save);
+    syncReading();
 }
 
 export async function activateDeferredThirdPartyExtensions({ parallelism = 1 } = {}) {
     await prepareOfflineExtensionsActivation();
 
     if (!hasPendingDeferredThirdPartyActivation()) {
-        return;
+        return false;
     }
 
     if (!connectedToApi && extension_settings.autoConnect && extension_settings.apiUrl) {
@@ -2004,7 +2051,7 @@ export async function activateDeferredThirdPartyExtensions({ parallelism = 1 } =
         });
 
         if (connectedToApi) {
-            return;
+            return true;
         }
 
         console.error(
@@ -2012,7 +2059,7 @@ export async function activateDeferredThirdPartyExtensions({ parallelism = 1 } =
         );
     }
 
-    await activateExtensions({
+    return activateExtensions({
         parallelism,
         includeExtension: (name) => isDeferredThirdPartyExtension(name),
         resetErrors: false,

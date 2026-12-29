@@ -20,6 +20,7 @@ export type SyncScopeDatasetCatalog = {
     policyVersion: number;
     supportedDatasetIds: string[];
     defaultDatasetIds: string[];
+    nativeDatasetIds?: string[];
 };
 
 // ── Host-normalized DTOs (see setting-panel/sync-popup.js) ─────────────────
@@ -125,23 +126,39 @@ export type ContinuitySelection = {
     deviceIds: string[];
     chats: boolean;
     characters: boolean;
+    worlds: boolean;
+    datasetIds: string[];
 };
 
 export type ContinuityStatus = ContinuitySelection & {
     enabled: boolean;
-    state: 'off' | 'idle' | 'syncing' | 'waiting' | 'offline' | 'error' | 'synced';
+    state: 'off' | 'idle' | 'syncing' | 'waiting' | 'offline' | 'error' | 'partial' | 'synced';
+    waitReason?: string;
     lastSyncMs: number | null;
+    reopenRequired?: boolean;
 };
 
 export type WebDevice = { id: string; name: string; secure: boolean; connected: boolean };
 
+export type ArchiveReport = {
+    allowed: boolean;
+    transferred: number;
+    reused: number;
+    retained: number;
+    conflicts: number;
+    freedBytes: number;
+    issue: 'denied' | 'unsupported' | 'source' | 'interrupted' | null;
+};
+
 export type ContinuityClient = {
+    archiveRole?: () => 'send' | 'receive' | null;
+    backupArchive?: (deviceId: string, action: 'status' | 'allow' | 'revoke' | 'copy' | 'transfer') => Promise<ArchiveReport>;
     listWebDevices?: () => Promise<WebDevice[]>;
     forgetWebDevice?: (id: string) => Promise<void>;
     getContinuityStatus: () => Promise<ContinuityStatus>;
     setContinuityEnabled: (enabled: boolean) => Promise<ContinuityStatus>;
     setContinuitySelection: (selection: ContinuitySelection) => Promise<ContinuityStatus>;
-    syncContinuityNow: () => Promise<ContinuityStatus>;
+    syncContinuityNow: (deviceId?: string) => Promise<ContinuityStatus>;
     subscribeContinuity: (notify: () => void) => () => void;
 };
 
@@ -172,9 +189,15 @@ export type SyncActions = {
     renameLocalDevice: (name: string) => Promise<boolean>;
     addRemoteServer: () => Promise<boolean>;
     changeSyncMode: (status: SyncStatus | null) => Promise<boolean>;
+    confirmMirrorDownload: (target: SyncTarget, options: SyncOperationOptions) => Promise<boolean>;
     editSyncScope: (current: {
         catalog: SyncScopeDatasetCatalog | null;
         selection: SyncDatasetSelection | null;
+    }) => Promise<SyncDatasetSelection | null>;
+    editContinuityScope?: (current: {
+        catalog: SyncScopeDatasetCatalog;
+        selection: SyncDatasetSelection;
+        openBackups?: (() => void) | undefined;
     }) => Promise<SyncDatasetSelection | null>;
     showOverwritePolicyHelp: () => Promise<unknown>;
     renameTarget: (target: { type: string; id: string; fallbackName: string }) => Promise<boolean>;
@@ -188,6 +211,7 @@ export type SyncMainOptions = {
     continuity: ContinuityClient;
     actions: SyncActions;
     tr: SyncTranslate;
+    openBackupArchive?: boolean;
 };
 
 export type SyncMainHandle = {
@@ -220,6 +244,7 @@ const REQUIRED_CLIENT_METHODS = [
 const REQUIRED_ACTIONS = [
     'addRemoteServer',
     'changeSyncMode',
+    'confirmMirrorDownload',
     'editSyncScope',
     'showOverwritePolicyHelp',
     'renameTarget',

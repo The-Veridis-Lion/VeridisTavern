@@ -147,6 +147,11 @@ function SettingsApp({
             )}
 
             <SettingsSection title={tr('Chat Backups')} icon="fa-clock-rotate-left">
+                {capabilities.lanSyncAllowed && continuity?.archiveRole?.() && continuity.backupArchive && (
+                    <SettingRow label={tr('Archive phone backups')}>
+                        <ActionButton label={tr('Open backup archive')} icon="fa-box-archive" onClick={() => void actions.openSync(true)} />
+                    </SettingRow>
+                )}
                 <SettingRow
                     label={tr('Automatic Chat Backups')}
                     helpTopic="automaticChatBackups"
@@ -372,6 +377,7 @@ export function mountTauriTavernSettingsApp(
 
     return {
         getDraft: () => controller.getDraft(),
+        subscribeDraft: controller.subscribe,
         setChatBackupStorageStats: stats => {
             // The popup may already be gone when the stats request resolves.
             if (mounted) {

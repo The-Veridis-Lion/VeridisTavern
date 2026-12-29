@@ -1,5 +1,6 @@
 import { getPageForItem, initPagination } from './scripts/pagination.js';
 import { hostPlatform, isMobileHost } from './scripts/util/host-identity.js';
+import { installReadingPosition } from './scripts/ios-reading-position.js';
 import {
     showdown,
     moment,
@@ -11,7 +12,7 @@ import {
     default as libs,
     lodash,
 } from './lib.js';
-import { getClientVersion as getBridgeClientVersion, getTauriTavernSettings, invoke, persistCharacterChatSelection } from './tauri-bridge.js';
+import { getClientVersion as getBridgeClientVersion, getCurrentWindow, getTauriTavernSettings, invoke, persistCharacterChatSelection } from './tauri-bridge.js';
 import { SILLYTAVERN_COMPAT_VERSION } from './compat-version.js';
 import { getPromptCacheUsage } from './scripts/util/prompt-cache-usage.js';
 import { formatGenerationTimer, updateMessageGenerationInfo } from './scripts/message-generation-info.js';
@@ -28,12 +29,13 @@ import { getCodeHighlightCoordinator } from './scripts/tauri/perf/code-highlight
 import { installChatSurfaceRuntime } from './tauri/main/services/chat-surface/install.js';
 import { initDrawers, getTopLevelDrawerPanel, isTopLevelDrawerOpen, setTopLevelDrawerOpen, toggleInlineDrawer } from './scripts/drawers.js';
 import { getListThumbnailUrl, initializeListThumbnails } from './scripts/tauri/list-thumbnails.js';
-import { getStreamingRenderInterval, normalizeStreamingFps } from './scripts/tauri/perf/streaming-render-policy.js';
+import { createStreamCommitter, getStreamingRenderInterval, normalizeStreamingFps } from './scripts/tauri/perf/streaming-render-policy.js';
 import {
     CHAT_COMMIT_REASON,
     loadCharacterChatPayload,
     loadGroupChatPayload,
     normalizeChatFileName,
+    resolveCharacterDirectoryId,
     saveCharacterChatPayload,
     saveCharacterChatMetadata,
 } from './scripts/chat-payload-transport.js';
@@ -41,6 +43,8 @@ import { copyMessageForPrompt } from './scripts/tauri/chat/message-variables.js'
 import { beginChatNavigation, captureChatNavigation, prepareChatNavigation } from './scripts/chat-navigation.js';
 import { beginChatWork, notifyChatActivity } from './scripts/chat-activity.js';
 import { assistantFailures } from './tauri/main/services/ai/ai-error-presenter.js';
+import { abnormalReply, acceptReplacement, canFollowReply, keepOriginal, markUserStop, recordSaveFailure, retryShortReply, watchReplacement } from './tauri/main/services/ai/connection-retry.js';
+import { installRetryButtons } from './scripts/tauri/retry-ui.js';
 import { forgetReplyDrafts, initReplyRecovery, startReplyDraft } from './scripts/stream-recovery.js';
 import { getActiveChatSnapshot } from './tauri/main/adapters/st/active-chat-ref.js';
 import { composeAuthorsNote, extension_prompt_roles, extension_prompt_types, isWorldInfoInjection } from './scripts/extension-prompts.js';
@@ -94,7 +98,7 @@ import {
     saveSettingsSnapshot,
 } from './scripts/tauri/setting/settings-persistence.js';
 
-import { humanizedDateTime, favsToHotswap, getMessageTimeStamp, dragElement, isMobile, initRossMods, autoloadLastChat } from './scripts/RossAscends-mods.js';
+import { humanizedDateTime, favsToHotswap, getMessageTimeStamp, dragElement, isMobile, initRossMods, autoloadLastChat, isComposerChatCurrent, moveHomeComposerDraft } from './scripts/RossAscends-mods.js';
 import { userStatsHandler, statMesProcess, initStats } from './scripts/stats.js';
 import {
     generateKoboldWithStreaming,
@@ -185,6 +189,9 @@ import {
     resetMovableStyles,
     forceCharacterEditorTokenize,
     applyPowerUserSettings,
+    applyInitialChatTheme,
+    applyStartupAppearance,
+    waitForInitialChatTheme,
     prepareGenerationControls,
     generatedTextFiltered,
     applyStylePins,
@@ -281,7 +288,7 @@ import {
 } from './scripts/utils.js';
 import { debounce_timeout, GENERATION_TYPE_TRIGGERS, IGNORE_SYMBOL, inject_ids, MEDIA_DISPLAY, MEDIA_SOURCE, MEDIA_TYPE, OVERSWIPE_BEHAVIOR, SCROLL_BEHAVIOR, SWIPE_DIRECTION, SWIPE_SOURCE, SWIPE_STATE } from './scripts/constants.js';
 
-import { activateDeferredThirdPartyExtensions, activateChatSurfaceHooks, activateStartupSystemExtensions, applyExtensionSettings, cancelDebouncedMetadataSave, flushDebouncedMetadataSave, doDailyExtensionUpdatesCheck, extension_settings, initExtensions, isCodeRenderDelegatedToThirdPartyRenderer, runGenerationInterceptors, startOfflineExtensionsDiscovery } from './scripts/extensions.js';
+import { activateDeferredThirdPartyExtensions, activateStartupSystemExtensions, applyExtensionSettings, cancelDebouncedMetadataSave, flushDebouncedMetadataSave, doDailyExtensionUpdatesCheck, extension_settings, initExtensions, isCodeRenderDelegatedToThirdPartyRenderer, runGenerationInterceptors, startOfflineExtensionsDiscovery } from './scripts/extensions.js';
 import { CONNECT_API_MAP, executeSlashCommandsOnChatInput, initDefaultSlashCommands, initSlashCommandAutoComplete, isExecutingCommandsFromChatInput, pauseScriptExecution, stopScriptExecution, UNIQUE_APIS } from './scripts/slash-commands.js';
 import { initMacroAutoComplete } from './scripts/autocomplete/MacroAutoComplete.js';
 import {
@@ -349,6 +356,7 @@ import {
     registerHtmlCodePreviewParticipant,
 } from './scripts/html-code-preview.js';
 import { getPresetManager, initPresetManager } from './scripts/preset-manager.js';
+import { initPresetEditor } from './scripts/veridis-presets/index.js';
 import {
     getLastMessageId,
     initMacros,
@@ -601,6 +609,7 @@ export let chat = [];
 // A metadata-only commit cannot confirm an uncertain body. Reloading a complete
 // snapshot explicitly replaces the in-memory state, including that uncertainty.
 let unconfirmedChat = null;
+const reportedReplySaveErrors = new WeakSet();
 
 /**
  * Keeps the canonical array without expanding the history into function arguments.
@@ -680,7 +689,7 @@ const messageTemplate = $('#message_template .mes');
 export const chatElement = $('#chat');
 
 registerHtmlCodePreviewParticipant({
-    decorateCodeBlocks: addCopyToCodeBlocks,
+    decorateCodeBlocks,
     releaseCodeBlocks: element => getCodeHighlightCoordinator().releaseSubtree(element),
     isEnabled: () => extension_settings.code_render?.enabled === true,
     isSuppressed: () => isCodeRenderDelegatedToThirdPartyRenderer(),
@@ -735,21 +744,30 @@ let settingsSavePending = false;
 let pendingSettingsLoopCounter = 0;
 let settingsSavePromise = null;
 let settingsSaveQueued = false;
+export const settingsSaveActivity = new EventTarget();
 const scheduleSettingsSave = debounce((loopCounter = 0) => {
     settingsSavePending = false;
     return saveSettings(loopCounter);
 }, DEFAULT_SAVE_EDIT_TIMEOUT);
 
 export function saveSettingsDebounced(loopCounter = 0) {
+    const wasPending = settingsSavePending;
     settingsSavePending = true;
     pendingSettingsLoopCounter = loopCounter;
     scheduleSettingsSave(loopCounter);
+    if (!wasPending) settingsSaveActivity.dispatchEvent(new Event('change'));
 }
 
 export function cancelPendingSettingsSave() {
+    const wasPending = settingsSavePending;
     settingsSavePending = false;
     pendingSettingsLoopCounter = 0;
     cancelDebounce(scheduleSettingsSave);
+    if (wasPending) settingsSaveActivity.dispatchEvent(new Event('change'));
+}
+
+export function hasPendingSettingsSave() {
+    return settingsSavePending || settingsSavePromise !== null;
 }
 
 /** @type {string|null} */
@@ -764,11 +782,11 @@ function getCharacterFormAvatar() {
     return avatar && avatar === characters[this_chid]?.avatar ? avatar : null;
 }
 
-function flushCharacterFormEdit() {
+function flushCharacterFormEdit({ throwOnEditError = false } = {}) {
     const avatar = pendingCharacterEditAvatar;
     pendingCharacterEditAvatar = null;
     cancelDebounce(submitCharacterEditDebounced);
-    if (avatar && avatar === getCharacterFormAvatar()) void createOrEditCharacter();
+    if (avatar && avatar === getCharacterFormAvatar()) return createOrEditCharacter(undefined, { throwOnEditError });
 }
 
 export function saveCharacterDebounced() {
@@ -780,6 +798,10 @@ export function saveCharacterDebounced() {
 
 let sessionStateFlushPromise = null;
 let sessionFlushStartedWithChatSave = false;
+
+export function hasPendingSessionEdits() {
+    return settingsSavePending || !!settingsSavePromise || !!pendingCharacterEditAvatar || hasPendingChatSave();
+}
 
 function flushPendingSettingsSave(force = false) {
     if (!settingsSavePending && !force) {
@@ -1116,6 +1138,30 @@ async function fetchSettingsSnapshot() {
     return response.json();
 }
 
+// The native metadata commands read only the JSONL header. Let the existing
+// restore path handle missing files, changed selection and unresolved bindings.
+async function revealStartupAppearance(isCurrent) {
+    let entity = null;
+    let metadata;
+    if (power_user.auto_load_chat && active_character) {
+        const card = characters.find(c => c.avatar === active_character);
+        if (!card?.chat) return;
+        entity = { scope: 'character', id: card.avatar };
+        metadata = await invoke('get_character_chat_metadata', {
+            characterName: resolveCharacterDirectoryId(card.name, card.avatar),
+            fileName: normalizeChatFileName(card.chat),
+        });
+    } else if (power_user.auto_load_chat && active_group) {
+        const group = groups.find(g => g.id === String(active_group));
+        if (!group?.chat_id) return;
+        entity = { scope: 'group', id: group.id };
+        metadata = await invoke('get_group_chat_metadata', { chatId: normalizeChatFileName(group.chat_id) });
+    }
+    if (isCurrent() && document.getElementById('preloader') && applyStartupAppearance(entity, metadata?.theme)) {
+        removePreloader();
+    }
+}
+
 //MARK: firstLoadInit
 async function firstLoadInit() {
     const startupStatus = createStartupStatusOverlay();
@@ -1135,11 +1181,9 @@ async function firstLoadInit() {
     try {
         await initLocales();
         setStage('shell', t`Starting: rendering the interface… (extensions load later)`);
-        removePreloader();
         // Settings and user styles load only once the safe mode prompt is settled. An offer is
         // answered before startup waits on a paint or the backend, a report after the rescue.
         await settleSafeModePrompt();
-        await nextPaint();
 
         registerPromptManagerMigration();
         initDomHandlers();
@@ -1154,7 +1198,7 @@ async function firstLoadInit() {
         setStage('core', t`Starting: connecting to the backend…`);
         await window.__TAURITAVERN_MAIN_READY__;
         await settleSafeModePrompt();
-        await loadUserStylesheet();
+        const userStylesheetReady = loadUserStylesheet();
         const tauriTavernSettings = await getTauriTavernSettings();
         initializeListThumbnails(tauriTavernSettings);
 
@@ -1208,7 +1252,9 @@ async function firstLoadInit() {
         ToolManager.initToolSlashCommands();
         await initPresetManager();
         await initSystemMessages();
+        await userStylesheetReady;
         await applySettingsSnapshot(settingsSnapshot);
+        initPresetEditor();
         void prefetchBackgrounds();
         await checkOpenRouterAuth();
         syncMobileImmersiveFullscreenUi();
@@ -1224,6 +1270,13 @@ async function firstLoadInit() {
             return;
         }
         applyGroupsSnapshot(bootstrapMetadata.groups);
+        const startupNavigation = captureChatNavigation();
+        const dynamic = tauriTavernSettings.dynamic_theme;
+        if (!window.__VT_LAN_BROWSER__ && !dynamic?.enabled && !dynamic?.wallpaper_enabled) {
+            void revealStartupAppearance(startupNavigation).catch(() => {
+                // A renamed chat can make the saved selection stale. Let autoload resolve it.
+            });
+        }
         await printCharacters(true);
         await getBackgrounds();
         initBackgrounds();
@@ -1253,36 +1306,49 @@ async function firstLoadInit() {
         let deferThirdPartyExtensions = false;
         if (extensionsEnabled) {
             await extensionsDiscoveryPromise;
-            const enableAutoUpdate = Boolean(settingsSnapshot?.enable_extensions_auto_update);
-            const isVersionChanged = settings.currentVersion !== currentVersion;
 
             const isAndroid = hostPlatform() === 'android';
             const startupExtensionParallelism = isAndroid ? 1 : 2;
 
             deferThirdPartyExtensions = await activateStartupSystemExtensions({
-                versionChanged: isVersionChanged,
-                enableAutoUpdate,
                 parallelism: startupExtensionParallelism,
             });
 
             if (!deferThirdPartyExtensions) {
                 await eventSource.emit(event_types.EXTENSION_SETTINGS_LOADED);
-                doDailyExtensionUpdatesCheck();
             }
-            await activateChatSurfaceHooks();
         }
 
-        const initialChatLoad = autoloadLastChat().catch((error) => {
+        const initialThemeReady = waitForInitialChatTheme();
+        const initialChatLoad = (startupNavigation() ? autoloadLastChat() : Promise.resolve()).catch((error) => {
             console.error('Failed to auto-load the last chat:', error);
             toastr.error(t`Failed to auto-load the last chat. Check the console for details.`);
-        });
+        }).finally(applyInitialChatTheme);
+        if (hostPlatform() === 'ios' && !window.__VT_LAN_BROWSER__) {
+            installReadingPosition({
+                root: chatElement[0],
+                ready: initialChatLoad,
+                scope: () => !power_user.waifuMode && getCurrentChatId() && chat_metadata.integrity
+                    ? JSON.stringify([currentUser?.handle, selected_group, characters[this_chid]?.avatar, getCurrentChatId(), chat_metadata.integrity])
+                    : null,
+                messageAt: index => chat[index],
+                rowAt: chatSurface.getMessageElement,
+                offset: offsetChatScrollTop,
+            });
+        }
         await eventSource.emit(event_types.APP_INITIALIZED);
         await fixViewport();
+        await initialThemeReady;
+        installRetryButtons();
         await eventSource.emit(event_types.APP_READY);
 
+        removePreloader();
         startupStatus.remove();
         perfMark('tt:startup:ready');
         void initialChatLoad.then(initReplyRecovery);
+        // Check for available updates after showing the chat. Installing an
+        // update needs a reload to keep all assets from the same version.
+        if (extensionsEnabled) doDailyExtensionUpdatesCheck();
 
         void (async () => {
             await nextPaint();
@@ -1293,9 +1359,9 @@ async function firstLoadInit() {
 
             if (extensionsEnabled && deferThirdPartyExtensions) {
                 await nextPaint();
-                await activateDeferredThirdPartyExtensions({ parallelism: 1 });
+                const didActivate = await activateDeferredThirdPartyExtensions({ parallelism: 1 });
                 await eventSource.emit(event_types.EXTENSION_SETTINGS_LOADED);
-                doDailyExtensionUpdatesCheck();
+                if (!didActivate) return;
                 await initialChatLoad;
                 try {
                     await refreshChatContent();
@@ -1310,6 +1376,7 @@ async function firstLoadInit() {
         showStartupFailure(error);
         throw error;
     } finally {
+        removePreloader();
         startupStatus.remove();
     }
 }
@@ -2459,6 +2526,7 @@ export function hasActiveChatInteraction() {
 
 /** Send from every composer entry, allowing guidance during an active Agent run. */
 export async function sendTextareaMessage() {
+    if (!isComposerChatCurrent()) return;
     // don't proceed during swipeGenerate()
     if (swipeState == SWIPE_STATE.EDITING) {
         toastr.warning(t`Confirm the edit to start a generation.`, t`You cannot send a message during a swipe-edit.`);
@@ -2470,9 +2538,10 @@ export async function sendTextareaMessage() {
 }
 
 async function generateFromChatInput() {
-    if (is_send_press) return;
+    if (is_send_press || !isComposerChatCurrent()) return;
     if (isExecutingCommandsFromChatInput) return;
 
+    const isCurrent = captureChatNavigation();
     hideSwipeButtons(); //Swipe buttons must be hidden now, otherwise concurrent generations are possible.
 
     let routeToAgentMode = false;
@@ -2500,14 +2569,18 @@ async function generateFromChatInput() {
             mainApi: main_api,
             selectedGroup: selected_group,
         });
+        if (!isCurrent() || !isComposerChatCurrent()) return;
         routeToAgentMode = Boolean(agentOptions.agentMode);
 
         if (textareaText && !selected_group && this_chid === undefined && name2 !== neutralCharacterName) {
             await newAssistantChat({ temporary: false });
+            if (characters[this_chid]?.avatar !== getPermanentAssistantAvatar() || !moveHomeComposerDraft(textareaText)) return;
         }
 
         return await Generate(generateType, agentOptions);
     } catch (error) {
+        // runChatSave already reported this write. Callers of Generate still receive the rejection.
+        if (reportedReplySaveErrors.has(error)) return;
         const message = agentErrorMessage(error);
         if (routeToAgentMode || message.startsWith('agent.')) {
             toastr.error(message, t`Agent Mode`);
@@ -2959,14 +3032,24 @@ function insertSVGIcon(mes, extra) {
  * @param {boolean} [options.rerenderMessage=true] Whether to re-render the message content (inside <c>.mes_text</c>)
  */
 export function updateMessageBlock(messageId, message, { rerenderMessage = true } = {}) {
-    const messageElement = chatElement.find(`[mesid="${messageId}"]`);
+    const mounted = chatSurface.getMessageElement(Number(messageId));
+    const messageElement = mounted?.parentElement === chatElement[0] && mounted.getAttribute('mesid') === String(messageId)
+        ? $(mounted) : chatElement.find(`[mesid="${messageId}"]`);
     if (messageElement.length === 0) {
         return;
     }
     if (rerenderMessage) {
         const row = /** @type {HTMLElement} */ (messageElement[0]);
-        const panel = row.querySelector('.mes_text .TH-render');
-        replaceMesTextHtmlWithRuntimePolicy(row, getMessageTextHTML(message, { messageId }));
+        const body = row.querySelector('.mes_text');
+        const panel = body?.querySelector('.TH-render');
+        const html = getMessageTextHTML(message, { messageId });
+        // Template extensions can request a second render of every mounted
+        // row on chat load. Run formatting and hooks, but retain identical,
+        // stateless prose. Interactive content keeps its full lifecycle.
+        const reuse = body && row === mounted && chat[messageId] === message && chatSurface.canReusePlainContent(message)
+            && !/<(?!\/?(?:p|br|em|strong|b|i|s|u|q|blockquote|ul|ol|li|hr|h[1-6])\s*\/?>)/i.test(html)
+            && body.innerHTML === html;
+        if (!reuse) replaceMesTextHtmlWithRuntimePolicy(row, html);
         // A legacy caller may omit MESSAGE_UPDATED. Give normal listeners
         // first claim, then ask only JSR to restore a lost panel.
         if (panel && !row.contains(panel)) {
@@ -3403,6 +3486,14 @@ export function appendMediaToMessage(mes, messageElement, scrollBehavior = SCROL
 }
 
 export function addCopyToCodeBlocks(messageElement) {
+    // EJS calls this public hook immediately after writing evaluated HTML.
+    // The normal participant already decorates newly adopted content.
+    const row = $(messageElement)[0];
+    if (row instanceof HTMLElement && row.isConnected && chatSurface.adoptPreviewRewrite(row)) return;
+    decorateCodeBlocks(messageElement);
+}
+
+function decorateCodeBlocks(messageElement) {
     const coordinator = getCodeHighlightCoordinator();
     const codeBlocks = $(messageElement).find('pre code');
     for (let i = 0; i < codeBlocks.length; i++) {
@@ -4606,7 +4697,7 @@ class StreamingProcessor {
         this.force_name2 = forceName2;
         this.isStopped = false;
         this.isFinished = false;
-        this.generator = this.nullStreamingGeneration;
+        this.readChunks = this.nullStreamingGeneration;
         this.abortController = new AbortController();
         this.firstMessageText = '...';
         this.timeStarted = timeStarted;
@@ -4683,7 +4774,7 @@ class StreamingProcessor {
         return messageId;
     }
 
-    async onProgressStreaming(messageId, text, isFinal) {
+    async onProgressStreaming(messageId, text, isFinal, isCurrent = () => true) {
         const isImpersonate = this.type == 'impersonate';
         const isContinue = this.type == 'continue';
 
@@ -4717,6 +4808,7 @@ class StreamingProcessor {
         } else {
             const mesChanged = chat[messageId].mes !== processedText;
             await this.#checkDomElements(messageId);
+            if (!isCurrent()) return;
             const currentTime = new Date();
             chat[messageId].mes = processedText;
             chat[messageId].gen_started = this.timeStarted;
@@ -4729,6 +4821,7 @@ class StreamingProcessor {
 
             // Update reasoning
             await this.reasoningHandler.process(messageId, mesChanged, this.promptReasoning);
+            if (!isCurrent()) return;
             processedText = chat[messageId].mes;
 
             // Token count update.
@@ -4803,7 +4896,7 @@ class StreamingProcessor {
 
         if (this.type !== 'impersonate') {
             await this.reasoningHandler.finish(messageId);
-            if (!selected_group && !this.continuesIncomplete && !hasAssistantFailure(this.result)) {
+            if (!selected_group && !this.continuesIncomplete && !this.interrupted && !hasAssistantFailure(this.result)) {
                 delete message.extra.veridis_incomplete;
             }
         }
@@ -4871,7 +4964,11 @@ class StreamingProcessor {
         await this.finalizeIntermediaryMessage(messageId, text, { unlockUI: true });
 
         const isAborted = this.abortController.signal.aborted;
-        if (!isAborted && power_user.auto_swipe && generatedTextFiltered(text)) {
+        if (this.interrupted && !isAborted && !hasAssistantFailure(this.result)) {
+            toastr.warning(t`Reply interrupted`);
+        }
+        const allowFollow = !isAborted && !this.interrupted && !hasAssistantFailure(this.result) && canFollowReply(this.abortController.signal);
+        if (allowFollow && power_user.auto_swipe && generatedTextFiltered(text)) {
             void this.draft?.discard();
             return await swipe(null, SWIPE_DIRECTION.RIGHT, { source: SWIPE_SOURCE.AUTO_SWIPE, repeated: true, forceMesId: chat.length - 1 });
         }
@@ -4881,6 +4978,7 @@ class StreamingProcessor {
         if (saved !== false && this.draft?.isCurrent()) void this.draft.discard();
 
         playMessageSound();
+        return allowFollow && saved !== false;
     }
 
     async onErrorStreaming() {
@@ -4925,6 +5023,51 @@ class StreamingProcessor {
         throw new Error('Generation function for streaming is not hooked up');
     }
 
+    // Stream the original normally. A replacement is private until a complete,
+    // usable answer arrives, so stopping or failing cannot overwrite the draft.
+    async *generator() {
+        yield* this.readChunks();
+        const signal = this.abortController.signal;
+        if (this.type !== 'normal' || !abnormalReply(signal) || signal.aborted) return;
+        this.interrupted = true;
+        if (this.toolCalls.length || this.swipes.length || this.images.length) return;
+        let body = hasAssistantFailure(this.result) ? '' : this.result;
+        // A short stream can end before the first scheduled paint.
+        if (body && power_user.vt_retry_connection && power_user.vt_retry_threshold > 0) {
+            await this.onProgressStreaming(this.messageId, body, false);
+        }
+        let attempted = false;
+        while (await retryShortReply(signal, body)) {
+            attempted = true;
+            let candidate;
+            const logprobs = [];
+            const release = watchReplacement(signal, () => this.onStopStreaming());
+            try {
+                for await (const chunk of this.readChunks(true)) {
+                    if (signal.aborted) return;
+                    if (hasAssistantFailure(chunk.text)) continue;
+                    candidate = chunk;
+                    if (chunk.logprobs) logprobs.push(...(Array.isArray(chunk.logprobs) ? chunk.logprobs : [chunk.logprobs]));
+                }
+            } catch {
+                break;
+            } finally {
+                release?.();
+            }
+            if (signal.aborted) return;
+            if (candidate?.toolCalls?.length || candidate?.swipes?.length || candidate?.state?.images?.length) break;
+            body = candidate?.text ?? '';
+            if (!candidate || !acceptReplacement(signal, body)) continue;
+            this.interrupted = false;
+            this.messageLogprobs = [];
+            this.reasoningHandler = new ReasoningHandler(this.timeStarted);
+            this.reasoningHandler.updateReasoning(this.messageId, '', { allowReset: true, persist: true });
+            yield { ...candidate, logprobs };
+            return;
+        }
+        if (attempted) keepOriginal(signal);
+    }
+
     async generate() {
         if (this.messageId == -1) {
             this.messageId = await this.onStartStreaming(this.firstMessageText);
@@ -4940,6 +5083,19 @@ class StreamingProcessor {
 
         let restoreParagraphs;
         let restoreStreamingBody;
+        const helper = extension_settings.tavern_helper?.render;
+        const currentChat = captureChatNavigation();
+        const owner = chat[this.messageId];
+        const swipe = owner?.swipe_id;
+        const ownsMessage = () => currentChat() && chat[this.messageId] === owner && owner.swipe_id === swipe;
+        const canPaint = () => ownsMessage() && !this.isStopped && !this.abortController.signal.aborted;
+        const committer = !isImpersonate && owner && helper?.enabled && helper.allow_streaming && window.TavernHelper
+            ? createStreamCommitter({
+                render: text => this.onProgressStreaming(this.messageId, this.continueMessage + text, false, canPaint),
+                notify: text => eventSource.emit(event_types.STREAM_TOKEN_RECEIVED, text),
+                current: ownsMessage,
+                signal: this.abortController.signal,
+            }) : null;
         try {
             const streamingFps = normalizeStreamingFps(power_user.streaming_fps);
             const sw = new Stopwatch(getStreamingRenderInterval({
@@ -4950,6 +5106,7 @@ class StreamingProcessor {
             let firstChunkAt = 0;
             let lastChunkAt = 0;
             for await (const { text, swipes, logprobs, toolCalls, state } of this.generator()) {
+                if (committer) await committer.drain();
                 lastChunkAt = Date.now();
                 chunkCount++;
                 if (chunkCount === 1) {
@@ -4960,6 +5117,11 @@ class StreamingProcessor {
                     return this.result;
                 }
 
+                if (this.result && hasAssistantFailure(text)) {
+                    // Keep the last real delta intact instead of saving a transport error as dialogue.
+                    this.interrupted = true;
+                    continue;
+                }
                 this.toolCalls = toolCalls;
                 this.result = text;
                 this.swipes = Array.from(swipes ?? []);
@@ -4974,7 +5136,7 @@ class StreamingProcessor {
                 this.native = state?.native ?? null;
                 this.requestContext = state?.requestContext ?? null;
                 this.promptCache = getPromptCacheUsage(state?.usage);
-                await eventSource.emit(event_types.STREAM_TOKEN_RECEIVED, text);
+                if (!committer) await eventSource.emit(event_types.STREAM_TOKEN_RECEIVED, text);
                 if (chunkCount === 1 && this.type === 'normal' && hostPlatform() === 'ios') {
                     restoreParagraphs = skipOffscreenUserParagraphs(this.messageId);
                     if (!this.isStopped && !this.abortController.signal.aborted) {
@@ -4985,13 +5147,16 @@ class StreamingProcessor {
                     configuredFps: streamingFps,
                     hidden: document.hidden,
                 });
-                await sw.tick(async () => await this.onProgressStreaming(this.messageId, this.continueMessage + text));
+                if (committer) await committer.accept(text, sw.interval);
+                else await sw.tick(async () => await this.onProgressStreaming(this.messageId, this.continueMessage + text));
             }
+            if (committer) await committer.drain(true);
             const seconds = (lastChunkAt - firstChunkAt) / 1000;
             const rate = seconds > 0 ? `${(chunkCount / seconds).toFixed(2)} chunks/s` : 'n/a';
             console.debug(`Stream stats: ${chunkCount} chunks, ${seconds.toFixed(2)} seconds, rate: ${rate}`);
         } catch (err) {
             // in the case of a self-inflicted abort, we have already cleaned up
+            if (committer) await committer.drain()?.catch(() => {});
             if (!this.isFinished) {
                 restoreStreamingBody?.();
                 restoreStreamingBody = undefined;
@@ -6761,7 +6926,7 @@ async function GenerateInternal(type, { automatic_trigger, force_name2, quiet_pr
                 streamingProcessor.firstMessageText = '';
             }
 
-            streamingProcessor.generator = await sendStreamingRequest(type, generate_data, { jsonSchema, allowToolCalls: canAdvertiseToolCalls, legacyMcpToolRound });
+            streamingProcessor.readChunks = await sendStreamingRequest(type, generate_data, { jsonSchema, allowToolCalls: canAdvertiseToolCalls, legacyMcpToolRound });
 
             hideSwipeButtons();
             let getMessage = await streamingProcessor.generate();
@@ -6828,9 +6993,9 @@ async function GenerateInternal(type, { automatic_trigger, force_name2, quiet_pr
             }
 
             if (isStreamFinished) {
-                await streamingProcessor.onFinishStreaming(streamingProcessor.messageId, getMessage);
+                const allowFollow = await streamingProcessor.onFinishStreaming(streamingProcessor.messageId, getMessage);
                 streamingProcessor = null;
-                triggerAutoContinue(messageChunk, isImpersonate);
+                if (allowFollow === true) triggerAutoContinue(messageChunk, isImpersonate);
                 return Object.defineProperties(new String(getMessage), {
                     'messageChunk': { value: messageChunk },
                     'fromStream': { value: true },
@@ -6992,20 +7157,20 @@ async function GenerateInternal(type, { automatic_trigger, force_name2, quiet_pr
             playMessageSound();
         }
 
-        const isAborted = abortController && abortController.signal.aborted;
-        if (!isAborted && power_user.auto_swipe && generatedTextFiltered(getMessage)) {
+        const allowFollow = !incomplete && (!abortController || (!abortController.signal.aborted && canFollowReply(abortController.signal)));
+        if (allowFollow && power_user.auto_swipe && generatedTextFiltered(getMessage)) {
             is_send_press = false;
             return await swipe(null, SWIPE_DIRECTION.RIGHT, { source: SWIPE_SOURCE.AUTO_SWIPE, repeated: true, forceMesId: chat.length - 1 });
         }
 
         console.debug('Chat save called by /Generate');
-        await saveChatConditional(isImpersonate
+        const saved = await saveChatConditional(isImpersonate
             ? CHAT_COMMIT_REASON.MUTATION
             : CHAT_COMMIT_REASON.GENERATION_CHECKPOINT);
         unblockGeneration(type);
         streamingProcessor = null;
 
-        if (type !== 'quiet') {
+        if (type !== 'quiet' && allowFollow && saved !== false) {
             triggerAutoContinue(messageChunk, isImpersonate);
         }
 
@@ -9155,15 +9320,20 @@ async function confirmChatIntegrityOverwrite() {
 /**
  * Runs one chat write under the shared failure policy: an integrity conflict asks the user
  * before `recover` overwrites the file; every other failure is reported and rethrown.
- * @param {{ save: () => Promise<void>, recover?: () => Promise<void>, title: string }} options
+ * @param {{ save: () => Promise<void>, recover?: () => Promise<void>, title: string, commitReason?: string }} options
  */
-export async function runChatSave({ save, recover, title }) {
+export async function runChatSave({ save, recover, title, commitReason }) {
     try {
         return await save();
     } catch (error) {
         if (error?.code !== 'integrity' || !recover) {
             console.error(error);
-            toastr.error(t`Check the server connection and reload the page to prevent data loss.`, title);
+            if (commitReason === CHAT_COMMIT_REASON.GENERATION_CHECKPOINT) {
+                if (error instanceof Error) reportedReplySaveErrors.add(error);
+                toastr.error(t`Keep the chat open and check your connection before leaving.`, t`Could not confirm the reply was saved`);
+            } else {
+                toastr.error(t`Check the server connection and reload the page to prevent data loss.`, title);
+            }
             throw error;
         }
         if (await confirmChatIntegrityOverwrite()) {
@@ -9180,7 +9350,7 @@ export function persistedChatMetadata(overrides) {
     return metadata;
 }
 
-async function confirmCurrentWrite(write, body) {
+export async function confirmCurrentWrite(write, body) {
     const attempt = { body: body || unconfirmedChat?.body };
     unconfirmedChat = attempt;
     const result = await write;
@@ -9223,6 +9393,7 @@ async function saveChatUnsafe({ chatName, withMetadata, mesId, force = false, ch
     const payload = [chatHeader, ...trimmedChat];
 
     const write = runChatSave({
+        commitReason,
         title: t`Chat could not be saved`,
         save: () => saveCharacterChatPayload({
             characterName: characters[this_chid].name,
@@ -9445,6 +9616,7 @@ export async function getChat({ allowNewChat = false, isCurrent = beginChatNavig
         const chatHeader = data.shift();
         chat_metadata = chatHeader?.chat_metadata ?? {};
         replaceChatContents(data);
+        applyInitialChatTheme();
         chat.forEach(ensureMessageMediaIsArray);
 
         if (!chat_metadata.integrity) {
@@ -9489,6 +9661,12 @@ async function getChatResult({ allowNewChat, isCurrent }) {
     await printMessages({ frontendSourceHandoffEvent: event_types.CHAT_LOADED, isCurrent });
     if (!isCurrent()) return;
 
+    // Give input and the first paint a turn between a large mount and
+    // synchronous legacy CHAT_CHANGED template passes over every row.
+    if (chatSurface.getMountedMessageIds().length >= 32) {
+        await delay(0);
+        if (!isCurrent()) return;
+    }
     await eventSource.emit(event_types.CHAT_CHANGED, (getCurrentChatId()));
     if (!isCurrent()) return;
     if (freshChat) {
@@ -9861,8 +10039,11 @@ export async function saveSettings(loopCounter = 0) {
         } finally {
             settingsSavePromise = null;
             settingsSaveQueued = false;
+            settingsSaveActivity.dispatchEvent(new Event('change'));
         }
     })();
+
+    settingsSaveActivity.dispatchEvent(new Event('change'));
 
     return settingsSavePromise;
 }
@@ -11378,6 +11559,15 @@ export async function saveMetadata() {
     }), false));
 }
 
+/** Drain group edits without rewriting a history merely opened for reading. */
+export async function saveChatBeforeHandoff() {
+    if (selected_group) {
+        await flushPendingChatSaves();
+        if (!unconfirmedChat) return;
+    }
+    if (await saveChatConditional() === false && getCurrentChatId()) throw new Error('Chat not saved');
+}
+
 export async function saveChatConditional(commitReason = CHAT_COMMIT_REASON.MUTATION) {
     // A full save includes all pending chat and metadata edits; later edits schedule new saves.
     cancelDebouncedChatSave();
@@ -11396,6 +11586,9 @@ export async function saveChatConditional(commitReason = CHAT_COMMIT_REASON.MUTA
         cloneFromActive: false,
     }));
 
+    if (commitReason === CHAT_COMMIT_REASON.GENERATION_CHECKPOINT) {
+        savePromise.then(saved => { if (saved === false) recordSaveFailure(); }, recordSaveFailure);
+    }
     const [saved] = await Promise.all([savePromise, postSavePromise, saveTokenCache()]);
     return saved;
 }
@@ -11769,8 +11962,9 @@ function openAlternateGreetings() {
 /**
  * Creates or edits a character based on the form data.
  * @param {Event} [e] Event that triggered the function call.
+ * @param {{ throwOnEditError?: boolean }} [options] Report an edit failure to a caller that needs the saved state.
  */
-export async function createOrEditCharacter(e) {
+export async function createOrEditCharacter(e, { throwOnEditError = false } = {}) {
     if (!settingsReady) {
         console.warn('Settings not ready, aborting character creation/editing.');
         return;
@@ -11967,6 +12161,7 @@ export async function createOrEditCharacter(e) {
                 await saveChatConditional();
             }
         } catch (error) {
+            if (throwOnEditError) throw error;
             console.log(error);
             toastr.error(t`Something went wrong while saving the character, or the image file provided was in an invalid format. Double check that the image is not a webp.`);
         } finally {
@@ -12520,10 +12715,10 @@ export async function swipe_right(event = null, { source, repeated, message } = 
  * Imports character files and completes their lorebook adoption and post-import steps.
  * @param {(File|StagedFile)[]} files Array of files to process
  * @param {Map<File|StagedFile, string>} [data] Extra data to pass to the import function
- * @param {{ replacement?: boolean }} [options] Internal import intent
+ * @param {{ replacement?: boolean, preserveLocalFields?: boolean }} [options] Internal import intent
  * @returns {Promise<void>}
  */
-export async function processDroppedFiles(files, data = new Map(), { replacement = false } = {}) {
+export async function processDroppedFiles(files, data = new Map(), { replacement = false, preserveLocalFields = false } = {}) {
     if (is_group_generating || is_send_press) {
         toastr.error(t`Cannot import characters while generating. Stop the request and try again.`, t`Import aborted`);
         throw new Error('Cannot import character while generating');
@@ -12540,7 +12735,7 @@ export async function processDroppedFiles(files, data = new Map(), { replacement
     try {
         for (const file of files) {
             const preservedName = data instanceof Map && data.get(file);
-            const imported = await importCharacter(file, { preserveFileName: preservedName, replacement });
+            const imported = await importCharacter(file, { preserveFileName: preservedName, replacement, preserveLocalFields });
             if (imported) {
                 avatarFileNames.push(imported.avatarFileName);
                 try {
@@ -12561,7 +12756,7 @@ export async function processDroppedFiles(files, data = new Map(), { replacement
             }
         }
 
-        if (avatarFileNames.length > 0) {
+        if (avatarFileNames.length > 0 && !replacement) {
             try {
                 selectImportedChar(avatarFileNames[avatarFileNames.length - 1]);
             } catch (error) {
@@ -12606,9 +12801,10 @@ function selectImportedChar(charId) {
  * @param {object} [options] - Options
  * @param {string} [options.preserveFileName] Whether to preserve original file name
  * @param {Boolean} [options.replacement=false] Whether this import was explicitly requested as a replacement
+ * @param {boolean} [options.preserveLocalFields=false] Keep current values where the card fields differ
  * @returns {Promise<TauriTavernCharacterImportResult|undefined>}
  */
-async function importCharacter(file, { preserveFileName = '', replacement = false } = {}) {
+async function importCharacter(file, { preserveFileName = '', replacement = false, preserveLocalFields = false } = {}) {
     const ext = (file instanceof StagedFile ? file.path : file.name).match(/\.(\w+)$/);
     if (!ext || !(['json', 'png', 'yaml', 'yml', 'charx', 'byaf'].includes(ext[1].toLowerCase()))) {
         if (replacement) {
@@ -12629,6 +12825,7 @@ async function importCharacter(file, { preserveFileName = '', replacement = fals
     formData.append('file_type', format);
     formData.append('user_name', name1);
     if (preserveFileName) formData.append('preserved_name', preserveFileName);
+    if (replacement) formData.append('replacement_mode', preserveLocalFields ? 'keep-local' : 'replace');
 
     try {
         const result = await fetch('/api/characters/import', {
@@ -14188,6 +14385,7 @@ jQuery(async function () {
     });
 
     $(document).on('click', '.mes_stop', function () {
+        markUserStop((streamingProcessor?.abortController ?? abortController)?.signal);
         stopGeneration();
     });
 
@@ -14434,15 +14632,26 @@ jQuery(async function () {
                 }
             } break;
             case 'replace_update': {
-                let onlineUrl = getCharacterSource(this_chid);
+                if (getCurrentWindow().label !== 'main') {
+                    toastr.info(t`Open the native app to update this character card.`);
+                    break;
+                }
+                const replacementAvatar = characters[this_chid].avatar;
+                const onlineUrl = getCharacterSource(this_chid);
 
                 const POPUP_RESULT_URL = POPUP_RESULT.CUSTOM1, POPUP_RESULT_FILE = POPUP_RESULT.CUSTOM2;
                 const result = await Popup.show.confirm(t`Replace Character`,
                     `<p>${t`Choose a new character card to replace this character with.`}</p>` +
-                    `<p>${t`You can also replace this character with the one from the online source.`}${onlineUrl ? `<br />This character was downloaded from: <var>${onlineUrl}</var>` : ''}</p>` +
-                    `<p>${t`All chats, assets and group memberships will be preserved, but local changes to the character data will be lost.`}<br />${t`Proceed?`}</p>`,
+                    `<p>${t`Chats, assets, and group memberships are kept either way.`}</p>` +
+                    (onlineUrl ? `<p><var>${escapeHtml(onlineUrl)}</var></p>` : ''),
                     {
                         okButton: false,
+                        customInputs: [{
+                            id: 'replace_keep_local_fields',
+                            label: t`Keep current values where fields differ`,
+                            tooltip: t`Includes character text, greetings, scripts, and regular expressions. Clear this box to use the new card’s values.`,
+                            defaultState: true,
+                        }],
                         customButtons: [{
                             text: t`Replace with URL`,
                             result: POPUP_RESULT_URL,
@@ -14455,13 +14664,17 @@ jQuery(async function () {
                         defaultResult: onlineUrl ? POPUP_RESULT_URL : POPUP_RESULT_FILE,
                     });
 
-                // Remember the chat currently selected, so we can reload it after the replacement
-                const currentChatFile = characters[this_chid].chat;
-                const replacementAvatar = characters[this_chid].avatar;
-                async function replaceAndReopenChat(importAction) {
-                    await importAction();
+                const preserveLocalFields = Popup.util.lastResult.inputResults?.get('replace_keep_local_fields') === true;
+                async function replaceAndReopenChat(file) {
+                    const stillHere = captureChatNavigation();
+                    const isUpdatingActiveCharacter = !selected_group && characters[this_chid]?.avatar === replacementAvatar;
+                    const currentChatFile = isUpdatingActiveCharacter ? characters[this_chid].chat : undefined;
+                    await flushCharacterFormEdit({ throwOnEditError: true });
+                    await characterEditQueue;
+                    if (isUpdatingActiveCharacter) await waitForChatSavesBeforeNavigation();
+                    await processDroppedFiles([file], new Map([[file, replacementAvatar]]), { replacement: true, preserveLocalFields });
                     try {
-                        await openCharacterChat(currentChatFile);
+                        if (currentChatFile && stillHere()) await openCharacterChat(currentChatFile, replacementAvatar);
                         await refreshCharacterAvatarImages(replacementAvatar);
                     } catch (error) {
                         console.warn('Character replaced, but its chat or avatar could not be refreshed:', error);
@@ -14488,11 +14701,7 @@ jQuery(async function () {
                             const files = await window.__TAURITAVERN__.api.characterCards.pickFiles({ multiple: false });
                             const file = files?.[0];
                             if (file) {
-                                await replaceAndReopenChat(() => processDroppedFiles(
-                                    [file],
-                                    new Map([[file, replacementAvatar]]),
-                                    { replacement: true },
-                                ));
+                                await replaceAndReopenChat(file);
                             }
                         } catch (error) {
                             await showReplacementError(error);
@@ -14501,18 +14710,14 @@ jQuery(async function () {
                     }
                     case POPUP_RESULT_URL: {
                         const inputUrl = await Popup.show.input(t`Replace Character from URL`,
-                            `<p>${t`Enter the URL of the character card to replace this character with.`}</p>` +
-                            (onlineUrl ? `<p>${t`This character was downloaded from: <var>${onlineUrl}</var>`}</p>` : ''),
+                            `<p>${t`Enter the URL of the character card to replace this character with.`}</p>`,
                             onlineUrl);
                         if (!inputUrl) {
                             break;
                         }
-                        onlineUrl = inputUrl;
                         try {
-                            await replaceAndReopenChat(() => importFromExternalUrl(onlineUrl, {
-                                preserveFileName: replacementAvatar,
-                                replacement: true,
-                            }));
+                            const file = await window.__TAURITAVERN__.api.characterCards.stageFromUrl(inputUrl);
+                            await replaceAndReopenChat(file);
                         } catch (error) {
                             await showReplacementError(error);
                         }

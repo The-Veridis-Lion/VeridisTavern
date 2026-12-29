@@ -11,6 +11,12 @@ pub trait WorldInfoRepository: Send + Sync {
     /// Return the document bytes without materializing its fields.
     async fn read_world_info_json(&self, name: &str) -> Result<Option<Vec<u8>>, DomainError>;
 
+    /// Read only the document with the exact filename stem used by the world catalogue.
+    async fn read_world_info_by_file_id(
+        &self,
+        file_id: &str,
+    ) -> Result<Option<Vec<u8>>, DomainError>;
+
     /// Used by Rust use cases that need to interpret or transform the document.
     async fn get_world_info(&self, name: &str) -> Result<Option<Value>, DomainError> {
         match self.read_world_info_json(name).await? {

@@ -53,6 +53,8 @@ pub trait LanPeerRepository: Send + Sync {
 pub trait LanServerControl: Send + Sync {
     async fn start(&self, port: u16) -> Result<LanServerInfo, DomainError>;
     async fn stop(&self) -> Result<(), DomainError>;
+    /// Restore a previously started listener without opting a stopped app in.
+    async fn recover_if_started(&self) -> Result<(), DomainError>;
     async fn running_info(&self) -> Option<LanServerInfo>;
 }
 

@@ -52,18 +52,36 @@ impl AxumLanServerControl {
         self.continuity = Some(continuity);
         self
     }
-}
 
-#[async_trait]
-impl LanServerControl for AxumLanServerControl {
-    async fn start(&self, port: u16) -> Result<LanServerInfo, DomainError> {
-        let mut server = self.server.lock().await;
-        if let Some(handle) = server.as_ref() {
-            return Ok(handle.info());
+    async fn ensure_listening(
+        &self,
+        server: &mut Option<LanSyncServerHandle>,
+        port: u16,
+    ) -> Result<LanServerInfo, DomainError> {
+        let identity = self.store.load_or_create_identity().await?;
+        if let Some(handle) = server.as_mut() {
+            // axum-server retries accept errors internally. Even an unfinished
+            // task can have lost its socket while iOS suspended the app.
+            if handle.is_running() {
+                let client = super::transport::pinned_client(&handle.spki_sha256, "VeridisTavern")?;
+                let address = format!("https://127.0.0.1:{}", handle.addr.port());
+                if super::transport::verified_origin(
+                    &client,
+                    address,
+                    &handle.spki_sha256,
+                    &identity.device_id,
+                )
+                .await
+                .is_ok()
+                {
+                    return Ok(handle.info());
+                }
+                handle.retire().await;
+            }
+            tracing::warn!("Restoring unavailable LAN listener on port {port}");
         }
 
         let addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
-        let identity = self.store.load_or_create_identity().await?;
         let handle = spawn_with_continuity(
             addr,
             self.sync_root.clone(),
@@ -76,6 +94,7 @@ impl LanServerControl for AxumLanServerControl {
         .await?;
         let info = handle.info();
         *server = Some(handle);
+        tracing::info!("LAN listener ready on port {}", info.port);
         if let Err(error) = self
             .discovery
             .set_local_device(LanDiscoveryAnnouncement {
@@ -91,11 +110,30 @@ impl LanServerControl for AxumLanServerControl {
         }
         Ok(info)
     }
+}
+
+#[async_trait]
+impl LanServerControl for AxumLanServerControl {
+    async fn start(&self, port: u16) -> Result<LanServerInfo, DomainError> {
+        let mut server = self.server.lock().await;
+        self.ensure_listening(&mut server, port).await
+    }
+
+    async fn recover_if_started(&self) -> Result<(), DomainError> {
+        // A deliberately stopped listener has no slot. Never turn it back on.
+        let mut server = self.server.lock().await;
+        if let Some(port) = server.as_ref().map(|s| s.addr.port()) {
+            self.ensure_listening(&mut server, port).await?;
+        }
+        Ok(())
+    }
 
     async fn stop(&self) -> Result<(), DomainError> {
-        let handle = self.server.lock().await.take();
-        if let Some(handle) = handle {
-            handle.shutdown();
+        let mut server = self.server.lock().await;
+        if let Some(mut handle) = server.take()
+            && handle.is_running()
+        {
+            handle.retire().await;
         }
         if let Err(error) = self.discovery.stop().await {
             tracing::warn!("Failed to release LAN discovery resources: {error}");
@@ -108,6 +146,7 @@ impl LanServerControl for AxumLanServerControl {
             .lock()
             .await
             .as_ref()
+            .filter(|s| s.is_running())
             .map(LanSyncServerHandle::info)
     }
 }

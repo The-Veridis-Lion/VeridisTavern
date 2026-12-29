@@ -272,6 +272,7 @@ fn registered_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
         super::lan_sync_commands::continuity_select,
         super::lan_sync_commands::continuity_enable,
         super::lan_sync_commands::continuity_sync,
+        super::lan_sync_commands::lan_backup_archive,
         super::lan_sync_commands::continuity_activity,
         super::lan_sync_commands::lan_sync_get_status,
         super::lan_sync_commands::lan_sync_start_server,
@@ -295,6 +296,7 @@ fn registered_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
         super::sync_automation_commands::sync_automation_get_status,
         // Shared sync commands
         super::sync_commands::sync_get_dataset_catalog,
+        super::sync_commands::sync_preview_mirror_download,
         // TT-Sync commands
         super::tt_sync_commands::tt_sync_pair,
         super::tt_sync_commands::tt_sync_list_servers,

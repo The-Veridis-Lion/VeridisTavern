@@ -136,12 +136,6 @@ export function installDynamicTheme() {
         window.addEventListener(DYNAMIC_THEME_CHANGED_EVENT, handleConfigChanged);
 
         eventSource.on(event_types.APP_READY, () => {
-            void Promise.resolve()
-                .then(() => syncNow('startup'))
-                .catch((error) => {
-                    console.error('Dynamic appearance initial sync failed', error);
-                });
-
             if (!preferredColorSchemeQuery) {
                 throw new Error('Dynamic appearance: matchMedia is unavailable');
             }
@@ -181,6 +175,10 @@ export function installDynamicTheme() {
                 }
 
                 updateSystemThemeAndSync(nextTheme, 'visibilitychange');
+            });
+
+            return syncNow('startup').catch(error => {
+                console.error('Dynamic appearance initial sync failed', error);
             });
         });
     });

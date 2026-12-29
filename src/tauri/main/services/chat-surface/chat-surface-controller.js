@@ -140,6 +140,41 @@ export function createChatSurfaceController({
         return contentReconciler.commit(contentReconciler.resolve(element, transaction), transaction);
     }
 
+    /**
+     * Legacy HTML template renderers can replace a complete message body
+     * behind ChatSurface's back. Reclaim only detached first-party previews.
+     * Never accept a moved source, a different root or an external claim.
+     * @param {HTMLElement} element
+     */
+    function adoptPreviewRewrite(element) {
+        const record = residencies.getByElement(element);
+        if (!record?.runtimeSources.length || participantList?.length !== 1
+            || participantList[0].id !== 'tauritavern/html-code-preview'
+            || contentPreparation?.hasProcessors || contentPreparation?.isTransient(record.message)
+            || record.runtimeSources.some((/** @type {Element} */ source) => source.isConnected)) return false;
+        const live = record.contentElement;
+        if (!live.isConnected || live.querySelector('.edit_textarea')) return false;
+        const content = /** @type {HTMLElement} */ (live.cloneNode(true));
+        // A serialized preview contains inert copies of buttons and the
+        // previous iframe. Keep the evaluated template, not that old UI.
+        for (const chrome of content.querySelectorAll('.mes-code-preview, .mes-code-preview-pending, .mes-code-preview-placeholder')) {
+            const pre = chrome.nextElementSibling;
+            if (pre instanceof HTMLPreElement) pre.hidden = false;
+            chrome.remove();
+        }
+        for (const button of content.querySelectorAll('pre code .code-copy')) button.remove();
+        const transaction = {
+            content,
+            commit() {
+                live.replaceChildren(...content.childNodes);
+                return live;
+            },
+        };
+        const checked = contentReconciler.resolve(element, transaction, true);
+        contentReconciler.commit(checked, transaction);
+        return true;
+    }
+
     /** @param {HTMLElement[]} elements */
     function reconcileExternalRemovals(elements) {
         if (faults.current) {
@@ -415,6 +450,7 @@ export function createChatSurfaceController({
         remountMessage: guardMutation('remountMessage', remountMessage),
         updateContent: guardMutation('updateContent', updateContent),
         commitContent: guardMutation('commitContent', commitContent),
+        adoptPreviewRewrite: guardMutation('adoptPreviewRewrite', adoptPreviewRewrite),
         resetEpoch: guardMutation('resetEpoch', resetEpoch),
         getMessageElement: /** @param {number} messageId */ messageId => residencies.getByMessageId(messageId)?.element ?? null,
         ownsMessageElement: /** @param {HTMLElement} element */ element => residencies.getByElement(element)?.element === element,

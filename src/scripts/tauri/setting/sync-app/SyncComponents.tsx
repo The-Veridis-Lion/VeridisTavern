@@ -172,7 +172,6 @@ export function SyncSwitch({
 type SyncDeviceCardProps = {
     card: SyncDeviceCard;
     pairingView: boolean;
-    running: boolean;
     continuity: {
         selected: boolean;
         disabled: boolean;
@@ -184,6 +183,7 @@ type SyncDeviceCardProps = {
     onRename: (target: SyncTarget) => void;
     onPull: (target: SyncTarget) => void;
     onPush: (target: SyncTarget) => void;
+    merge?: { disabled: boolean; onClick: () => void } | undefined;
     onRemove: (target: SyncTarget) => void;
 };
 
@@ -273,7 +273,6 @@ function NearbyPairing({ device, disabled, onPair, tr }: {
 export function SyncDeviceCard({
     card,
     pairingView,
-    running,
     continuity,
     tr,
     disabled = false,
@@ -281,6 +280,7 @@ export function SyncDeviceCard({
     onRename,
     onPull,
     onPush,
+    merge,
     onRemove,
 }: SyncDeviceCardProps) {
     if (card.kind === 'nearby') {
@@ -307,15 +307,6 @@ export function SyncDeviceCard({
     const secondaryLine = isLan
         ? target.lastKnownAddress || tr('N/A')
         : target.baseUrl;
-    const pushDisabled = disabled || (isLan && !running);
-    const pullTitle = tr(isLan ? 'Download (pull from this device)' : 'Download (pull from this server)');
-    const pushTitle = (() => {
-        if (isLan && !running) {
-            return tr('Start LAN Sync server first (peer needs to download from you).');
-        }
-        return tr(isLan ? 'Upload (request device to pull from you)' : 'Upload (push to this server)');
-    })();
-
     return (
         <div className={`tt-sync-device-card ${isLan ? 'is-lan' : 'is-tt'}`}>
             {continuity && (
@@ -349,25 +340,29 @@ export function SyncDeviceCard({
                 <div className="tt-sync-device-meta">
                     {!pairingView && <code>{isLan ? 'LAN' : 'TT-Sync'}</code>}
                     <span>{secondaryLine}</span>
-                    {/* The peer grant records traditional transfers only. */}
-                    {!pairingView && <span>{tr('Last sync')}: {lastSyncText}</span>}
+                    {!isLan && <span>{tr('Last sync')}: {lastSyncText}</span>}
                 </div>
             </div>
             <div className="tt-sync-device-actions">
-                {!pairingView && (
+                {isLan && merge && (
+                    <SyncButton label={tr('Merge both ways')} icon="fa-right-left"
+                        title={`${tr('Merge both ways')} ${targetDisplayName(target)}`}
+                        disabled={disabled || merge.disabled} onClick={merge.onClick} />
+                )}
+                {!isLan && (
                     <>
                         <SyncButton
                             label={tr('Download')}
                             icon="fa-download"
-                            title={pullTitle}
+                            title={tr('Download (pull from this server)')}
                             disabled={disabled}
                             onClick={() => onPull(target)}
                         />
                         <SyncButton
                             label={tr('Upload')}
                             icon="fa-upload"
-                            title={pushTitle}
-                            disabled={pushDisabled}
+                            title={tr('Upload (push to this server)')}
+                            disabled={disabled}
                             onClick={() => onPush(target)}
                         />
                     </>

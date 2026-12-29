@@ -28,6 +28,7 @@ export {};
  *   | 'continuity_enable'
  *   | 'continuity_status'
  *   | 'continuity_sync'
+ *   | 'lan_backup_archive'
  *   | 'count_openai_token_prefixes'
  *   | 'count_openai_tokens_batch'
  *   | 'count_text_tokens'

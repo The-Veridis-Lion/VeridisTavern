@@ -142,7 +142,8 @@ impl CharacterService {
         name: &str,
         dto: UpdateCharacterDto,
     ) -> Result<CharacterDto, ApplicationError> {
-        self.update_character_fields(name, dto, None, None, false).await
+        self.update_character_fields(name, dto, None, None, false)
+            .await
     }
 
     /// Save form fields and an optional avatar against the current stored card.
@@ -542,35 +543,45 @@ impl CharacterService {
                 "Character storage identity is invalid".to_string(),
             ));
         }
-        let primary_lorebook = match self
+        let local_card = match self
             .repository
             .read_character_card_json(&dto.name)
             .await
             .map_err(ApplicationError::from)
             .and_then(|raw| card_contract::parse_character_card_json(&raw))
         {
-            Ok(card) => card
-                .pointer("/data/extensions/world")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
+            Ok(card) => Some(card),
             Err(error) => {
+                if dto.preserve_local_fields {
+                    return Err(error);
+                }
                 tracing::error!(
                     target: tt_contracts::observability::USER_VISIBLE_ERROR,
-                    "Replacing character '{}' without preserving its optional lorebook binding: {}",
+                    "Replacing character '{}' without its unreadable local card state: {}",
                     dto.name,
                     error
                 );
-                String::new()
+                None
             }
         };
+        let primary_lorebook = local_card
+            .as_ref()
+            .and_then(|card| card.pointer("/data/extensions/world"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
         let character = self
             .repository
-            .replace_character(Path::new(&dto.file_path), &dto.name, &primary_lorebook)
+            .replace_character(
+                Path::new(&dto.file_path),
+                &dto.name,
+                primary_lorebook,
+                local_card.as_ref(),
+                dto.preserve_local_fields,
+            )
             .await?;
 
         Ok(self
-            .finish_character_import(character, &primary_lorebook)
+            .finish_character_import(character, primary_lorebook)
             .await)
     }
 

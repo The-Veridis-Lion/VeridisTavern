@@ -20,15 +20,16 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.4/VeridisTavern-1.0.4-Windows-x64-Setup.exe"><img width="154" src="docs/images/veridis/windows.svg" alt="Download for Windows"></a>
-  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.4/VeridisTavern-1.0.4-macOS-Universal.dmg"><img width="154" src="docs/images/veridis/macos.svg" alt="Download for macOS"></a>
-  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.4/VeridisTavern-1.0.4-Android-arm64-v8a.apk"><img width="154" src="docs/images/veridis/android.svg" alt="Download for Android"></a>
-  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.4/VeridisTavern-1.0.4-iPhone.ipa"><img width="154" src="docs/images/veridis/iphone.svg" alt="Download for iPhone"></a>
+  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-Windows-x64-Setup.exe"><img width="154" src="docs/images/veridis/windows.svg" alt="Download for Windows"></a>
+  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-macOS-Universal.dmg"><img width="154" src="docs/images/veridis/macos.svg" alt="Download for macOS"></a>
+  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-Android-arm64-v8a.apk"><img width="154" src="docs/images/veridis/android.svg" alt="Download for Android"></a>
+  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-iPhone.ipa"><img width="154" src="docs/images/veridis/iphone.svg" alt="Download for iPhone"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.0.4/VeridisTavern-1.0.4-Windows-x64-Portable.zip">Windows portable</a> ·
-  <a href="docs/Changes-1.0.4.en.md">What's new in 1.0.4</a> ·
+  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-Windows-x64-Portable.zip">Windows portable</a> ·
+  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-HarmonyOS-NEXT-arm64-v8a-unsigned.hap">HarmonyOS NEXT (unsigned test build)</a> ·
+  <a href="docs/Changes-1.1.0.en.md">What's new in 1.1.0</a> ·
   <a href="docs/Guide.en.md">User guide</a> ·
   <a href="https://docs.google.com/forms/d/e/1FAIpQLScxarD1kDH9K92EQIlzhECnR2ln9VhiJRnUWUn22M2ObOKw_w/viewform?usp=publish-editor">Report an issue</a>
 </p>
@@ -83,7 +84,7 @@ The full mobile web interface in 1.0.4 also bundles frontend modules. In one pai
 
 ### VeridisTavern installed on both devices?
 
-Enable Cross-device Continuity and pair them once. When you open the app on the same trusted local network, it can automatically discover paired devices and synchronize only the changes. If your stories diverge, their separate branches are preserved rather than overwriting each other.
+Enable Cross-device Continuity and pair them once. When you open the app on the same trusted local network, it can automatically discover paired devices and synchronize only the changes. Changes merge in both directions, with the same selectable data scope for manual and automatic sync. If your stories diverge, their separate branches are preserved rather than overwriting each other.
 
 ### No app on your phone?
 
@@ -126,6 +127,7 @@ We aim to align common SillyTavern APIs, HTTP endpoints, events, and frontend ca
 - **macOS:** open the DMG and drag the app into Applications. Supports both Apple silicon and Intel.
 - **Android:** install the ARM64 APK.
 - **iPhone:** download the IPA and sign it with AltStore or Sideloadly.
+- **HarmonyOS NEXT:** unsigned test HAP; requires a matching certificate and profile.
 
 [Installation and usage guide](docs/Guide.en.md) · [Illustrated iPhone signing guide (Chinese)](https://docs.google.com/document/d/15UIQJF3X31NdXtbjE6JEnxiZlgLIPxy6Thwk0MIc3P8/edit)
 

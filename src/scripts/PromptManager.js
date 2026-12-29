@@ -1,5 +1,6 @@
 'use strict';
 
+import { beginRuleDrag } from './veridis-presets/index.js';
 import { DOMPurify } from '../lib.js';
 
 import { event_types, eventSource, is_send_press, main_api, substituteParams } from '../script.js';
@@ -2517,13 +2518,21 @@ class PromptManager {
             list.sortable('refresh');
             return;
         }
+        let groupDrag;
         list.sortable({
             appendTo: document.body,
             delay: this.configuration.sortableDelay,
             handle: isMobile() ? '.drag-handle' : null,
             helper: 'clone',
             items: `.${this.configuration.prefix}prompt_manager_prompt_draggable`,
+            start: (_, ui) => { groupDrag = beginRuleDrag(list[0], ui); },
+            sort: event => groupDrag?.track(event),
+            stop: () => {
+                groupDrag?.finish();
+                groupDrag = null;
+            },
             update: (event, ui) => {
+                if (groupDrag) return;
                 const promptOrder = this.getPromptOrderForCharacter(this.activeCharacter);
                 const promptListElement = $(`#${this.configuration.prefix}prompt_manager_list`).sortable('toArray', { attribute: 'data-pm-identifier' });
                 let updatedPromptOrder;

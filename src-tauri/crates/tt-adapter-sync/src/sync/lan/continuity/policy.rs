@@ -34,8 +34,7 @@ impl Policy {
             && self.bindings.get(&grant.device_id.to_string()) == Some(&binding(grant))
     }
     pub(super) fn allows(&self, path: &str) -> bool {
-        (self.selection.chats && path.starts_with("chats/"))
-            || (self.selection.characters && path.starts_with("characters/"))
+        super::scope::allows(&self.selection, path)
     }
 }
 
@@ -101,11 +100,7 @@ impl Continuity {
             next.enabled = enable;
         }
         if let Some(mut choice) = selection {
-            if !choice.chats && !choice.characters {
-                return Err(DomainError::InvalidData(
-                    "Select chats or characters".into(),
-                ));
-            }
+            super::scope::validate(&mut choice)?;
             choice.device_ids.sort();
             choice.device_ids.dedup();
             let peers = self.0.store.load_paired_devices().await?;

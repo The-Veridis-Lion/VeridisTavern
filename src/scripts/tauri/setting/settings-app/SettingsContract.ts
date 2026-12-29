@@ -188,7 +188,7 @@ export type SettingsActions = {
     openFrontendLogs: () => Promise<unknown>;
     openBackendLogs: () => Promise<unknown>;
     openLlmApiLogs: () => Promise<unknown>;
-    openSync: () => Promise<unknown>;
+    openSync: (openBackupArchive?: boolean) => Promise<unknown>;
     openLanWeb?: () => Promise<unknown>;
 };
 
@@ -204,6 +204,7 @@ export type SettingsMountOptions = {
 
 export type SettingsHandle = {
     getDraft: () => SettingsDraft;
+    subscribeDraft: (listener: () => void) => () => void;
     setChatBackupStorageStats: (stats: ChatBackupStorageStats | null) => void;
     unmount: () => void;
 };

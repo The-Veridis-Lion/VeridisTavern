@@ -23,8 +23,18 @@ use super::peer_discovery::LanPeerDiscovery;
 use super::store::LanPeerStore;
 use crate::sync_transfer::now_ms;
 
+// Optional on the two authenticated requests that initiate a reverse pull.
+// The receiver derives the IP from the TCP connection, never from this header.
+pub(super) const LISTEN_PORT: &str = "x-tauritavern-listen-port";
+// Keep the strict pre-merge JSON request readable by older paired devices.
+pub(super) const MERGE: &str = "x-veridis-merge";
+pub(super) const DATASETS: &str = "x-veridis-datasets";
+pub(super) const MANUAL: &str = "x-veridis-manual";
+
 pub(super) const MANIFEST_PATH: &str = "/v2/lan/continuity/manifest";
 pub(super) const FILE_PATH: &str = "/v2/lan/continuity/file";
+pub(super) const ARCHIVE_PATH: &str = "/v2/lan/backup-archive";
+pub(super) const ARCHIVE_HEADER: &str = "x-vt-backup";
 pub(super) const SESSION_PATH: &str = "/v2/session/open";
 pub(super) const MANIFEST_LIMIT: usize = 16 * 1024 * 1024;
 // One frame tag and up to four bytes for the length of a replacement header.
@@ -40,17 +50,49 @@ pub(super) struct ManifestRequest {
     pub reciprocal: bool,
     pub chats: bool,
     pub characters: bool,
+    #[serde(skip)]
+    pub datasets: Vec<String>,
 }
 
 pub(super) struct Remote {
+    pub(super) manual: bool,
     store: LanPeerStore,
     paired: LanSyncPairedDevice,
     client: Client,
     origin: Url,
     session: SessionOpenResponse,
+    local_port: Option<u16>,
 }
 
 impl Remote {
+    pub(super) async fn archive(
+        &self,
+        item: &super::archive_files::Item,
+        bytes: Option<Vec<u8>>,
+    ) -> Result<bool, DomainError> {
+        use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+        self.check_access().await?;
+        let descriptor = serde_json::to_vec(item).map_err(|_| invalid())?;
+        let response = self
+            .client
+            .post(self.origin.join(ARCHIVE_PATH).map_err(|_| invalid())?)
+            .bearer_auth(self.session.session_token.as_str())
+            .header(ARCHIVE_HEADER, URL_SAFE_NO_PAD.encode(descriptor))
+            .header(header::CONTENT_TYPE, BINARY)
+            .body(bytes.unwrap_or_default())
+            .timeout(Duration::from_secs(90))
+            .send()
+            .await
+            .map_err(|_| unavailable())?;
+        let receipt = read_limited(response, JSON, CONTROL_LIMIT).await?;
+        self.check_access().await?;
+        match serde_json::from_slice::<Option<super::archive_files::Item>>(&receipt) {
+            Ok(Some(saved)) if saved == *item => Ok(true),
+            Ok(None) => Ok(false),
+            _ => Err(invalid()),
+        }
+    }
+
     pub async fn connect(
         store: &LanPeerStore,
         discovery: &LanPeerDiscovery,
@@ -59,26 +101,8 @@ impl Remote {
     ) -> Result<Self, DomainError> {
         let paired = readable_peer(store, peer).await?;
         let client = pinned_client(&paired.spki_sha256, product_user_agent)?;
-        let pin = &paired.spki_sha256;
-        let http = &client;
-        let (origin, _) = locate_peer(&paired, discovery, false, |address| async move {
-            validate_https_origin(&address).map_err(|_| denied())?;
-            let mut origin = Url::parse(&address).map_err(|_| denied())?;
-            origin.set_path("/v2/status");
-            let response = http
-                .get(origin.clone())
-                .timeout(Duration::from_secs(2))
-                .send()
-                .await
-                .map_err(|_| unavailable())?;
-            let body = read_limited(response, JSON, CONTROL_LIMIT).await?;
-            let status: LanStatusResponse = serde_json::from_slice(&body).map_err(|_| invalid())?;
-            validate_peer_status(&status, Some(peer))?;
-            if !status.status.ok || status.status.spki_sha256.as_ref() != Some(pin) {
-                return Err(denied());
-            }
-            origin.set_path("/");
-            Ok(origin)
+        let (origin, _) = locate_peer(&paired, discovery, false, |address| {
+            verified_origin(&client, address, &paired.spki_sha256, peer)
         })
         .await?;
         let identity = store
@@ -87,44 +111,43 @@ impl Remote {
             .map_err(|_| denied())?;
         let session = open_session(&client, &origin, &identity).await?;
         let remote = Self {
+            manual: false,
             store: store.clone(),
             paired,
             client,
             origin,
             session,
+            local_port: discovery.local_port().await,
         };
         remote.check_access().await?;
         Ok(remote)
     }
 
-    #[cfg(test)]
-    pub async fn manifest(&self, reciprocal: bool) -> Result<Manifest, DomainError> {
-        self.selected_manifest(reciprocal, true, true).await
-    }
-
     pub async fn selected_manifest(
         &self,
         reciprocal: bool,
-        chats: bool,
-        characters: bool,
+        selection: &tt_contracts::continuity::ContinuitySelection,
     ) -> Result<Manifest, DomainError> {
         let body = self
             .read(
                 MANIFEST_PATH,
                 &ManifestRequest {
                     reciprocal,
-                    chats,
-                    characters,
+                    chats: selection.chats,
+                    characters: selection.characters,
+                    datasets: vec![],
                 },
                 JSON,
                 MANIFEST_LIMIT,
+                Some(selection),
             )
             .await?;
         serde_json::from_slice(&body).map_err(|_| invalid())
     }
 
     pub async fn file(&self, request: FileRequest) -> Result<Vec<u8>, DomainError> {
-        self.read(FILE_PATH, &request, BINARY, FILE_LIMIT).await
+        self.read(FILE_PATH, &request, BINARY, FILE_LIMIT, None)
+            .await
     }
 
     async fn check_access(&self) -> Result<(), DomainError> {
@@ -146,11 +169,26 @@ impl Remote {
         request: &impl Serialize,
         content_type: &str,
         limit: usize,
+        scope: Option<&tt_contracts::continuity::ContinuitySelection>,
     ) -> Result<Vec<u8>, DomainError> {
         self.check_access().await?;
-        let response = self
+        let mut post = self
             .client
-            .post(self.origin.join(path).map_err(|_| invalid())?)
+            .post(self.origin.join(path).map_err(|_| invalid())?);
+        if path == MANIFEST_PATH
+            && let Some(port) = self.local_port
+        {
+            post = post.header(LISTEN_PORT, port);
+        }
+        if self.manual {
+            post = post.header(MANUAL, "1");
+        }
+        if let Some(scope) = scope {
+            post = post
+                .header(MERGE, if scope.worlds { "v2-worlds" } else { "v2" })
+                .header(DATASETS, scope.dataset_ids.join(","));
+        }
+        let response = post
             .bearer_auth(self.session.session_token.as_str())
             .json(request)
             .send()
@@ -160,6 +198,31 @@ impl Remote {
         self.check_access().await?;
         Ok(body)
     }
+}
+
+pub(super) async fn verified_origin(
+    http: &Client,
+    address: String,
+    pin: &str,
+    peer: &DeviceId,
+) -> Result<Url, DomainError> {
+    validate_https_origin(&address).map_err(|_| denied())?;
+    let mut origin = Url::parse(&address).map_err(|_| denied())?;
+    origin.set_path("/v2/status");
+    let response = http
+        .get(origin.clone())
+        .timeout(Duration::from_secs(2))
+        .send()
+        .await
+        .map_err(|_| unavailable())?;
+    let body = read_limited(response, JSON, CONTROL_LIMIT).await?;
+    let status: LanStatusResponse = serde_json::from_slice(&body).map_err(|_| invalid())?;
+    validate_peer_status(&status, Some(peer))?;
+    if !status.status.ok || status.status.spki_sha256.as_deref() != Some(pin) {
+        return Err(denied());
+    }
+    origin.set_path("/");
+    Ok(origin)
 }
 
 async fn readable_peer(

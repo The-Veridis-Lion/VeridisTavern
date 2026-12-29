@@ -36,6 +36,8 @@ export type SyncScopeOptions = {
     catalog: SyncScopeDatasetCatalog;
     selection?: SyncDatasetSelection | null | undefined;
     tr: (key: string) => string;
+    continuity?: boolean;
+    openBackups?: (() => void) | undefined;
 };
 
 export type SyncScopeHandle = {
@@ -93,6 +95,13 @@ const DATASET_META: Record<string, DatasetMeta> = {
     'agent.model_responses': { label: 'Agent model responses', tone: 'sensitive' },
     'agent.checkpoints': { label: 'Agent checkpoints', tone: 'large' },
 };
+
+export function syncDatasetLabel(id: string, continuity = false): string {
+    if (continuity && id === 'chat.character.history') return 'One-on-one chats';
+    if (continuity && id === 'world.info') return 'World books';
+    if (continuity && id === 'extensions.store') return 'Data saved by extensions';
+    return DATASET_META[id]?.label ?? id;
+}
 
 const DATASET_GROUPS: DatasetGroup[] = [
     {
@@ -262,6 +271,8 @@ type SyncScopeViewProps = {
     groups: DatasetGroup[];
     selectedIds: string[];
     tr: (key: string) => string;
+    continuity: boolean;
+    openBackups?: (() => void) | undefined;
     onPreset: (name: SyncScopePreset) => void;
     onToggleDataset: (id: string) => void;
     onToggleGroup: (group: DatasetGroup) => void;
@@ -272,6 +283,8 @@ function SyncScopeView({
     groups,
     selectedIds,
     tr,
+    continuity,
+    openBackups,
     onPreset,
     onToggleDataset,
     onToggleGroup,
@@ -282,7 +295,7 @@ function SyncScopeView({
     return (
         <div className="tt-sync-scope-dialog">
             <div className="tt-sync-scope-presets">
-                {PRESETS.map(preset => (
+                {PRESETS.filter(preset => !continuity || preset.name !== 'agent').map(preset => (
                     <button
                         key={preset.name}
                         type="button"
@@ -290,7 +303,7 @@ function SyncScopeView({
                         onClick={() => onPreset(preset.name)}
                     >
                         <i className={`fa-solid ${preset.icon}`} aria-hidden="true"></i>
-                        <span>{tr(preset.label)}</span>
+                        <span>{tr(continuity && preset.name === 'full' ? 'All regular content' : preset.label)}</span>
                     </button>
                 ))}
             </div>
@@ -300,6 +313,14 @@ function SyncScopeView({
                 <span>{tr('datasets selected')}</span>
                 {hasSensitiveSelection && <code>{tr('Sensitive')}</code>}
             </div>
+            {openBackups && (
+                <div className="tt-sync-preference-row">
+                    <span>{tr('Phone backups can be copied separately.')}</span>
+                    <button type="button" className="menu_button margin0" onClick={openBackups}>
+                        {tr('Archive phone backups')}
+                    </button>
+                </div>
+            )}
 
             <div className="tt-sync-scope-groups">
                 {groups.map((group) => {
@@ -331,8 +352,11 @@ function SyncScopeView({
                                             onChange={() => onToggleDataset(id)}
                                         />
                                         <span>
-                                            <b>{tr(meta?.label ?? id)}</b>
-                                            <small>{id}</small>
+                                            <b>{tr(syncDatasetLabel(id, continuity))}</b>
+                                            {!continuity && <small>{id}</small>}
+                                            {continuity && id === 'chat.group.history' && selectedSet.has(id)
+                                                && <small>{tr('Select character cards too if the other device is missing group members.')}</small>}
+                                            {continuity && id === 'extensions.store' && <small>{tr('Extension data may include private information.')}</small>}
                                         </span>
                                         {meta?.tone && (
                                             <code>{tr(meta.tone === 'sensitive' ? 'Sensitive' : 'Large')}</code>
@@ -361,7 +385,7 @@ export function mountTauriTavernSyncScopeApp(
     if (!options.catalog) {
         throw new Error('TauriTavern Sync scope catalog is required');
     }
-    const { catalog, selection, tr } = options;
+    const { catalog, selection, tr, continuity = false, openBackups } = options;
 
     const groups = createGroups(catalog);
     let selectedIds = normalizeInitialSelection(selection, catalog);
@@ -380,6 +404,8 @@ export function mountTauriTavernSyncScopeApp(
                     groups={groups}
                     selectedIds={selectedIds}
                     tr={tr}
+                    continuity={continuity}
+                    openBackups={openBackups}
                     onPreset={applyPreset}
                     onToggleDataset={toggleDataset}
                     onToggleGroup={toggleGroup}
@@ -394,7 +420,7 @@ export function mountTauriTavernSyncScopeApp(
             default: catalog.defaultDatasetIds,
             chat: CHAT_ONLY_DATASETS,
             agent: AGENT_CORE_DATASETS,
-            full: catalog.supportedDatasetIds,
+            full: continuity ? catalog.supportedDatasetIds.filter(id => id !== 'extensions.store' || selectedIds.includes(id)) : catalog.supportedDatasetIds,
         };
         const next = uniqueSupported(presets[name], supported);
         if (next.length > 0) {

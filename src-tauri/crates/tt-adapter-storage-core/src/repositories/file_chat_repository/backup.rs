@@ -751,6 +751,24 @@ fn ready_inventory_mut(
 
 #[async_trait]
 impl ChatBackupRuntime for FileChatRepository {
+    async fn remove_archived_backup(
+        &self,
+        name: String,
+        remove: Box<dyn FnOnce() -> Result<(), DomainError> + Send>,
+    ) -> Result<(), DomainError> {
+        let mut state = self.backup_history.lock().await;
+        tokio::task::spawn_blocking(remove)
+            .await
+            .map_err(|e| DomainError::InternalError(e.to_string()))??;
+        if let BackupInventoryState::Ready(inventory) = &mut state.inventory
+            && let Some(entry) = inventory.remove(&name)
+        {
+            self.remove_backup_summary(&entry.logical_file_name).await;
+            self.schedule_backup_summary_index_flush();
+        }
+        Ok(())
+    }
+
     async fn apply_chat_backup_settings(
         &self,
         settings: ChatBackupSettings,

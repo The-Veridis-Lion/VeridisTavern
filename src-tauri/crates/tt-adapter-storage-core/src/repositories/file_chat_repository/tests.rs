@@ -169,6 +169,28 @@ async fn chat_commit_protocol_rejects_invalid_frames_and_abort_is_idempotent() {
 }
 
 #[tokio::test]
+async fn checked_payload_rejects_a_late_writer_even_with_the_same_chat_identity() {
+    let temp = tempfile::tempdir().unwrap();
+    let repository = setup_repository(temp.path()).await;
+    let target = character_target("alice", "upload");
+    let checked = || ChatCommitOperation::CheckedPayload {
+        integrity: "branch".into(),
+        exists: true,
+    };
+    let original = b"{\"chat_metadata\":{\"integrity\":\"branch\"}}\n{\"mes\":\"1\"}";
+    let changed = b"{\"chat_metadata\":{\"integrity\":\"branch\"}}\n{\"mes\":\"newer\"}";
+    commit_payload_bytes(&repository, target.clone(), original, false).await.unwrap();
+    let session = repository.begin(target.clone(), checked()).await.unwrap();
+    let size = repository.append(&session.session_id, 0, original).await.unwrap();
+    commit_bytes(&repository, target.clone(), changed, checked()).await.unwrap();
+    assert!(matches!(
+        repository.finish(&session.session_id, size).await,
+        Err(DomainError::Conflict(_))
+    ));
+    assert_eq!(repository.get_chat_payload_bytes("alice", "upload").await.unwrap(), changed);
+}
+
+#[tokio::test]
 async fn chat_commit_publishes_exact_bytes_only_after_all_frames_finish() {
     let temp = tempfile::tempdir().expect("create temp dir");
     let repository = setup_repository(temp.path()).await;

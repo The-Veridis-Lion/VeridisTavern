@@ -4,8 +4,9 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
 use tt_contracts::sync::{
-    SyncEndpointRef, SyncExecutionFailure, SyncExecutionKind, SyncExecutionReport, SyncIntent,
-    SyncJob, SyncJobEvent, SyncJobOutcome, SyncJobReport, SyncJobRequest,
+    MirrorDownloadPreview, SyncEndpointRef, SyncExecutionFailure, SyncExecutionKind,
+    SyncExecutionReport, SyncIntent, SyncJob, SyncJobEvent, SyncJobOutcome, SyncJobReport,
+    SyncJobRequest, SyncOperationOptions,
 };
 use tt_domain::errors::DomainError;
 use tt_ports::sync::DataChangeReconciler;
@@ -87,6 +88,17 @@ impl SyncJobCoordinator {
                 report
             }
         }
+    }
+
+    pub async fn preview_mirror_download(
+        &self,
+        endpoint: SyncEndpointRef,
+        options: SyncOperationOptions,
+    ) -> Result<MirrorDownloadPreview, DomainError> {
+        let options = super::sync_policy::validate_sync_operation_options(options)?;
+        self.executor
+            .preview_mirror_download(endpoint, options)
+            .await
     }
 }
 

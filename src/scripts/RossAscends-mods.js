@@ -2,6 +2,8 @@ import { isMobileHost } from './util/host-identity.js';
 import { DOMPurify, Bowser } from '../lib.js';
 import { ChatInputFocusIntent, focusChatInput } from './chat-input-focus.js';
 import { installChatInputFullscreenEditor } from './chat-input-fullscreen-editor.js';
+import { composerDraftScope, installComposerDrafts } from './chat-input-drafts.js';
+import { event_types } from './events.js';
 
 import {
     characters,
@@ -22,6 +24,8 @@ import {
     setCharacterPopupOpen,
     setChatHistoryOpen,
     eventSource,
+    getCurrentChatId,
+    this_chid,
     menu_type,
     substituteParams,
     sendTextareaMessage,
@@ -283,6 +287,7 @@ export async function RA_CountCharTokens() {
  */
 export async function autoloadLastChat() {
     if (!power_user.auto_load_chat) {
+        composerDrafts?.migrateLegacy();
         return;
     }
 
@@ -316,6 +321,7 @@ export async function autoloadLastChat() {
             }
         }
     }
+    composerDrafts?.migrateLegacy();
 }
 
 export async function favsToHotswap() {
@@ -469,26 +475,15 @@ function OpenNavPanels() {
     }
 }
 
-const getUserInputKey = () => getCurrentUserHandle() + '_userInput';
+let composerDrafts;
 
-function restoreUserInput() {
-    if (!power_user.restore_user_input) {
-        console.debug('restoreUserInput disabled');
-        return;
-    }
-
-    const userInput = localStorage.getItem(getUserInputKey());
-    if (userInput) {
-        $('#send_textarea').val(userInput)[0].dispatchEvent(new Event('input', { bubbles: true }));
-    }
+export function isComposerChatCurrent() {
+    return composerDrafts?.isCurrent() ?? true;
 }
 
-function saveUserInput() {
-    const userInput = String($('#send_textarea').val());
-    localStorage.setItem(getUserInputKey(), userInput);
-    console.debug('User Input -- ', userInput);
+export function moveHomeComposerDraft(text) {
+    return composerDrafts?.moveHomeDraft(composerDraftScope(getCurrentUserHandle()), text) ?? false;
 }
-const saveUserInputDebounced = debounce(saveUserInput);
 
 // Make the DIV element draggable:
 
@@ -895,8 +890,6 @@ export function initRossMods() {
     }
 
     sendTextArea.addEventListener('input', () => {
-        saveUserInputDebounced();
-
         if (cssAutofit) {
             // Unset modifications made with a manual resize
             sendTextArea.style.height = 'auto';
@@ -912,14 +905,45 @@ export function initRossMods() {
         else autoFitSendTextArea();
     });
 
-    installChatInputFullscreenEditor({
+    const editor = installChatInputFullscreenEditor({
         sendTextArea,
         sendMessage: sendTextareaMessage,
         canSubmitGuidance: canSubmitAgentGuidance,
-        isMobileHost,
+        isMobileHost: () => isMobileHost() || isMobile(),
+        // LAN Web Host uses mobile defaults even when opened in a desktop browser.
+        useMobileThreshold: isMobile() || (window.__VT_LAN_BROWSER__
+            ? window.matchMedia('(pointer: coarse)').matches
+            : isMobileHost()),
+        getPreviousMessage: () => chatBlock.querySelector('.last_mes .mes_text'),
+        getEditorTop: () => composerDrafts.getEditorTop(),
+        isCurrent: isComposerChatCurrent,
+        onDraftChange: () => composerDrafts.changed(),
+        onDraftCommit: draft => composerDrafts.flush(draft),
     });
 
-    restoreUserInput();
+    composerDrafts = installComposerDrafts({
+        textarea: sendTextArea,
+        editor,
+        getScope: () => {
+            const chatId = getCurrentChatId();
+            const owner = chatId && { groupId: selected_group, avatar: characters[this_chid]?.avatar, chatId };
+            return composerDraftScope(getCurrentUserHandle(), owner || undefined);
+        },
+        shouldRestore: () => power_user.restore_user_input,
+        getLegacyKey: () => getCurrentUserHandle() + '_userInput',
+    });
+    eventSource.makeFirst(event_types.CHAT_CHANGED, () => {
+        composerDrafts.onChatChanged();
+        if (!getCurrentChatId()) composerDrafts.migrateLegacy();
+    });
+    eventSource.on(event_types.CHAT_RENAMED, ({ avatarId, groupId, oldFileName, newFileName }) => {
+        const scopeFor = fileName => composerDraftScope(getCurrentUserHandle(), {
+            avatar: avatarId,
+            groupId,
+            chatId: fileName.replace(/\.jsonl$/, ''),
+        });
+        composerDrafts.rename(scopeFor(oldFileName), scopeFor(newFileName));
+    });
 
     // Swipe gestures (see: https://www.npmjs.com/package/swiped-events)
     document.addEventListener('swiped-left', function (e) {

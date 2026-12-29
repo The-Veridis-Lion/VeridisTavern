@@ -1,0 +1,86 @@
+#extensionsMenu.vt-extension-menu {
+    reading-flow: flex-visual;
+}
+
+#extensionsMenu.vt-extension-menu .vt-extension-menu-hidden,
+#extensionsMenu.vt-extension-menu > .vt-extension-menu-control[hidden],
+#extensionsMenu.vt-extension-menu .vt-extension-menu-clean[hidden] {
+    display: none !important;
+}
+
+#extensionsMenu.vt-extension-menu .vt-extension-menu-assigned {
+    order: var(--vt-extension-menu-order);
+}
+
+#extensionsMenu.vt-extension-menu > .vt-extension-menu-toolbar,
+#extensionsMenu.vt-extension-menu > .vt-extension-menu-editor {
+    opacity: 1;
+    cursor: default;
+    align-items: stretch;
+}
+
+#extensionsMenu.vt-extension-menu > .vt-extension-menu-toolbar {
+    order: -4;
+    padding: 0;
+}
+
+#extensionsMenu.vt-extension-menu > .vt-extension-menu-editor {
+    order: -3;
+    flex-direction: column;
+    gap: 0.45rem;
+    width: min(25rem, calc(100vw - var(--vt-extension-menu-left, 0px) - 1rem));
+    flex: none;
+    box-sizing: border-box;
+    padding: 0.45rem;
+}
+
+#extensionsMenu .vt-extension-menu-editor-bar,
+#extensionsMenu .vt-extension-menu-editor-row,
+#extensionsMenu .vt-extension-menu-steady {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.vt-extension-menu-editor-bar > input {
+    flex: 1;
+    min-width: 0;
+}
+
+.vt-extension-menu-editor-row {
+    justify-content: space-between;
+}
+
+.vt-extension-menu-editor-row > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.vt-extension-menu-editor-row > select {
+    flex: 0 0 45%;
+    width: 45%;
+    min-width: 0;
+}
+
+.vt-extension-menu-clean {
+    align-self: flex-start;
+}
+
+#extensionsMenu .vt-extension-menu-organize,
+#extensionsMenu > .vt-extension-menu-group {
+    display: flex;
+    align-items: baseline;
+    column-gap: 10px;
+    padding: 5px;
+    color: var(--SmartThemeBodyColor);
+    text-align: start;
+    cursor: pointer;
+}
+
+#extensionsMenu .vt-extension-menu-organize {
+    width: 100%;
+}
+
+#extensionsMenu > .vt-extension-menu-group {
+    border-top: 1px solid var(--SmartThemeBorderColor);
+}

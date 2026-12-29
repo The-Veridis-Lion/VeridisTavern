@@ -1,3 +1,4 @@
+mod archive_files;
 pub mod client;
 pub mod continuity;
 pub mod control;

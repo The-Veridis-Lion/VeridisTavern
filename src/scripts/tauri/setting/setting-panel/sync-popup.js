@@ -1,5 +1,5 @@
 import { callGenericPopup, POPUP_RESULT, POPUP_TYPE } from '../../../popup.js';
-import { getCurrentLocale, translate } from '../../../i18n.js';
+import { getCurrentLocale, t, translate } from '../../../i18n.js';
 import { invoke, listen } from '../../../../tauri-bridge.js';
 import { getHostAbi } from '../../../tauritavern/layout-kit.js';
 import { isCommandCancelled } from '../../../util/command-error-utils.js';
@@ -10,7 +10,8 @@ import {
     TT_SYNC_SERVERS_CHANGED_EVENT,
 } from './constants.js';
 import { runTaskOrPopup, showErrorPopup } from './popup-utils.js';
-import { callTauriTavernPanelPopup } from '../panel-popup.js';
+import { formatBytes } from './formatters.js';
+import { callTauriTavernPanelPopup, createTauriTavernPanelPopup } from '../panel-popup.js';
 import { showSyncReportResult } from './sync-listeners.js';
 import { addRemoteServer, connectLanAddress, renameLocalDevice } from './sync-device-dialogs.js';
 import * as continuity from './continuity.js';
@@ -137,6 +138,7 @@ function normalizeDatasetCatalog(catalog) {
         policyVersion: Number(catalog?.policy_version),
         supportedDatasetIds,
         defaultDatasetIds,
+        nativeDatasetIds: Array.isArray(catalog?.native_dataset_ids) ? catalog.native_dataset_ids.map(String) : undefined,
     };
 }
 
@@ -404,30 +406,85 @@ async function changeSyncMode(client, status) {
     return true;
 }
 
-async function editSyncScope(catalog, selection) {
+async function confirmMirrorDownload(target, options) {
+    const endpoint = target.type === 'lan'
+        ? { type: 'lan_peer', device_id: target.id }
+        : { type: 'remote_server', server_device_id: target.id };
+    const preview = await invoke('sync_preview_mirror_download', { endpoint, options });
+    const content = buildMirrorWarningContent(
+        'Mirror download preview',
+        'The plan is recalculated when the download starts. Changes on either device can affect the result.',
+    );
+    const source = document.createElement('b');
+    source.textContent = target.alias || target.name;
+    const transfer = document.createElement('div');
+    transfer.textContent = t`Download ${preview.transferFiles} files (${formatBytes(preview.transferBytes)}).`;
+    const removal = document.createElement('div');
+    removal.textContent = t`Remove ${preview.deleteFiles} local files (${formatBytes(preview.deleteBytes)}).`;
+    content.append(source, transfer, removal);
+
+    if (preview.localOnlyChats.length) {
+        const title = document.createElement('b');
+        title.textContent = translate('Chats only on this device marked for removal');
+        const list = document.createElement('ul');
+        list.style.overflowWrap = 'anywhere';
+        const displayedChats = preview.localOnlyChats.slice(0, 20);
+        for (const name of displayedChats) {
+            const item = document.createElement('li');
+            item.textContent = name;
+            list.appendChild(item);
+        }
+        const remaining = preview.localOnlyChats.length - displayedChats.length;
+        if (remaining > 0) {
+            const item = document.createElement('li');
+            item.textContent = t`And ${remaining} more chats.`;
+            list.appendChild(item);
+        }
+        content.append(title, list);
+    }
+
+    const result = await callGenericPopup(content, POPUP_TYPE.CONFIRM, '', {
+        okButton: translate(preview.deleteFiles ? 'Download and remove local files' : 'Download'),
+        cancelButton: translate('Cancel'),
+        allowVerticalScrolling: true,
+        defaultResult: POPUP_RESULT.NEGATIVE,
+    });
+    return result === POPUP_RESULT.AFFIRMATIVE;
+}
+
+async function editSyncScope(catalog, selection, { continuity = false, openBackups } = {}) {
     const content = document.createElement('div');
     const bundle = await importSyncBundle();
+    let jumpToBackups = false;
+    const popup = createTauriTavernPanelPopup(content, POPUP_TYPE.CONFIRM, '', {
+        label: translate('Choose sync content'),
+        okButton: translate('Save'),
+        cancelButton: translate('Cancel'),
+        allowVerticalScrolling: true,
+        wide: true,
+        large: true,
+        defaultResult: POPUP_RESULT.NEGATIVE,
+    });
     const appHandle = bundle.mountTauriTavernSyncScopeApp(content, {
         catalog,
         selection,
+        continuity,
+        openBackups: openBackups && (() => {
+            jumpToBackups = true;
+            void popup.complete(POPUP_RESULT.NEGATIVE);
+        }),
         tr: translate,
     });
 
     try {
-        const result = await callGenericPopup(content, POPUP_TYPE.CONFIRM, '', {
-            okButton: translate('Save'),
-            cancelButton: translate('Cancel'),
-            allowVerticalScrolling: true,
-            wide: true,
-            large: true,
-            defaultResult: POPUP_RESULT.NEGATIVE,
-        });
-
+        const result = await popup.show();
+        if (jumpToBackups) openBackups();
         if (result !== POPUP_RESULT.AFFIRMATIVE) {
             return null;
         }
 
-        return setSyncDatasetSelection(appHandle.getSelection(), catalog);
+        const next = appHandle.getSelection();
+        return continuity ? next : setSyncDatasetSelection(next, catalog);
     } finally {
         appHandle.unmount();
     }
@@ -440,7 +497,9 @@ function createSyncActions(client) {
         addRemoteServer: () => addRemoteServer(client),
         reportError: (error) => isCommandCancelled(error) ? undefined : showErrorPopup(error),
         changeSyncMode: (status) => changeSyncMode(client, status),
+        confirmMirrorDownload,
         editSyncScope: ({ catalog, selection }) => editSyncScope(catalog, selection),
+        editContinuityScope: ({ catalog, selection, openBackups }) => editSyncScope(catalog, selection, { continuity: true, openBackups }),
         showOverwritePolicyHelp: () => runTaskOrPopup(showOverwritePolicyHelp),
         renameTarget: async ({ type, id, fallbackName }) => {
             const existing = getSyncTargetAlias(type, id);
@@ -477,7 +536,7 @@ function createSyncActions(client) {
     };
 }
 
-export async function openSyncPopup() {
+export async function openSyncPopup({ openBackupArchive = false } = {}) {
     ensureSyncStyle();
 
     const bundle = await importSyncBundle();
@@ -488,6 +547,7 @@ export async function openSyncPopup() {
         continuity,
         actions: createSyncActions(client),
         tr: translate,
+        openBackupArchive,
     });
 
     const refresh = () => {

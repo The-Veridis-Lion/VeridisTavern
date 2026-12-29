@@ -212,8 +212,13 @@ impl LanSyncService {
         self.discovery.discover_devices().await
     }
 
-    pub async fn refresh_discovery_if_started(&self) -> Result<(), DomainError> {
-        self.discovery.refresh_if_started().await
+    pub async fn resume_if_started(&self) -> Result<(), DomainError> {
+        self.server.recover_if_started().await?;
+        if let Err(error) = self.discovery.refresh_if_started().await {
+            // Known paired addresses still work without Bonjour.
+            tracing::warn!("LAN discovery unavailable after resume: {error}");
+        }
+        Ok(())
     }
 
     pub async fn set_device_name(&self, name: &str) -> Result<(), DomainError> {
@@ -433,6 +438,7 @@ impl LanSyncService {
         device_id: &str,
         options: SyncOperationOptions,
     ) -> Result<SyncJobReport, DomainError> {
+        self.server.recover_if_started().await?;
         self.ensure_server_running().await?;
         let device_id = parse_device_id(device_id)?;
         let options = validate_sync_operation_options(options)?;

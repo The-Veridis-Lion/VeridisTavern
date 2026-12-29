@@ -19,8 +19,9 @@ use crate::sync::workspace::TauriTavernSyncWorkspace;
 use crate::sync_transfer;
 use crate::tt_sync::runtime::TtSyncRuntime;
 use tt_contracts::sync::{
-    LocalAppliedChangeSummary, ResolvedSyncPolicy, SyncEndpointRef, SyncExecutionFailure,
-    SyncExecutionKind, SyncExecutionReport, SyncJob, SyncJobSummary, SyncOperationOptions,
+    LocalAppliedChangeSummary, MirrorDownloadPreview, ResolvedSyncPolicy, SyncEndpointRef,
+    SyncExecutionFailure, SyncExecutionKind, SyncExecutionReport, SyncJob, SyncJobSummary,
+    SyncOperationOptions,
 };
 use tt_domain::errors::DomainError;
 use tt_ports::sync::{SyncJobEventPublisher, SyncJobExecutor};
@@ -258,6 +259,46 @@ impl InfrastructureSyncJobExecutor {
 
 #[async_trait]
 impl SyncJobExecutor for InfrastructureSyncJobExecutor {
+    async fn preview_mirror_download(
+        &self,
+        endpoint: SyncEndpointRef,
+        options: SyncOperationOptions,
+    ) -> Result<MirrorDownloadPreview, DomainError> {
+        match endpoint {
+            SyncEndpointRef::LanPeer { device_id } => {
+                let peer = self.lan_peer_store.get_paired_device(&device_id).await?;
+                let identity = self.lan_peer_store.load_or_create_identity().await?;
+                let (client, _, _) =
+                    connect_peer(&peer, &self.lan_discovery, &self.product_user_agent).await?;
+                super::mirror_preview::download(
+                    client.into_sync_client(),
+                    &self.lan_sync_root,
+                    &identity.device_id,
+                    &identity.ed25519_seed,
+                    options,
+                )
+                .await
+            }
+            SyncEndpointRef::RemoteServer { server_device_id } => {
+                let server = self.tt_runtime.get_paired_server(&server_device_id).await?;
+                let identity = self.tt_runtime.store.load_or_create_identity().await?;
+                let client = new_sync_client(
+                    server.base_url,
+                    server.spki_sha256,
+                    &self.product_user_agent,
+                )?;
+                super::mirror_preview::download(
+                    client,
+                    &self.tt_runtime.sync_root,
+                    &identity.device_id,
+                    &identity.ed25519_seed,
+                    options,
+                )
+                .await
+            }
+        }
+    }
+
     async fn execute(&self, job: SyncJob) -> Result<SyncExecutionReport, SyncExecutionFailure> {
         match (&job.endpoint, job.execution, &job.policy) {
             (

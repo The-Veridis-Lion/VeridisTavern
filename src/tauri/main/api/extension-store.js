@@ -5,6 +5,7 @@ import { streamResponse } from '../http-utils.js';
 import { textFragmentsToByteChunks } from '../kernel/utf8.js';
 import { commitBytes } from '../services/files/byte-commit.js';
 import { createByteStreamService } from '../services/files/byte-stream-service.js';
+import { beginContinuityWrite } from '../../../scripts/tauri/setting/setting-panel/continuity-writes.js';
 
 /** @param {unknown} value @param {string} label */
 function requireNonEmptyString(value, label) {
@@ -65,6 +66,7 @@ function createExtensionStoreApi({ safeInvoke, invokeTransport }) {
     }
 
     function commit(entry, operation, frames) {
+        const finish = beginContinuityWrite('extensions.store');
         return commitBytes({
             begin: () => invokeTransport('begin_extension_store_commit', { ...entry, operation }),
             frames,
@@ -76,7 +78,7 @@ function createExtensionStoreApi({ safeInvoke, invokeTransport }) {
                 expectedSize,
             }),
             abort: sessionId => invokeTransport('abort_extension_store_commit', { sessionId }),
-        });
+        }).finally(finish);
     }
 
     async function tryGetJson(options) {
@@ -155,10 +157,15 @@ function createExtensionStoreApi({ safeInvoke, invokeTransport }) {
     }
 
     async function renameKey(options) {
-        return safeInvoke('rename_extension_store_key', {
-            ...entryOptions(options),
-            newKey: requireNonEmptyString(options?.newKey, 'newKey'),
-        });
+        const finish = beginContinuityWrite('extensions.store');
+        try {
+            return await safeInvoke('rename_extension_store_key', {
+                ...entryOptions(options),
+                newKey: requireNonEmptyString(options?.newKey, 'newKey'),
+            });
+        } finally {
+            finish?.();
+        }
     }
 
     async function deleteJson(options) {

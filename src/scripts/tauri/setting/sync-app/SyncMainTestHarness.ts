@@ -99,7 +99,7 @@ export function createFakes() {
     let pushReport: SyncJobReport = { result: { status: 'remote_request_accepted' } };
     let continuityStatus: ContinuityStatus = {
         enabled: false, state: 'off', lastSyncMs: null,
-        deviceIds: [], chats: true, characters: true,
+        deviceIds: [], chats: true, characters: true, worlds: false, datasetIds: [],
     };
     const statusListeners = new Set<() => void>();
     const continuity: ContinuityClient = {
@@ -190,6 +190,10 @@ export function createFakes() {
         renameLocalDevice: () => Promise.resolve(false),
         addRemoteServer: () => Promise.resolve(false),
         changeSyncMode: () => Promise.resolve(false),
+        confirmMirrorDownload: () => {
+            events.push('confirmMirrorDownload');
+            return Promise.resolve(false);
+        },
         editSyncScope: () => Promise.resolve(null),
         showOverwritePolicyHelp: () => Promise.resolve(),
         renameTarget: () => Promise.resolve(false),

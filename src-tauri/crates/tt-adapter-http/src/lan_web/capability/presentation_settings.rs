@@ -147,6 +147,17 @@ pub fn browser_quick_reply(data: &Value) -> bool {
 }
 
 impl PresentationSettingsWrite {
+    pub(super) fn valid_reasoning(&self) -> bool {
+        let valid = |v: &Value| {
+            v.as_object().is_some_and(|fields| fields.len() == 4)
+                && v.get("name").is_some_and(asset_name)
+                && ["prefix", "suffix", "separator"].iter().all(|key| v[*key].is_string())
+        };
+        valid(&self.data) && self.expected.as_ref().is_none_or(|old| {
+            valid(old) && old["name"] == self.data["name"]
+        })
+    }
+
     pub(super) fn valid_theme(&self) -> bool {
         self.data.get("name").is_some_and(asset_name)
             && browser_theme(&self.data) == self.data

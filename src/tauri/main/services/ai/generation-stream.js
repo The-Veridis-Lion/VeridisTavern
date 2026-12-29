@@ -1,6 +1,7 @@
 // @ts-check
 
 import { createAbortError } from '../../kernel/abort-error.js';
+import { providerOutcome, transientModelError } from './connection-retry.js';
 import { createRandomId } from '../../kernel/random-id.js';
 import { formatAssistantErrorText, getUserFacingErrorMessage } from './ai-error-presenter.js';
 
@@ -135,6 +136,8 @@ export async function consumeGenerationStream({ safeInvoke, streamId, onEvent, i
  * @param {{
  *   safeInvoke: TauriInvokeFn;
  *   start: (streamId: string) => Promise<unknown>;
+ *   reply?: ReturnType<typeof import('./connection-retry.js').beginReply> | undefined;
+ *   syntheticDone?: boolean;
  *   errorChunk: (assistantText: string) => unknown;
  *   quiet: boolean;
  *   signal?: AbortSignal | null | undefined;
@@ -145,6 +148,8 @@ export async function consumeGenerationStream({ safeInvoke, streamId, onEvent, i
 export async function serveGenerationStream({
     safeInvoke,
     start,
+    reply,
+    syntheticDone = false,
     errorChunk,
     quiet,
     signal,
@@ -154,7 +159,7 @@ export async function serveGenerationStream({
         throw createAbortError();
     }
 
-    const streamId = createRandomId();
+    let streamId = createRandomId();
     const closeSession = async () => {
         try {
             await safeInvoke('close_generation_stream', { streamId });
@@ -163,14 +168,18 @@ export async function serveGenerationStream({
         }
     };
 
-    try {
-        await start(streamId);
-    } catch (error) {
-        if (signal?.aborted) {
-            throw createAbortError();
+    const startAttempt = async () => {
+        while (true) {
+            if (signal?.aborted) throw createAbortError();
+            try {
+                return await start(streamId);
+            } catch (error) {
+                if (!await reply?.retry(error)) throw error;
+                streamId = createRandomId();
+            }
         }
-        throw error;
-    }
+    };
+    await startAttempt();
 
     if (signal?.aborted) {
         await closeSession();
@@ -180,6 +189,9 @@ export async function serveGenerationStream({
     const encoder = new TextEncoder();
     let isClosed = false;
     let sawDone = false;
+    let outcome = '';
+    let transient = false;
+    let received = false;
     /** @type {ReturnType<typeof setTimeout> | null} */
     let flushTimer = null;
     /** @type {(() => void) | null} */
@@ -231,6 +243,8 @@ export async function serveGenerationStream({
         }
 
         isClosed = true;
+        if (cancelUpstream) reply?.finish('cancelled');
+        else if (!errorPayload && !streamError) reply?.finish(outcome || 'uncertain', transient);
 
         if (flushTimer !== null) {
             clearTimeout(flushTimer);
@@ -267,7 +281,7 @@ export async function serveGenerationStream({
 
         await closeSession();
 
-        const isSuccessfulCompletion = sawDone && !cancelUpstream && !errorPayload && !streamError;
+        const isSuccessfulCompletion = sawDone && (!reply || outcome === 'complete') && !cancelUpstream && !errorPayload && !streamError;
         const shouldNotifyFailure = !isSuccessfulCompletion
             && !cancelUpstream
             && Boolean(failureMessage || errorPayload || streamError);
@@ -280,6 +294,10 @@ export async function serveGenerationStream({
 
     /** @param {unknown} error */
     const failStream = (error) => {
+        if (isClosed) return;
+        // Missing optional trailing metadata cannot invalidate a confirmed provider stop.
+        if (outcome && outcome !== 'failed') return closeStream({ appendDone: true });
+        reply?.fail(error, received);
         const failureMessage = getUserFacingErrorMessage(error);
         if (quiet) {
             return closeStream({
@@ -310,11 +328,29 @@ export async function serveGenerationStream({
                 pendingFrames.push(event.data);
 
                 if (event.data === '[DONE]') {
+                    if (!syntheticDone) outcome ||= 'complete';
                     sawDone = true;
-                    flushFrames();
+                    // The provider has finished. The host's trailing done event may be in a later IPC batch.
+                    void closeStream();
                     return;
                 }
 
+                received = true;
+                // Keep reading usage and native replay metadata after a finish reason.
+                if (reply && !outcome && /"finish_reason"|"finishReason"|"message_stop"|"stop_reason"|"error"\s*:/.test(event.data)) {
+                    try {
+                        const frame = JSON.parse(event.data);
+                        outcome = providerOutcome(frame);
+                        transient = transientModelError(frame);
+                        if (transient && frame.error) {
+                            // A provider error frame is metadata, never assistant text.
+                            pendingFrames.pop();
+                            outcome = 'failed';
+                            void closeStream({ appendDone: true });
+                            return;
+                        }
+                    } catch { /* Non-JSON data is not terminal evidence. */ }
+                }
                 lifecycle.reportStreamChunk(event.data);
                 scheduleFlush();
                 return;
@@ -337,12 +373,28 @@ export async function serveGenerationStream({
 
     const pumpStream = async () => {
         try {
+            /** @type {GenerationStreamEvent | undefined} */
+            let firstFailure;
             const status = await consumeGenerationStream({
                 safeInvoke,
                 streamId,
-                onEvent: onStreamEvent,
-                isClosed: () => isClosed,
+                onEvent(event) {
+                    if (reply && event.type === 'error' && event.seq === 1) firstFailure = event;
+                    else onStreamEvent(event);
+                },
+                isClosed: () => isClosed || Boolean(firstFailure),
             });
+            if (firstFailure && reply) {
+                const again = await reply.retry(firstFailure);
+                if (isClosed) return;
+                if (!again) return void failStream(firstFailure);
+                await closeSession();
+                if (isClosed) return;
+                streamId = createRandomId();
+                await startAttempt();
+                if (isClosed) return void closeSession();
+                return void pumpStream();
+            }
             if (status === 'done') {
                 await closeStream({ appendDone: true });
             } else if (status === 'cancelled') {

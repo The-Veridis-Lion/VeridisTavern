@@ -8591,7 +8591,7 @@ dependencies = [
 
 [[package]]
 name = "tauritavern"
-version = "1.0.5"
+version = "1.1.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -9432,6 +9432,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "tt-adapter-storage-core",
  "tt-contracts",
  "tt-domain",
  "tt-ports",
@@ -9442,6 +9443,7 @@ dependencies = [
  "ttsync-http",
  "url",
  "uuid",
+ "zstd 0.13.4",
 ]
 
 [[package]]

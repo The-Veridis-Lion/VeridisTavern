@@ -414,6 +414,7 @@ async fn character_service_replacement_adopts_the_new_lorebook_and_keeps_local_e
         .replace_character(ReplaceCharacterDto {
             name: "Alice".into(),
             file_path: source.to_string_lossy().into(),
+            preserve_local_fields: false,
         })
         .await
         .expect("replace character");
@@ -478,6 +479,128 @@ async fn character_service_replacement_adopts_the_new_lorebook_and_keeps_local_e
             .pointer("/entries/0/content"),
         Some(&json!("new version"))
     );
+}
+
+#[tokio::test]
+async fn character_replacement_choices_preserve_identity_chat_and_optional_local_fields() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let root = temp.path();
+    let (service, worlds) = character_service_with_world_repository(root).await;
+    worlds
+        .save_world_info("Local lore", &world_info("original"))
+        .await
+        .expect("store local world");
+
+    let mut local = character_card(
+        "Alice",
+        json!({
+            "world": "Local lore",
+            "fav": true,
+            "regex_scripts": [{ "id": "local-regex", "disabled": false }],
+            "tavern_helper": { "scripts": [{ "id": "local-script", "enabled": true }] },
+            "custom_data": { "local": 1, "conflict": "local" }
+        }),
+    );
+    local["chat"] = json!("Story - branch 2");
+    local["create_date"] = json!("2026-07-01T10:01:02.000Z");
+    local["data"]["description"] = json!("edited description");
+    local["data"]["alternate_greetings"] = json!(["edited greeting"]);
+    local["localOnly"] = json!({ "notes": ["local"] });
+    fs::write(
+        root.join("default-user/characters/Alice.png"),
+        character_png(&local),
+    )
+    .await
+    .expect("write local character");
+    let chat_dir = root.join("default-user/chats/Alice");
+    fs::create_dir_all(&chat_dir)
+        .await
+        .expect("create chat directory");
+    let branch = chat_dir.join("Story - branch 2.jsonl");
+    let chat_data = b"{\"chat_metadata\":{}}\n{\"mes\":\"original branch\",\"is_user\":true}\n";
+    fs::write(&branch, chat_data)
+        .await
+        .expect("write isolated branch");
+
+    let mut incoming = character_card(
+        "Alice Updated",
+        json!({
+            "world": "Incoming binding",
+            "regex_scripts": [{ "id": "new-regex" }],
+            "tavern_helper": { "scripts": [{ "id": "new-script" }] },
+            "custom_data": { "new": 2, "conflict": "incoming" }
+        }),
+    );
+    incoming["spec"] = json!("chara_card_v3");
+    incoming["spec_version"] = json!("3.0");
+    incoming["data"]["character_version"] = json!("2.0");
+    incoming["data"]["description"] = json!("updated description");
+    incoming["data"]["alternate_greetings"] = json!(["updated greeting"]);
+    incoming["incomingOnly"] = json!(true);
+    let source = root.join("updated.json");
+    fs::write(
+        &source,
+        serde_json::to_vec(&incoming).expect("encode update"),
+    )
+    .await
+    .expect("write incoming character");
+
+    for preserve_local_fields in [true, false] {
+        let result = service
+            .replace_character(ReplaceCharacterDto {
+                file_path: source.to_string_lossy().into(),
+                name: "Alice".into(),
+                preserve_local_fields,
+            })
+            .await
+            .expect("replace character");
+        assert_eq!(result.character.avatar, "Alice.png");
+        assert_eq!(result.character.chat, "Story - branch 2");
+        assert!(result.character.fav);
+        assert_eq!(
+            fs::read(&branch).await.expect("read existing branch"),
+            chat_data
+        );
+        let stored = read_stored_card(root, "Alice").await;
+        assert_eq!(stored["spec"], json!("chara_card_v3"));
+        assert_eq!(stored["data"]["character_version"], json!("2.0"));
+        assert_eq!(stored["create_date"], local["create_date"]);
+        assert_eq!(stored["incomingOnly"], json!(true));
+        assert_eq!(stored["data"]["extensions"]["world"], json!("Local lore"));
+        if preserve_local_fields {
+            assert_eq!(result.character.name, "Alice");
+            assert_eq!(stored["description"], json!("edited description"));
+            assert_eq!(
+                stored["data"]["alternate_greetings"],
+                json!(["edited greeting"])
+            );
+            assert_eq!(
+                stored["data"]["extensions"]["regex_scripts"],
+                local["data"]["extensions"]["regex_scripts"]
+            );
+            assert_eq!(
+                stored["data"]["extensions"]["tavern_helper"],
+                local["data"]["extensions"]["tavern_helper"]
+            );
+            assert_eq!(
+                stored["data"]["extensions"]["custom_data"],
+                json!({"local":1, "new":2, "conflict":"local"})
+            );
+            assert_eq!(stored["localOnly"], local["localOnly"]);
+        } else {
+            assert_eq!(result.character.name, "Alice Updated");
+            assert_eq!(stored["description"], json!("updated description"));
+            assert_eq!(
+                stored["data"]["extensions"]["regex_scripts"],
+                incoming["data"]["extensions"]["regex_scripts"]
+            );
+            assert_eq!(
+                stored["data"]["extensions"]["tavern_helper"],
+                incoming["data"]["extensions"]["tavern_helper"]
+            );
+            assert!(stored.get("localOnly").is_none());
+        }
+    }
 }
 
 #[tokio::test]
@@ -674,6 +797,7 @@ async fn character_service_updates_the_linked_copy_without_overwriting_the_base_
         .replace_character(ReplaceCharacterDto {
             name: "Update".into(),
             file_path: source.to_string_lossy().into(),
+            preserve_local_fields: false,
         })
         .await
         .expect("replace character to update");
@@ -764,6 +888,7 @@ async fn character_service_keeps_an_equal_copy_when_an_earlier_name_is_vacant() 
         .replace_character(ReplaceCharacterDto {
             name: "Gap".into(),
             file_path: source.to_string_lossy().into(),
+            preserve_local_fields: false,
         })
         .await
         .expect("replace character with the same lorebook content");
@@ -805,6 +930,7 @@ async fn character_service_replaces_an_unreadable_existing_card() {
         .replace_character(ReplaceCharacterDto {
             file_path: replacement_path.to_string_lossy().to_string(),
             name: "Broken".to_string(),
+            preserve_local_fields: false,
         })
         .await
         .expect("replace unreadable card");
@@ -829,6 +955,7 @@ async fn character_service_replace_rejects_non_segment_storage_identity() {
         .replace_character(ReplaceCharacterDto {
             file_path: root.join("replacement.png").to_string_lossy().to_string(),
             name: "../outside".to_string(),
+            preserve_local_fields: false,
         })
         .await
         .expect_err("path-like replacement identity must fail before repository lookup");

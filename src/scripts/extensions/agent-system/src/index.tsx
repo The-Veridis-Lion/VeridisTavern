@@ -54,11 +54,8 @@ async function mountAgentSystem(): Promise<void> {
     });
     mountSkillManagerSettingsPanel();
     mountEmbeddedAssetButtons();
-    await Promise.all([
-        entryInitialization,
-        mountChatInputAgentToggle(),
-        mountAgentRunTimelinePanel(),
-    ]);
+    mountChatInputAgentToggle(controller);
+    await Promise.all([entryInitialization, mountAgentRunTimelinePanel()]);
 }
 
 // Top-level await propagates startup failures after every independent mount

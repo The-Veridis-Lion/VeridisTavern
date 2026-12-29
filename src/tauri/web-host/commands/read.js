@@ -1,6 +1,7 @@
 // @ts-check
 // Synchronous SHA-256 keeps the revision comparison and backend write in one task.
 import { sha256 } from '../../../lib.js';
+import { commandErrorForStatus } from '../../../scripts/util/command-error-utils.js';
 import { personaRecords } from '../../main/kernel/persona-projection.js';
 import { characterAvatarFileNameFromStem } from '../../main/services/characters/character-identity.js';
 
@@ -29,6 +30,10 @@ export function createReadCommands(backend) {
     return {
         get_all_characters: getAllCharacters,
         get_all_groups: () => json('/api/groups/all'),
+        get_group: async ({ id }) => {
+            const groups = await json('/api/groups/all');
+            return groups.find(/** @param {{ id: string }} group */ group => String(group.id) === String(id)) ?? null;
+        },
         count_openai_tokens_batch: ({ dto }) => json('/api/tokenizers/openai/batch', { requests: dto.requests }),
         count_openai_token_prefixes: ({ dto }) => json('/api/tokenizers/openai/prefixes', {
             base: dto.base, suffixes: dto.suffixes, stop_at: dto.stop_at,
@@ -68,7 +73,12 @@ export function createReadCommands(backend) {
         get_all_backgrounds: async () => (await json('/api/backgrounds/all')).images,
         get_background_folders: () => json('/api/backgrounds/folders'),
         get_all_background_metadata: args => json('/api/image-metadata/all', args),
-        get_world_info: async ({ dto }) => new TextEncoder().encode(JSON.stringify(await json('/api/worldinfo/get', dto))),
+        get_world_info: async ({ dto }) => {
+            const response = await backend.send('/api/worldinfo/get', JSON.stringify(dto));
+            if (response.status !== 200) throw commandErrorForStatus(response.status, String(response.body));
+            if (typeof response.body !== 'string') throw new Error('Expected a world info document');
+            return new TextEncoder().encode(response.body);
+        },
         list_world_info: async () => new TextEncoder().encode(JSON.stringify(await json('/api/worldinfo/list'))),
         normalize_world_info_name: ({ dto }) => json('/api/worldinfo/sanitize-name', dto),
     };

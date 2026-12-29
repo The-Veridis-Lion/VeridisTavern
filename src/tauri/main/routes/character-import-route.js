@@ -28,6 +28,7 @@ export function registerCharacterImportRoute(router, context, { jsonResponse }) 
 
         let preserveFileName = null;
         let replacementName = null;
+        const replacementMode = body.get('replacement_mode');
         const requestedPreservedName = body.get('preserved_name');
         if (requestedPreservedName !== null && String(requestedPreservedName).length > 0) {
             try {
@@ -37,6 +38,10 @@ export function registerCharacterImportRoute(router, context, { jsonResponse }) 
             }
 
             replacementName = preserveFileName.slice(0, -'.png'.length);
+        }
+        if (replacementMode !== null
+            && (!replacementName || !['keep-local', 'replace'].includes(replacementMode))) {
+            return jsonResponse({ error: 'Invalid character replacement request' }, 400);
         }
 
         let fileInfo;
@@ -59,11 +64,15 @@ export function registerCharacterImportRoute(router, context, { jsonResponse }) 
             if (replacementName) {
                 try {
                     imported = await context.safeInvoke('replace_character', {
-                        dto: { file_path: fileInfo.filePath, name: replacementName },
+                        dto: {
+                            file_path: fileInfo.filePath,
+                            name: replacementName,
+                            preserve_local_fields: replacementMode === 'keep-local',
+                        },
                     });
                     replaced = true;
                 } catch (error) {
-                    if (commandErrorStatus(error) !== 404) {
+                    if (replacementMode !== null || commandErrorStatus(error) !== 404) {
                         throw error;
                     }
                 }

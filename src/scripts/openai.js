@@ -4722,22 +4722,24 @@ async function sendOpenAIRequest(type, messages, signal, { jsonSchema = null, al
     const isClaudeMessagesRequest = usesClaudeMessagesSemantics(generate_data, requestContext.model);
 
     const generate_url = '/api/backends/chat-completions/generate';
-    const response = await fetch(generate_url, {
+    const request = {
         method: 'POST',
         body: JSON.stringify(generate_data),
         headers: getRequestHeaders(),
         signal: signal,
-    });
+    };
+    const response = await fetch(generate_url, request);
 
     if (!response.ok) {
         tryParseStreamingError(response, await response.text());
         throw new Error(`Got response status ${response.status}`);
     }
     if (stream) {
-        const eventStream = getEventSourceStream();
-        response.body.pipeThrough(eventStream);
-        const reader = eventStream.readable.getReader();
-        return async function* streamData() {
+        return async function* streamData(replay = false) {
+            // Reuse the exact submitted prompt, with a fresh parser for each attempt.
+            const streamResponse = replay ? await fetch(generate_url, request) : response;
+            if (!streamResponse.ok) throw new Error(`Got response status ${streamResponse.status}`);
+            const reader = streamResponse.body.pipeThrough(getEventSourceStream()).getReader();
             let text = '';
             const swipes = [];
             const toolCalls = [];
@@ -4756,7 +4758,7 @@ async function sendOpenAIRequest(type, messages, signal, { jsonSchema = null, al
                     claudeNative?.finish();
                     return;
                 }
-                tryParseStreamingError(response, rawData);
+                tryParseStreamingError(streamResponse, rawData);
                 const parsed = JSON.parse(rawData);
 
                 // Usage updates are cumulative snapshots, including metadata-only terminal chunks.

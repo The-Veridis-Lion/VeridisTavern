@@ -4,6 +4,7 @@ import {
     flushWorldInfoSaves,
     deleteWorldInfoDocument,
     discardWorldInfoDocument,
+    invalidateSyncedWorldInfo,
     loadWorldInfo,
     prefetchWorldInfos,
     saveWorldInfo,
@@ -2216,20 +2217,42 @@ export async function updateWorldInfoList() {
 
     if (result.ok) {
         const data = await result.json();
-        const editorSelected = String($('#world_editor_select').find(':selected').text());
-        world_names = data.world_names?.length ? data.world_names : [];
-        $('#world_info').find('option[value!=""]').remove();
-        $('#world_editor_select').find('option[value!=""]').remove();
-
-        world_names.forEach((item, i) => {
-            const globalListOption = new Option(item, i.toString());
-            globalListOption.selected = selected_world_info.includes(item);
-            const editorListOption = new Option(item, i.toString());
-            editorListOption.selected = editorSelected === item;
-            $('#world_info').append(globalListOption);
-            $('#world_editor_select').append(editorListOption);
-        });
+        replaceWorldInfoOptions(data.world_names ?? []);
     }
+}
+
+function replaceWorldInfoOptions(names) {
+    const editorSelected = $('#world_editor_select').find(':selected:not([value=""])').text();
+    world_names = names;
+    $('#world_info').find('option[value!=""]').remove();
+    $('#world_editor_select').find('option[value!=""]').remove();
+
+    world_names.forEach((name, index) => {
+        const globalListOption = new Option(name, index.toString());
+        globalListOption.selected = selected_world_info.includes(name);
+        const editorListOption = new Option(name, index.toString());
+        editorListOption.selected = editorSelected === name;
+        $('#world_info').append(globalListOption);
+        $('#world_editor_select').append(editorListOption);
+    });
+}
+
+/** Apply the committed filenames from native continuity without rereading the library. */
+export async function refreshSyncedWorldInfos(names, stillIdle) {
+    if (!stillIdle() || !names.every(invalidateSyncedWorldInfo)) return false;
+
+    const additions = names.filter(name => !world_names.includes(name));
+    if (additions.length) {
+        replaceWorldInfoOptions([...world_names, ...additions].sort((a, b) => a.localeCompare(b)));
+    }
+    const selectedName = () => $('#world_editor_select').find(':selected:not([value=""])').text();
+    const current = selectedName();
+    if (names.includes(current)) {
+        const data = await loadWorldInfo(current);
+        if (!stillIdle()) return false;
+        if (selectedName() === current) await displayWorldEntries(current, data, navigation_option.previous, false);
+    }
+    return true;
 }
 
 async function hideWorldEditor() {
@@ -2237,11 +2260,13 @@ async function hideWorldEditor() {
 }
 
 function getWIElement(name) {
-    const wiElement = $('#world_info').children().filter(function () {
-        return $(this).text().toLowerCase() === name.toLowerCase();
-    });
-
-    return wiElement;
+    const options = $('#world_info option[value!=""]');
+    if (!name) return options.slice(0, 0);
+    const exact = options.filter((_index, option) => option.text === name);
+    if (exact.length) return exact;
+    const lower = name.toLowerCase();
+    const equivalent = options.filter((_index, option) => option.text.toLowerCase() === lower);
+    return equivalent.length === 1 ? equivalent : options.slice(0, 0);
 }
 
 /**
@@ -2405,12 +2430,112 @@ function clearEntryList($list) {
     $list.empty();
 }
 
+/** @type {{ name: string, uids: Set<string>, saving: boolean } | null} */
+let worldEntryBatch = null;
+
+function setupWorldEntryBatch(name, data, getMatches) {
+    const list = $('#world_popup_entries_list');
+    const toggle = $('#world_entry_batch_toggle');
+    const toolbar = $('#world_entry_batch_controls');
+    const selectMatching = $('#world_entry_batch_match');
+    const clear = $('#world_entry_batch_clear');
+    const count = $('#world_entry_batch_count');
+    const enable = $('#world_entry_batch_enable');
+    const disable = $('#world_entry_batch_disable');
+    if (worldEntryBatch?.name !== name || !data?.entries) worldEntryBatch = null;
+    const batch = worldEntryBatch;
+    toggle.toggle(Boolean(data?.entries)).attr('aria-pressed', String(Boolean(batch)));
+    toolbar.toggle(Boolean(batch));
+    toggle.off('click').on('click', () => {
+        worldEntryBatch = batch ? null : { name, uids: new Set(), saving: false };
+        void updateEditor(navigation_option.previous);
+    });
+    if (!batch) return;
+
+    const updateSelection = () => {
+        if (worldEntryBatch !== batch) return;
+        const size = batch.uids.size;
+        count.text(t`${size} selected`);
+        clear.add(enable).add(disable).prop('disabled', size === 0 || batch.saving);
+        selectMatching.prop('disabled', batch.saving);
+        list.find('.wi-batch-checkbox').each((_, input) => {
+            input.checked = batch.uids.has(input.value);
+            input.disabled = batch.saving;
+        });
+    };
+
+    selectMatching.off('click').on('click', () => {
+        for (const entry of getMatches()) batch.uids.add(String(entry.uid));
+        updateSelection();
+    });
+    clear.off('click').on('click', () => {
+        batch.uids.clear();
+        updateSelection();
+    });
+    async function setEnabled(enabled) {
+        if (batch.saving) return;
+        const edited = new Set();
+        for (const uid of batch.uids) {
+            const entry = data.entries[uid];
+            if (!entry || Boolean(entry.disable) === !enabled) continue;
+            entry.disable = !enabled;
+            edited.add(uid);
+        }
+        const originals = data.originalData?.entries;
+        if (edited.size && Array.isArray(originals)) {
+            originals.forEach((entry, index) => {
+                if (edited.has(String(entry.id ?? entry.uid ?? index))) entry.enabled = enabled;
+            });
+        }
+        list.children('.world_entry').each((_, row) => {
+            if (edited.has(String(row.getAttribute('uid')))) updateWorldEntryEnabledHeader($(row), enabled);
+        });
+        batch.saving = true;
+        updateSelection();
+        try {
+            if (edited.size) {
+                await saveWorldInfo(name, data, true);
+                toastr.success(t`Updated ${edited.size} entries`);
+            } else {
+                // A previous failed save already changed the working document.
+                await flushWorldInfoSaves('worldinfo_batch_retry', [name]);
+            }
+        } catch (error) {
+            // Immediate saves report their own failures and keep the edit pending.
+            if (!edited.size) toastr.error(error.message);
+        } finally {
+            batch.saving = false;
+            updateSelection();
+        }
+    }
+    enable.off('click').on('click', () => setEnabled(true));
+    disable.off('click').on('click', () => setEnabled(false));
+    updateSelection();
+
+    return (block, entry) => {
+        if (worldEntryBatch !== batch) return;
+        const uid = String(entry.uid);
+        $('<input type="checkbox" class="wi-batch-checkbox">')
+            .val(uid)
+            .attr('aria-label', t`Select entry ${entry.comment || uid}`)
+            .prop({ checked: batch.uids.has(uid), disabled: batch.saving })
+            .on('click', event => event.stopPropagation())
+            .on('change', function () {
+                if (this.checked) batch.uids.add(uid);
+                else batch.uids.delete(uid);
+                updateSelection();
+            })
+            .prependTo(block.find('.inline-drawer-header').first());
+    };
+}
+
 //MARK: displayWorldEntries
 async function displayWorldEntries(name, data, navigation = navigation_option.none, flashOnNav = true) {
     updateEditor = async (navigation, flashOnNav = true) => await displayWorldEntries(name, data, navigation, flashOnNav);
 
     clearEntryList(worldEntriesList);
     worldEntriesList.show();
+    const addBatchCheckbox = setupWorldEntryBatch(name, data, getDataArray);
 
     if (!data || !('entries' in data)) {
         $('#world_popup_new').off('click').on('click', nullWorldInfo);
@@ -2503,6 +2628,7 @@ async function displayWorldEntries(name, data, navigation = navigation_option.no
                     try {
                         const block = await getWorldEntry(name, data, entry);
                         if (block) {
+                            addBatchCheckbox?.(block, entry);
                             blocks.push(block);
                         }
                     } catch (error) {
@@ -3422,15 +3548,15 @@ function handleEntryKillSwitchHelper({ entryKillSwitch, entry, data, name, templ
         data.entries[uid].disable = !data.entries[uid].disable;
         const isActive = !data.entries[uid].disable;
         setWIOriginalDataValue(data, uid, 'enabled', isActive);
-        template.toggleClass('disabledWIEntry', !isActive);
-        entryKillSwitch.toggleClass('fa-toggle-off', !isActive);
-        entryKillSwitch.toggleClass('fa-toggle-on', isActive);
+        updateWorldEntryEnabledHeader(template, isActive);
         await saveWorldInfo(name, data);
     });
-    const isActive = !entry.disable;
+    updateWorldEntryEnabledHeader(template, !entry.disable);
+}
+
+function updateWorldEntryEnabledHeader(template, isActive) {
     template.toggleClass('disabledWIEntry', !isActive);
-    entryKillSwitch.toggleClass('fa-toggle-off', !isActive);
-    entryKillSwitch.toggleClass('fa-toggle-on', isActive);
+    template.find('.killSwitch').toggleClass('fa-toggle-off', !isActive).toggleClass('fa-toggle-on', isActive);
 }
 
 /**
@@ -5840,7 +5966,7 @@ export function onWorldInfoChange(args, text) {
     if (args !== '__notSlashCommand__') { // if it's a slash command
         const silent = isTrueBoolean(args.silent);
         if (text.trim() !== '') { // and args are provided
-            const slashInputSplitText = text.trim().toLowerCase().split(',');
+            const slashInputSplitText = text.trim().split(',').map(name => name.trim());
 
             slashInputSplitText.forEach((worldName) => {
                 const wiElement = getWIElement(worldName);

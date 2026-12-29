@@ -1,5 +1,21 @@
 @import url("./continuity.css");
 
+.popup:has(.tt-settings-root) .popup-controls .popup-button-ok {
+    color: var(--SmartThemeBlurTintColor);
+    background-color: var(--SmartThemeQuoteColor);
+    filter: none;
+}
+
+.popup:has(.tt-settings-root) .popup-controls .popup-button-ok:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--SmartThemeQuoteColor) 85%, var(--SmartThemeBodyColor));
+}
+
+.popup:has(.tt-settings-root) .popup-controls .popup-button-ok:disabled {
+    color: var(--SmartThemeBodyColor);
+    background-color: var(--SmartThemeBlurTintColor);
+    opacity: 1;
+}
+
 .tt-settings-root {
     display: grid;
     grid-template-columns: minmax(0, 1fr);

@@ -234,6 +234,8 @@ pub struct ImportCharacterDto {
 pub struct ReplaceCharacterDto {
     pub file_path: String,
     pub name: String,
+    #[serde(default)]
+    pub preserve_local_fields: bool,
 }
 
 /// Character export content DTO

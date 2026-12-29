@@ -347,9 +347,9 @@ function createSettingsActions(backgroundOptions) {
             const { openLlmApiLogsPanel } = await import('../dev-logs.js');
             await openLlmApiLogsPanel();
         }),
-        openSync: () => runTaskOrPopup(async () => {
+        openSync: openBackupArchive => runTaskOrPopup(async () => {
             const { openSyncPopup } = await import('./sync-popup.js');
-            await openSyncPopup();
+            await openSyncPopup({ openBackupArchive });
         }),
     };
 }
@@ -376,6 +376,7 @@ export async function openTauriTavernSettingsPopup() {
     // Kept equal to what is saved, so a retry submits only what is still unsaved.
     let stored = viewModel.values;
     let savedUpdate = null;
+    let unsubscribeDraft;
 
     try {
         const popup = createTauriTavernPanelPopup(mount, POPUP_TYPE.CONFIRM, '', {
@@ -389,6 +390,9 @@ export async function openTauriTavernSettingsPopup() {
             onClosing: async (popup) => {
                 if (popup.result !== POPUP_RESULT.AFFIRMATIVE) {
                     return true;
+                }
+                if (popup.okButton.disabled) {
+                    return false;
                 }
 
                 try {
@@ -429,6 +433,20 @@ export async function openTauriTavernSettingsPopup() {
                 }
             },
         });
+        const updateSaveButton = () => {
+            const draft = appHandle.getDraft();
+            try {
+                const update = buildTauriTavernSettingsUpdate(stored, draft);
+                popup.okButton.disabled = !update.hasChanges
+                    && !update.requestProxy
+                    && draft.oledBackgroundEnabled === stored.oledBackgroundEnabled;
+            } catch {
+                // Let the existing Save handler explain an invalid draft.
+                popup.okButton.disabled = false;
+            }
+        };
+        updateSaveButton();
+        unsubscribeDraft = appHandle.subscribeDraft(updateSaveButton);
         const popupPromise = popup.show();
         if (viewModel.values.chatBackups.zstdCompressionEnabled) {
             void loadChatBackupStorageStats()
@@ -444,6 +462,7 @@ export async function openTauriTavernSettingsPopup() {
 
         applyTauriTavernSettingsUpdateEffects(savedUpdate.update, savedUpdate.updatedSettings);
     } finally {
+        unsubscribeDraft?.();
         appHandle.unmount();
     }
 }

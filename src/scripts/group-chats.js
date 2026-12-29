@@ -19,7 +19,7 @@ import {
     uuidv4,
 } from './utils.js';
 import { RA_CountCharTokens, humanizedDateTime, dragElement, favsToHotswap, getMessageTimeStamp } from './RossAscends-mods.js';
-import { power_user, loadMovingUIState, sortEntitiesList } from './power-user.js';
+import { applyInitialChatTheme, power_user, loadMovingUIState, sortEntitiesList } from './power-user.js';
 import { debounce_timeout } from './constants.js';
 
 import {
@@ -68,6 +68,7 @@ import {
     isChatOpen,
     enqueueChatSave,
     runChatSave,
+    confirmCurrentWrite,
     persistedChatMetadata,
     deactivateSendButtons,
     activateSendButtons,
@@ -92,6 +93,7 @@ import {
     withChatSurfaceStructureMutation,
 } from '../script.js';
 import { getListThumbnailUrl } from './tauri/list-thumbnails.js';
+import { syncsGroupMetadata } from './tauri/setting/setting-panel/continuity.js';
 import { beginChatNavigation, captureChatNavigation, prepareChatNavigation } from './chat-navigation.js';
 import { beginChatWork } from './chat-activity.js';
 import { forgetReplyDrafts } from './stream-recovery.js';
@@ -257,6 +259,9 @@ function validateGroup(group) {
     let dirty = false;
     group.members = group.members.filter(member => {
         const character = characters.find(x => x.avatar === member || x.name === member);
+        // An independently selected group may arrive before its character cards.
+        // Opening it must not publish removal of the still-missing members.
+        if (!character && syncsGroupMetadata()) return true;
         if (!character) {
             const msg = t`Warning: Listed member ${member} does not exist as a character. It will be removed from the group.`;
             toastr.warning(msg, t`Group Validation`);
@@ -315,12 +320,13 @@ export async function getGroupChat(groupId, reload = false, { allowNewChat = fal
             metadata.integrity = uuidv4();
         }
 
+        updateChatMetadata(metadata, true);
+        applyInitialChatTheme();
         await loadItemizedPrompts(startedChatId, isStillActive);
         if (!isStillActive()) {
             return;
         }
 
-        updateChatMetadata(metadata, true);
         if (group && Array.isArray(group.members) && freshChat) {
             replaceChatContents(data);
             resetChatSurfaceView();
@@ -383,7 +389,18 @@ export async function getGroupChat(groupId, reload = false, { allowNewChat = fal
             select_group_chats(groupId, true);
         }
 
+        // Group opens don't emit the character-only chatLoaded event. Capture
+        // the delegated rows, then mount after the previous runtime is retired.
+        const panels = window.__VT_LAN_BROWSER__ && window.TavernHelper
+            ? document.querySelectorAll('#chat > .mes:has(.mes_text pre[data-tt-frontend-source-handoff])')
+            : [];
         await eventSource.emit(event_types.CHAT_CHANGED, getCurrentChatId());
+        for (const row of panels) {
+            if (!isStillActive()) return;
+            if (row.isConnected && !row.querySelector('.mes_text .TH-render iframe')) {
+                await eventSource.emit('TH_REQUEST_RENDER_MESSAGE', Number(row.getAttribute('mesid')));
+            }
+        }
         if (freshChat && isStillActive()) await eventSource.emit(event_types.GROUP_CHAT_CREATED);
     } catch (error) {
         if (isStillActive()) throw error;
@@ -710,14 +727,14 @@ async function saveGroupChat(groupId, shouldSaveGroup, force = false, commitReas
 }
 
 export function saveGroupMetadata(groupId) {
-    return enqueueChatSave(() => runChatSave({
+    return enqueueChatSave(() => confirmCurrentWrite(runChatSave({
         title: t`Group Chat could not be saved`,
         save: () => saveGroupChatMetadata({
             id: groups.find(x => x.id == groupId).chat_id,
             chatMetadata: persistedChatMetadata(),
         }),
         recover: () => saveGroupChatUnsafe(groupId, true, true),
-    }));
+    }), false));
 }
 
 async function saveGroupChatUnsafe(groupId, shouldSaveGroup, force = false, commitReason = CHAT_COMMIT_REASON.MUTATION) {
@@ -734,17 +751,20 @@ async function saveGroupChatUnsafe(groupId, shouldSaveGroup, force = false, comm
         user_name: 'unused',
         character_name: 'unused',
     };
-    return await runChatSave({
+    return confirmCurrentWrite(runChatSave({
+        commitReason,
         title: t`Group Chat could not be saved`,
         save: async () => {
             await saveGroupChatPayload({ id: chatId, payload: [chatHeader, ...chat], force, commitReason });
-            if (shouldSaveGroup) {
+            // The host derives last activity from the saved JSONL. A message
+            // does not need permission to replace the whole group definition.
+            if (shouldSaveGroup && !window.__VT_LAN_BROWSER__) {
                 await editGroup(groupId, false, false);
             }
         },
         // A forced save skips the integrity check, so nothing is left to recover.
         recover: force ? undefined : () => saveGroupChatUnsafe(groupId, shouldSaveGroup, true, commitReason),
-    });
+    }), true);
 }
 
 /**
@@ -819,7 +839,7 @@ export async function renameGroupMember(oldAvatar, newAvatar, newName) {
 /**
  * Fetches all groups from the server and processes them.
  */
-async function getGroups() {
+async function getGroups({ isCurrent = () => true } = {}) {
     const response = await fetch('/api/groups/all', {
         method: 'POST',
         headers: getRequestHeaders({ omitContentType: true }),
@@ -828,8 +848,11 @@ async function getGroups() {
     if (response.ok) {
         /** @type {Group[]} */
         const data = await response.json();
+        if (!isCurrent()) return false;
         applyGroupsSnapshot(data);
+        return true;
     }
+    return false;
 }
 
 function applyGroupsSnapshot(data) {
@@ -1074,7 +1097,8 @@ async function generateGroupWrapper(byAutoMode, type = null, params = {}) {
         }
 
         const activationStrategy = Number(group.activation_strategy ?? group_activation_strategy.NATURAL);
-        const enabledMembers = group.members.filter(x => !group.disabled_members.includes(x));
+        const enabledMembers = group.members.filter(x => !group.disabled_members.includes(x)
+            && characters.some(character => character.avatar === x || character.name === x));
         let activatedMembers = [];
 
         if (params && typeof params.force_chid == 'number') {
@@ -2152,7 +2176,10 @@ export async function openGroupById(groupId, { chatId, navigation } = {}) {
         if (!isStillActive()) return false;
         if (chatId !== undefined) {
             group.date_last_chat = Date.now();
-            await editGroup(groupId, true, false).catch(error => {
+            const selection = window.__VT_LAN_BROWSER__
+                ? window.__VT_LAN_SELECT_GROUP_CHAT__(groupId, targetChat)
+                : editGroup(groupId, true, false);
+            await selection.catch(error => {
                 console.error('Group chat opened, but its current-chat record could not be saved:', error);
                 if (!isStillActive()) return;
                 toastr.warning(error.message, t`Chat opened, but the group's current chat could not be saved.`);

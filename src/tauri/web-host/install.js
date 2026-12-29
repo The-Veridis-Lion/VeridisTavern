@@ -24,7 +24,7 @@ import { TAURI_GRACEFUL_EXIT_EVENT } from '../main/services/lifecycle/lifecycle-
  *   backend: {
  *     handle: (request: BackendRequest) => BackendResponse | Promise<BackendResponse>,
  *     listPersonas?: () => Promise<Record<string, any>>,
- *     commitChatPayload?: (address: {avatar_url: string, file_name: string}, text: string, force: boolean) => Promise<void>,
+ *     commitChatPayload?: (address: {avatar_url: string, file_name: string} | {chat_id: string}, text: string, force: boolean) => Promise<void>,
  *     readUserFile?: (name: string) => Promise<Response>,
  *     uploadUserFile?: (name: string, data: string) => Promise<any>,
  *     deleteUserFile?: (path: string) => Promise<void>,

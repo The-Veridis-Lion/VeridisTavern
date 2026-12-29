@@ -52,7 +52,11 @@ if (args[0] === "--prepare-frontend") {
     env.TAURITAVERN_SKIP_WEB_BUILD = "1";
 }
 
-const result = spawnSync(process.execPath, [tauriCli, ...args], {
+// The pinned HarmonyOS toolchain provides the experimental Cargo CLI command.
+const isHarmony = args[0] === "ohos";
+const cli = isHarmony ? "cargo" : process.execPath;
+const cliArgs = isHarmony ? ["tauri", ...args] : [tauriCli, ...args];
+const result = spawnSync(cli, cliArgs, {
     cwd: repoRoot,
     stdio: "inherit",
     env,

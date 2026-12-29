@@ -26,11 +26,12 @@ function offline(lost) {
     notice.hidden = !lost;
 }
 
-function reconnect(status) {
+let pendingEdits = () => false;
+function reconnect(status, saving = false) {
     const url = status?.paused ? '/#paused' : '/';
     // Do not replay unconfirmed writes or discard the current editor on wake.
-    if ([...document.querySelectorAll('#send_textarea, .edit_textarea')].some(el => el.value)) {
-        notice.textContent = message('编辑权已交还。请复制未保存的文字，再点此接续。', 'Control returned. Copy unsaved text, then tap to reconnect.');
+    if (saving || pendingEdits() || [...document.querySelectorAll('#send_textarea, .edit_textarea')].some(el => el.value)) {
+        notice.textContent = message('连接已结束。请先保留未确认的改动，再点此接续。', 'Session ended. Keep a copy of unconfirmed edits, then tap to reconnect.');
         notice.hidden = false;
         notice.onclick = () => location.replace(url);
     } else {
@@ -48,6 +49,7 @@ async function start() {
     // Match the native mobile renderer. Keep pinch zoom and the user's font scale.
     document.documentElement.style.setProperty('-webkit-text-size-adjust', '100%');
     Object.defineProperty(window, '__VT_LAN_BROWSER__', { value: true });
+    Object.defineProperty(window, '__VT_LAN_SELECT_GROUP_CHAT__', { value: backend.selectGroupChat });
     Object.defineProperty(window, '__VT_LAN_UPLOAD_PERSONA_AVATAR__', { value: backend.uploadPersonaAvatar });
     document.getElementById('persona_delete_button')?.classList.add('displayNone');
     Object.defineProperty(window, '__VT_LAN_BROWSER_SAVE_CHARACTER__', { value: backend.saveCharacter });
@@ -62,6 +64,8 @@ async function start() {
     });
     await import('../../init.js');
     const main = await import('../../script.js');
+    const worlds = await import('../../scripts/world-info-persistence.js');
+    pendingEdits = () => main.hasPendingSessionEdits() || worlds.hasPendingWorldInfoSaves();
     main.eventSource.on(main.event_types.APP_READY, async () => {
         // Record mobile defaults locally before the first user edit.
         await main.saveSettings();
@@ -90,7 +94,8 @@ async function start() {
         end.inert = true;
         try {
             await main.waitForGenerationIdle();
-            await main.saveChatConditional();
+            await worlds.flushWorldInfoSaves('return_to_computer');
+            await main.saveChatBeforeHandoff();
             if (!await main.saveSettings()) throw new Error('Settings not saved');
             await backend.end();
             sessionStorage.removeItem('vt-browser-tab');

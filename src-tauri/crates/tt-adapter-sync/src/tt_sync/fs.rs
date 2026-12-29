@@ -221,6 +221,15 @@ mod tests {
 
     #[test]
     fn sync_policy_excludes_chat_backup_staging_files() {
+        for selection in [
+            ttsync_core::dataset::tauri_tavern_default_selection(),
+            ttsync_core::dataset::tauri_tavern_full_selection(),
+        ] {
+            let all = ResolvedDatasetPolicy::from_selection(&selection).unwrap();
+            assert!(!all.contains_path(
+                "default-user/chat-backup-archive/phone/chat_alice_20260714-010203.jsonl"
+            ));
+        }
         let policy = ResolvedDatasetPolicy::from_selection(&DatasetSelection::new(
             DATASET_POLICY_VERSION,
             vec!["backups".to_string()],

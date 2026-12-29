@@ -60,6 +60,23 @@ pub(super) fn handle_run_event(app_handle: &tauri::AppHandle, event: tauri::RunE
         }
     }
 
+    #[cfg(target_os = "ios")]
+    if let tauri::RunEvent::WindowEvent { label, event, .. } = &event
+        && label == MAIN_WINDOW_LABEL
+    {
+        match event {
+            tauri::WindowEvent::Resumed => tracing::info!(
+                host_pid = std::process::id(),
+                "iOS scene will enter foreground"
+            ),
+            tauri::WindowEvent::Suspended => tracing::info!(
+                host_pid = std::process::id(),
+                "iOS scene will resign active"
+            ),
+            _ => {}
+        }
+    }
+
     #[cfg(mobile)]
     if matches!(
         event,
@@ -71,10 +88,14 @@ pub(super) fn handle_run_event(app_handle: &tauri::AppHandle, event: tauri::RunE
         && state.ios_policy.capabilities.sync.lan
     {
         let service = state.services.lan.sync.clone();
+        let app = app_handle.clone();
         tauri::async_runtime::spawn(async move {
-            if let Err(error) = service.refresh_discovery_if_started().await {
-                tracing::warn!("Failed to refresh LAN discovery after resume: {error}");
+            if let Err(error) = service.resume_if_started().await {
+                tracing::warn!("Failed to restore LAN listener after resume: {error}");
             }
+            // WKWebView need not issue a second visibilitychange for the same
+            // scene. Reconcile activity after the native listener is ready.
+            let _ = app.emit("continuity:resume", ());
         });
     }
 

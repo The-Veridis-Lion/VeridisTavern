@@ -213,6 +213,11 @@ export const power_user = {
 
     gestures: true,
     auto_swipe: false,
+    vt_retry_connection: false,
+    vt_retry_show_toolbar: true,
+    vt_retry_threshold: 0,
+    vt_retry_attempts: 1,
+    vt_retry_delay: 1,
     auto_swipe_minimum_length: 0,
     auto_swipe_blacklist: [],
     auto_swipe_blacklist_threshold: 2,
@@ -1438,14 +1443,13 @@ function getThemeEntityBindings(entity) {
     return entity.scope === 'group' ? power_user.theme_bindings.groups : power_user.theme_bindings.characters;
 }
 
-function getThemeBindingCandidates() {
+function getThemeBindingCandidates(entity = getCurrentThemeEntity(), chatTheme = getCurrentChatId() && chat_metadata.theme) {
     const candidates = [];
 
-    if (getCurrentChatId()) {
-        candidates.push({ scope: 'chat', name: chat_metadata.theme });
+    if (chatTheme) {
+        candidates.push({ scope: 'chat', name: chatTheme });
     }
 
-    const entity = getCurrentThemeEntity();
     if (entity) {
         candidates.push({
             scope: entity.scope,
@@ -1487,6 +1491,15 @@ function activateTheme(name) {
     applyCustomCSS();
     $('#themes').val(name);
     updateThemeBindingControls();
+}
+
+// Resolve the first paint without selecting a character or mutating live chat metadata.
+export function applyStartupAppearance(entity, chatTheme) {
+    const candidates = getThemeBindingCandidates(entity, chatTheme ?? null);
+    const { selected, missing } = resolveThemeBinding(candidates, themes.map(theme => theme.name));
+    if (!selected || missing.length) return false;
+    if (power_user.theme !== selected.name) activateTheme(selected.name);
+    return true;
 }
 
 function selectTheme(name) {
@@ -1622,6 +1635,28 @@ function syncThemeForCurrentContext() {
         applyThemeForCurrentContext();
     } catch (error) {
         console.error('Failed to apply the theme for the current context', error);
+    }
+}
+
+/** @type {(() => void) | undefined} */
+let finishInitialChatTheme;
+
+/** @returns {Promise<void>} */
+export function waitForInitialChatTheme() {
+    return new Promise(resolve => { finishInitialChatTheme = resolve; });
+}
+
+// Startup waits for the recovered chat header, regardless of whether a later
+// message or plugin event needs more time to finish loading the chat.
+export function applyInitialChatTheme() {
+    if (!finishInitialChatTheme) return;
+
+    const ready = finishInitialChatTheme;
+    finishInitialChatTheme = undefined;
+    try {
+        syncThemeForCurrentContext();
+    } finally {
+        ready();
     }
 }
 
@@ -3745,7 +3780,6 @@ jQuery(() => {
 
     $('#theme_bind_character').on('click', () => void toggleThemeBinding('entity'));
     $('#theme_bind_chat').on('click', () => void toggleThemeBinding('chat'));
-    eventSource.on(event_types.APP_READY, syncThemeForCurrentContext);
     eventSource.on(event_types.CHAT_CHANGED, syncThemeForCurrentContext);
     eventSource.on(event_types.CHARACTER_RENAMED, migrateCharacterThemeBinding);
     eventSource.on(event_types.CHARACTER_DELETED, removeCharacterThemeBinding);

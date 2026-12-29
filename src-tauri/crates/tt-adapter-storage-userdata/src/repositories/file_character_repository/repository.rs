@@ -587,6 +587,8 @@ impl CharacterRepository for FileCharacterRepository {
         file_path: &Path,
         name: &str,
         primary_lorebook: &str,
+        local_card: Option<&Value>,
+        preserve_local_fields: bool,
     ) -> Result<Character, DomainError> {
         self.ensure_directory_exists().await?;
         if !validate_path_segment(name) {
@@ -607,6 +609,8 @@ impl CharacterRepository for FileCharacterRepository {
                 CharacterImportMode::Replace {
                     file_stem: name,
                     primary_lorebook,
+                    local_card,
+                    preserve_local_fields,
                 },
             )
             .await?;

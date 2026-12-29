@@ -355,7 +355,7 @@ impl SettingsService {
         } = self.settings_repository.load_user_settings().await?;
         let before = settings.data.clone();
         edit(&mut settings.data)
-            .ok_or_else(|| ApplicationError::InternalError("Invalid settings edit".into()))?;
+            .ok_or_else(|| ApplicationError::Conflict("Settings no longer match the edit".into()))?;
         if settings.data == before {
             return Ok(false);
         }

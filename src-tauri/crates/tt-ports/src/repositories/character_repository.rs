@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use serde_json::Value;
 use std::path::Path;
 
 use crate::avatar_images::ImageCrop;
@@ -46,12 +47,14 @@ pub trait CharacterRepository: Send + Sync {
         preserve_file_name: Option<String>,
     ) -> Result<Character, DomainError>;
 
-    /// Replace an existing character while optionally preserving its local primary lorebook.
+    /// Replace an existing character, retaining local identity and optionally local card fields.
     async fn replace_character(
         &self,
         file_path: &Path,
         name: &str,
         primary_lorebook: &str,
+        local_card: Option<&Value>,
+        preserve_local_fields: bool,
     ) -> Result<Character, DomainError>;
 
     /// Read the raw character card JSON payload as stored (PNG metadata, preferring V3 when available).

@@ -165,6 +165,7 @@ export function createContentPreparation({ getMessages, formatMessage, commit, r
 
     return Object.freeze({
         register, prepare, ready, setTransient,
+        get hasProcessors() { return processors.length > 0; },
         /** @param {any[]} messages */
         reconcile(messages) {
             for (const entry of pending) {

@@ -42,6 +42,8 @@ impl ContinuityEvents for ServiceCacheReconciler {
         // chat cache shared across all JSONL files, so clear it once per batch.
         let mut chats_changed = false;
         let mut cards_changed = false;
+        let mut groups_changed = false;
+        let mut settings_changed = false;
         for path in &paths {
             if let Some((character_id, file_name)) = path
                 .strip_prefix("chats/")
@@ -57,6 +59,20 @@ impl ContinuityEvents for ServiceCacheReconciler {
                     .await;
             } else if path.starts_with("characters/") && path.ends_with(".png") {
                 cards_changed = true;
+            } else if let Some(chat_id) = path
+                .strip_prefix("group chats/")
+                .and_then(|p| p.strip_suffix(".jsonl"))
+            {
+                groups_changed = true;
+                self.chat_history_coordinator
+                    .invalidate(&ChatHistoryLocator::Group {
+                        chat_id: chat_id.into(),
+                    })
+                    .await;
+            } else if path.starts_with("groups/") {
+                groups_changed = true;
+            } else if path.starts_with("settings/") || path.starts_with("User Avatars/") {
+                settings_changed = true;
             }
         }
         if chats_changed {
@@ -64,6 +80,13 @@ impl ContinuityEvents for ServiceCacheReconciler {
         }
         if cards_changed {
             self.character_service.clear_cache().await?;
+        }
+        if groups_changed {
+            self.group_chat_service.clear_cache().await?;
+            self.group_service.clear_cache().await?;
+        }
+        if settings_changed {
+            self.settings_service.reload().await?;
         }
         self.continuity_events.changed(paths).await
     }

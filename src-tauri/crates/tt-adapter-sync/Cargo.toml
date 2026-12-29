@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+tt-adapter-storage-core = { path = "../tt-adapter-storage-core" }
 async-trait = "0.1"
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "query", "tokio"] }
 axum-server = { version = "0.8", features = ["tls-rustls"] }
@@ -31,12 +32,16 @@ ttsync-fs = { workspace = true }
 ttsync-http = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
+zstd = { workspace = true }
 
-[target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["fs"] }
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 tempfile = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 async-dnssd = "0.5.1"
@@ -44,9 +49,6 @@ futures-util = "0.3"
 
 [target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))'.dependencies]
 mdns-sd = "0.21.3"
-
-[dev-dependencies]
-tempfile = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 mdns-sd = "0.21.3"
