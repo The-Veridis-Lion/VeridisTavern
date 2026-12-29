@@ -24,11 +24,11 @@
   <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-macOS-Universal.dmg"><img width="154" src="docs/images/veridis/macos.svg" alt="Download for macOS"></a>
   <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-Android-arm64-v8a.apk"><img width="154" src="docs/images/veridis/android.svg" alt="Download for Android"></a>
   <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-iPhone.ipa"><img width="154" src="docs/images/veridis/iphone.svg" alt="Download for iPhone"></a>
+  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-HarmonyOS-NEXT-arm64-v8a-unsigned.hap"><img width="154" src="docs/images/veridis/harmonyos.svg" alt="Download for HarmonyOS"></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-Windows-x64-Portable.zip">Windows portable</a> ·
-  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-HarmonyOS-NEXT-arm64-v8a-unsigned.hap">HarmonyOS NEXT (unsigned test build)</a> ·
   <a href="docs/Changes-1.1.0.en.md">What's new in 1.1.0</a> ·
   <a href="docs/Guide.en.md">User guide</a> ·
   <a href="https://docs.google.com/forms/d/e/1FAIpQLScxarD1kDH9K92EQIlzhECnR2ln9VhiJRnUWUn22M2ObOKw_w/viewform?usp=publish-editor">Report an issue</a>
