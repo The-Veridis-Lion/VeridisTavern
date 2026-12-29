@@ -24,11 +24,11 @@
   <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-macOS-Universal.dmg"><img width="154" src="docs/images/veridis/macos.svg" alt="下载 macOS"></a>
   <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-Android-arm64-v8a.apk"><img width="154" src="docs/images/veridis/android.svg" alt="下载 Android"></a>
   <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-iPhone.ipa"><img width="154" src="docs/images/veridis/iphone.svg" alt="下载 iPhone"></a>
+  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-HarmonyOS-NEXT-arm64-v8a-unsigned.hap"><img width="154" src="docs/images/veridis/harmonyos.svg" alt="下载 HarmonyOS"></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-Windows-x64-Portable.zip">Windows 免安装版</a> ·
-  <a href="https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.0/VeridisTavern-1.1.0-HarmonyOS-NEXT-arm64-v8a-unsigned.hap">HarmonyOS NEXT（未签名测试包）</a> ·
   <a href="docs/Changes-1.1.0.md">1.1.0 更新内容</a> ·
   <a href="https://docs.google.com/document/d/15UIQJF3X31NdXtbjE6JEnxiZlgLIPxy6Thwk0MIc3P8/edit">四端图文安装指南</a> ·
   <a href="https://docs.google.com/forms/d/e/1FAIpQLScxarD1kDH9K92EQIlzhECnR2ln9VhiJRnUWUn22M2ObOKw_w/viewform?usp=publish-editor">问题反馈</a>
