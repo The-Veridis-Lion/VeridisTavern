@@ -93,6 +93,16 @@ pub async fn load_st_prompt_placeholder(data_root: &Path) -> Result<String, Doma
 }
 
 impl FileSettingsRepository {
+    /// A read-only hint for first paint. Never assemble, migrate or publish settings here.
+    pub async fn startup_css(user_root: &Path) -> Option<String> {
+        let path = user_root.join(tt_contracts::settings::APPEARANCE_FILE);
+        let mut appearance: serde_json::Value = read_json_file(&path).await.ok()?;
+        match appearance.pointer_mut("/power_user/custom_css")?.take() {
+            serde_json::Value::String(css) if !css.is_empty() => Some(css),
+            _ => None,
+        }
+    }
+
     pub fn new(
         settings_dir: PathBuf,
         default_user_settings: UserSettings,

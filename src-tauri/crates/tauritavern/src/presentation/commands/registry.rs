@@ -158,6 +158,7 @@ fn registered_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
         super::safe_mode_commands::dismiss_safe_mode_prompt,
         super::safe_mode_commands::request_safe_mode,
         // Settings commands
+        super::settings_commands::get_startup_splash_css,
         super::settings_commands::get_tauritavern_settings,
         super::settings_commands::get_chat_backup_storage_stats,
         super::settings_commands::update_tauritavern_settings,

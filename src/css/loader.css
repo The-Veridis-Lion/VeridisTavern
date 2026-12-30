@@ -114,6 +114,20 @@
     box-sizing: border-box;
 }
 
+.vt-reading-splash #preloader #load-spinner::before {
+    visibility: hidden;
+}
+
+/* Some themes replace the spinner entirely with an external background image. */
+:where(#preloader) #load-spinner.vt-splash-pending::after {
+    content: '';
+    position: absolute;
+    width: 1em;
+    height: 1em;
+    background: currentColor;
+    clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+}
+
 :where(#preloader) .splash-message {
     grid-row: 3;
     align-self: start;

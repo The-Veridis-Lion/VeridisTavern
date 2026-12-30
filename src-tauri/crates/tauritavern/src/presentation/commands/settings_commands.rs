@@ -21,6 +21,19 @@ use tt_contracts::byte_commit::CommitBegin;
 use tt_contracts::chat::ChatBackupStorageStats;
 use tt_domain::models::settings::RequestProxySettings;
 
+/// The first document can paint before AppState exists. Keep recovery launches unstyled.
+#[tauri::command]
+pub async fn get_startup_splash_css(
+    paths: State<'_, crate::infrastructure::paths::RuntimePaths>,
+    safe_mode: State<'_, Arc<crate::app::SafeMode>>,
+) -> Result<Option<String>, CommandError> {
+    if safe_mode.rescue_requested() || safe_mode.prompt().is_some() {
+        return Ok(None);
+    }
+    let user_root = paths.data_root.join("default-user");
+    Ok(tt_adapter_storage_core::FileSettingsRepository::startup_css(&user_root).await)
+}
+
 #[tauri::command]
 pub async fn get_tauritavern_settings(
     app_state: State<'_, Arc<AppState>>,

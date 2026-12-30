@@ -12,6 +12,12 @@
     <meta name="robots" content="noindex, nofollow" />
     <meta name="theme-color" content="#333">
     <script>
+        // Fetch only the saved appearance in parallel with the shell stylesheets.
+        const startupHost = window.__TAURI__?.core;
+        if (startupHost?.invoke) {
+            document.documentElement.classList.add('vt-reading-splash');
+            window.__VT_SPLASH_CSS__ = startupHost.invoke('get_startup_splash_css').catch(() => null);
+        }
         // Restore the device-local appearance before the application modules load.
         try {
             if (localStorage.getItem('tauritavern:oled_background') !== null) {
@@ -27,6 +33,7 @@
             background-color: rgb(36, 36, 37);
         }
     </style>
+    <link rel="preload" as="script" href="scripts/tauri/startup/splash.js">
     <link rel="preload" as="style" href="style.css">
     <link rel="manifest" crossorigin="use-credentials" href="manifest.json">
     <link href="webfonts/NotoSans/stylesheet.css" rel="stylesheet">
@@ -69,6 +76,7 @@
             <div id="load-spinner" class="fa-spin" aria-hidden="true"></div>
             <h2 class="splash-message" role="status"></h2>
         </div>
+        <script async src="scripts/tauri/startup/splash.js"></script>
     </div>
     <div id="bg1"></div>
     <div id="character_context_menu" style="display: none;">
