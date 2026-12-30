@@ -1,0 +1,77 @@
+name: VeridisTavern 1.1.2 HarmonyOS unsigned
+on:
+  push:
+    branches: ['test/vt-harmony-112b-1230']
+    paths: ['.github/workflows/vt112-harmony.yml']
+permissions:
+  contents: read
+env:
+  EXPECTED_SOURCE_TREE: 0c6839316af1d5c4e97269eead1e05d4cff35474
+  EXPECTED_SOURCE_COMMIT: e4dbc976bdd75270c47eebc1984929ae02acc4f1
+  HARMONY_IMAGE: ghcr.io/leenhawk/tauri-harmony@sha256:01cfb6a9fa7fa35f1cf756fb89d4333d272820b66fe8dcf032375911eebddfdd
+jobs:
+  build:
+    if: github.repository == 'The-Veridis-Lion/VeridisTavern' && github.actor == 'The-Veridis-Lion' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 105
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact release source and prepare isolated image input
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$EXPECTED_SOURCE_COMMIT"
+          test "$(git rev-parse "$EXPECTED_SOURCE_COMMIT^{tree}")" = "$EXPECTED_SOURCE_TREE"
+          export GIT_INDEX_FILE="$RUNNER_TEMP/harmony-source-index"
+          git read-tree HEAD
+          git rm -r --cached -q .github
+          test "$(git write-tree)" = "$EXPECTED_SOURCE_TREE"
+          node scripts/ci/verify-release-version.mjs v1.1.2
+          mkdir -p "$RUNNER_TEMP/harmony-input/source" "$RUNNER_TEMP/out"
+          git archive "$EXPECTED_SOURCE_COMMIT" | tar -x -C "$RUNNER_TEMP/harmony-input/source"
+          cp .github/harmony-112/* "$RUNNER_TEMP/harmony-input/"
+          python3 -B - "$RUNNER_TEMP/harmony-input/source-record.json" "$EXPECTED_SOURCE_TREE" "$EXPECTED_SOURCE_COMMIT" "$HARMONY_IMAGE" <<'PY'
+          import json,sys
+          from pathlib import Path
+          r=json.loads(Path(sys.argv[1]).read_bytes())
+          assert r['releaseSourceTree']==sys.argv[2] and r['releaseSourceCommit']==sys.argv[3]
+          assert r['toolchainImage']==sys.argv[4] and r['version']=='1.1.2' and not r['harmonyAdaptations']
+          PY
+          printf 'workflow_commit=%s\nsource_commit=%s\nsource_tree=%s\nimage=%s\n' "$GITHUB_SHA" "$EXPECTED_SOURCE_COMMIT" "$EXPECTED_SOURCE_TREE" "$HARMONY_IMAGE" > "$RUNNER_TEMP/out/source.txt"
+      - name: Build and verify unsigned HarmonyOS NEXT ARM64 in pinned SDK image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull "$HARMONY_IMAGE"
+          docker run --rm \
+            -v "$RUNNER_TEMP/harmony-input:/input:ro" \
+            -v "$RUNNER_TEMP/out:/output" \
+            -e CI=true -e CARGO_BUILD_JOBS=4 \
+            -e HARMONY_TOOLS_DIR=/opt/harmony \
+            -e DEVECO_SDK_HOME=/opt/harmony/command-line-tools/sdk \
+            -e OHOS_HOME=/opt/harmony/command-line-tools/sdk/default/openharmony \
+            -e RUSTUP_HOME=/usr/local/rustup -e CARGO_HOME=/usr/local/cargo \
+            -e PATH=/opt/ohos-tools/bin:/opt/harmony/command-line-tools/bin:/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            --entrypoint /bin/bash "$HARMONY_IMAGE" -c '
+            set -euo pipefail
+            export PATH=/opt/ohos-tools/bin:/opt/harmony/command-line-tools/bin:/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+            for command in ohrs cargo pnpm hvigorw python3; do command -v "$command"; done
+            bash /input/build.sh aarch64 /output |& tee /output/build.log
+            work=$(sed -n "s/^HarmonyOS build work directory: //p" /output/build.log)
+            test -n "$work"
+            bash /input/verify-linux.sh "$work" |& tee /output/embedded-and-signature.log
+            python3 -B /input/verify-artifact.py /output/VeridisTavern-1.1.2-HarmonyOS-NEXT-arm64-v8a-unsigned.hap | tee /output/verified.json
+            cd /output
+            sha256sum -c VeridisTavern-1.1.2-HarmonyOS-NEXT-arm64-v8a-unsigned.hap.sha256
+            chmod a+r /output/*
+            '
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vt112-harmony-unsigned
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
