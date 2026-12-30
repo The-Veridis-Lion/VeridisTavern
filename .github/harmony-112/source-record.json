@@ -1,0 +1,9 @@
+{
+  "releaseSourceTree": "0c6839316af1d5c4e97269eead1e05d4cff35474",
+  "releaseSourceCommit": "e4dbc976bdd75270c47eebc1984929ae02acc4f1",
+  "version": "1.1.2",
+  "checkedReleaseFiles": 2662,
+  "harmonyAdaptations": {},
+  "toolchainImage": "ghcr.io/leenhawk/tauri-harmony@sha256:01cfb6a9fa7fa35f1cf756fb89d4333d272820b66fe8dcf032375911eebddfdd",
+  "releasePatchHashes": {}
+}
