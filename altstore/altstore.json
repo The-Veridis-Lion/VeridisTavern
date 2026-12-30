@@ -10,6 +10,14 @@
       "iconURL": "https://raw.githubusercontent.com/The-Veridis-Lion/VeridisTavern/v1.0.5/src-tauri/crates/tauritavern/gen/apple/Assets.xcassets/RosePath.appiconset/Icon.png",
       "versions": [
         {
+          "version": "1.1.2",
+          "buildVersion": "1.1.2",
+          "minOSVersion": "15.0",
+          "size": 69292297,
+          "date": "2026-12-30T23:07:17Z",
+          "downloadURL": "https://github.com/The-Veridis-Lion/VeridisTavern/releases/download/v1.1.2/VeridisTavern-1.1.2-iPhone.ipa"
+        },
+        {
           "version": "1.1.1",
           "buildVersion": "1.1.1",
           "minOSVersion": "15.0",
