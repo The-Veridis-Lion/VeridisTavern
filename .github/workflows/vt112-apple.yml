@@ -1,0 +1,139 @@
+name: VeridisTavern 1.1.2 Apple
+on:
+  push:
+    branches: ['release-ci-112']
+    paths: ['.github/workflows/vt112-apple.yml']
+permissions:
+  contents: read
+env:
+  VT_SOURCE_TREE: '0c6839316af1d5c4e97269eead1e05d4cff35474'
+  TAURITAVERN_BUILD_BRANCH: main
+  TAURITAVERN_BUILD_REVISION: v1.1.2
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  RUSTUP_TOOLCHAIN: stable
+defaults:
+  run:
+    shell: bash
+jobs:
+  macos:
+    if: github.repository == 'The-Veridis-Lion/VeridisTavern' && github.actor == 'The-Veridis-Lion' && github.event.repository.private == false
+    runs-on: macos-26-intel
+    timeout-minutes: 115
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Match the approved source tree
+        run: |
+          set -euo pipefail
+          export GIT_INDEX_FILE="$RUNNER_TEMP/source-index"
+          git read-tree HEAD
+          git rm -r --cached -q -- .github
+          test "$(git write-tree)" = "$VT_SOURCE_TREE"
+          echo "Verified 1.1.2 source $VT_SOURCE_TREE"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Select build tools and validate defaults
+        run: |
+          set -euo pipefail
+          node scripts/ci/verify-release-version.mjs v1.1.2
+          node -e 'const s = require("./default/content/settings.json"); if (s.power_user.theme !== "Veridis Lantern" || s.background.name !== "Veridis Valley.png") throw Error("Unexpected defaults")'
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustc --version
+          npm install --global pnpm@11.22.0 --no-fund --no-audit
+      - name: Build the universal DMG
+        run: |
+          set -euo pipefail
+          bash scripts/platforms/macos-build.sh "$RUNNER_TEMP/out"
+          cd "$RUNNER_TEMP/out"
+          shasum -a 256 -c VeridisTavern-1.1.2-macOS-Universal.dmg.sha256
+          printf 'commit=%s\nsource_tree=%s\n' "$GITHUB_SHA" "$VT_SOURCE_TREE" > source.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vt112-macos
+          path: |
+            ${{ runner.temp }}/out/VeridisTavern-1.1.2-macOS-Universal.dmg
+            ${{ runner.temp }}/out/VeridisTavern-1.1.2-macOS-Universal.dmg.sha256
+            ${{ runner.temp }}/out/source.txt
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+
+  ios:
+    if: github.repository == 'The-Veridis-Lion/VeridisTavern' && github.actor == 'The-Veridis-Lion' && github.event.repository.private == false
+    runs-on: xcode-27
+    timeout-minutes: 115
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Match the approved source tree
+        run: |
+          set -euo pipefail
+          export GIT_INDEX_FILE="$RUNNER_TEMP/source-index"
+          git read-tree HEAD
+          git rm -r --cached -q -- .github
+          test "$(git write-tree)" = "$VT_SOURCE_TREE"
+          echo "Verified 1.1.2 source $VT_SOURCE_TREE"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Select build tools and validate defaults
+        run: |
+          set -euo pipefail
+          node scripts/ci/verify-release-version.mjs v1.1.2
+          node -e 'const s = require("./default/content/settings.json"); if (s.power_user.theme !== "Veridis Lantern" || s.background.name !== "Veridis Valley.png") throw Error("Unexpected defaults")'
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustc --version
+          npm install --global pnpm@11.22.0 --no-fund --no-audit
+      - name: Select Xcode with an iOS 27 SDK
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          for xcode in /Applications/Xcode_27.2.app /Applications/Xcode_27*.app /Applications/Xcode.app; do
+            test -d "$xcode/Contents/Developer" || continue
+            export DEVELOPER_DIR="$xcode/Contents/Developer"
+            sdk=$(xcrun --sdk iphoneos --show-sdk-version) || continue
+            [[ "$sdk" == 27.* ]] || continue
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+            xcodebuild -version
+            exit 0
+          done
+          echo "::error::Missing Xcode with iOS 27"
+          exit 1
+      - name: Check the incremented iPhone build number
+        run: |
+          python3 - <<'PY'
+          import plistlib
+          from pathlib import Path
+
+          root = Path("src-tauri/crates/tauritavern/gen/apple")
+          with (root / "tauritavern_iOS/Info.plist").open("rb") as stream:
+              info = plistlib.load(stream)
+          for key in ("CFBundleShortVersionString", "CFBundleVersion"):
+              if info.get(key) != "1.1.2":
+                  raise SystemExit(f"{key} should be 1.1.2, found {info.get(key)!r}")
+          PY
+      - name: Build and inspect the iOS app
+        run: |
+          set -euo pipefail
+          bash scripts/platforms/ios-build.sh device "$RUNNER_TEMP/out"
+          cd "$RUNNER_TEMP/out"
+          shasum -a 256 -c VeridisTavern-1.1.2-iPhone.ipa.sha256
+          printf 'commit=%s\nsource_tree=%s\n' "$GITHUB_SHA" "$VT_SOURCE_TREE" > source.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vt112-iphone
+          path: |
+            ${{ runner.temp }}/out/VeridisTavern-1.1.2-iPhone.ipa
+            ${{ runner.temp }}/out/VeridisTavern-1.1.2-iPhone.ipa.sha256
+            ${{ runner.temp }}/out/source.txt
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0

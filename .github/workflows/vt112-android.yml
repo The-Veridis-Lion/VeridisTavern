@@ -1,0 +1,85 @@
+name: VeridisTavern 1.1.2 Android
+on:
+  push:
+    branches: ['release-ci-112']
+    paths: ['.github/workflows/vt112-android.yml']
+permissions:
+  contents: read
+env:
+  EXPECTED_SOURCE_TREE: '0c6839316af1d5c4e97269eead1e05d4cff35474'
+  TAURITAVERN_BUILD_BRANCH: main
+  TAURITAVERN_BUILD_REVISION: v1.1.2
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+
+jobs:
+  build:
+    if: github.repository == 'The-Veridis-Lion/VeridisTavern' && github.actor == 'The-Veridis-Lion' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 105
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Check source tree and package version
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_INDEX_FILE="$RUNNER_TEMP/source-index"
+          git read-tree HEAD
+          git rm -r --cached -q .github
+          test "$(git write-tree)" = "$EXPECTED_SOURCE_TREE"
+          printf 'source_tree=%s\n' "$EXPECTED_SOURCE_TREE"
+          node scripts/ci/verify-release-version.mjs v1.1.2
+          test ! -e src-tauri/crates/tauritavern/gen/android/keystore.properties
+      - name: Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libglib2.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Install locked frontend dependencies
+        run: |
+          set -euo pipefail
+          npm install --global pnpm@11.22.0
+          pnpm install --frozen-lockfile
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: temurin
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools platforms;android-36 build-tools;36.0.0
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r29
+          link-to-sdk: true
+      - name: Build and verify the unsigned ARM64 APK
+        shell: bash
+        env:
+          NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          bash scripts/platforms/android-build.sh unsigned-arm64
+          cd dist/android
+          filename=VeridisTavern-1.1.2-Android-arm64-v8a-unsigned
+          sha256sum -c "$filename.apk.sha256"
+          grep -Fx "commit=$GITHUB_SHA" "$filename.txt"
+          grep -Fx 'mode=unsigned-arm64' "$filename.txt"
+          cat "$filename.apk.sha256"
+          mkdir "$RUNNER_TEMP/out"
+          cp "$filename.apk" "$filename.apk.sha256" "$filename.txt" "$RUNNER_TEMP/out/"
+          printf 'commit=%s\nsource_tree=%s\n' "$GITHUB_SHA" "$EXPECTED_SOURCE_TREE" > "$RUNNER_TEMP/out/source.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vt112-android-unsigned
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
