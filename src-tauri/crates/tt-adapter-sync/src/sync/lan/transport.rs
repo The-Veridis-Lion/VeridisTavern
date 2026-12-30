@@ -303,9 +303,7 @@ pub(super) async fn read_limited(
     match response.status() {
         StatusCode::OK => {}
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(denied()),
-        StatusCode::CONFLICT => {
-            return Err(DomainError::Conflict("Continuity data changed".into()));
-        }
+        StatusCode::CONFLICT => return Err(changed()),
         StatusCode::NOT_FOUND => {
             return Err(DomainError::NotFound("Continuity unavailable".into()));
         }
@@ -343,6 +341,10 @@ pub(super) async fn read_limited(
 
 fn denied() -> DomainError {
     DomainError::AuthenticationError("Continuity access denied".into())
+}
+
+pub(super) fn changed() -> DomainError {
+    DomainError::Conflict("Continuity data changed".into())
 }
 
 fn invalid() -> DomainError {

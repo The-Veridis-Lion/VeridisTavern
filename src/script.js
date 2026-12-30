@@ -191,6 +191,7 @@ import {
     applyPowerUserSettings,
     applyInitialChatTheme,
     applyStartupAppearance,
+    setThemeStylesheet,
     waitForInitialChatTheme,
     prepareGenerationControls,
     generatedTextFiltered,
@@ -605,9 +606,9 @@ export let name1 = default_user_name;
 export let name2 = systemUserName;
 /** @type {ChatMessage[]} */
 export let chat = [];
-// A failed body write or interrupted stream must keep the current view local.
-// A metadata-only commit cannot confirm an uncertain body. Reloading a complete
-// snapshot explicitly replaces the in-memory state, including that uncertainty.
+// A saved interruption is chat content. Only an uncommitted body or a pending
+// write belongs here. Each write gets its own identity in confirmCurrentWrite.
+const unsavedReply = { body: true };
 let unconfirmedChat = null;
 const reportedReplySaveErrors = new WeakSet();
 
@@ -1230,9 +1231,13 @@ async function firstLoadInit() {
             window.__TAURITAVERN__.iosPolicy = bootstrapMetadata.ios_policy;
         }
         applyIosPolicyUiProjection();
-        const extensionsEnabled = Boolean(settingsSnapshot?.enable_extensions)
-            && settingsSnapshot?.result != 'file not find'
-            && Boolean(settingsSnapshot?.settings);
+        const initialSettings = parseSettingsSnapshot(settingsSnapshot);
+        // Start the theme's own splash assets while core modules initialize, without waiting for them.
+        const css = initialSettings?.power_user?.custom_css;
+        if (css && /#(?:preloader|loader|load-spinner)\b|\.splash-(?:screen|logo|message)\b/.test(css)) {
+            setThemeStylesheet(css);
+        }
+        const extensionsEnabled = Boolean(settingsSnapshot?.enable_extensions && initialSettings);
         const extensionsDiscoveryPromise = extensionsEnabled ? startOfflineExtensionsDiscovery() : null;
         primeSecretStateSnapshot(bootstrapMetadata.secret_state);
         await readSecretState();
@@ -1253,7 +1258,7 @@ async function firstLoadInit() {
         await initPresetManager();
         await initSystemMessages();
         await userStylesheetReady;
-        await applySettingsSnapshot(settingsSnapshot);
+        await applySettingsSnapshot(settingsSnapshot, null, initialSettings);
         initPresetEditor();
         void prefetchBackgrounds();
         await checkOpenRouterAuth();
@@ -2370,8 +2375,7 @@ export function cancelDebouncedChatSave() {
 }
 
 export function hasPendingChatSave() {
-    return isChatSaving || Boolean(pendingChatSaveTask || unconfirmedChat)
-        || (!selected_group && chat.at(-1)?.extra?.veridis_incomplete === true);
+    return isChatSaving || Boolean(pendingChatSaveTask || unconfirmedChat);
 }
 
 /**
@@ -4810,6 +4814,8 @@ class StreamingProcessor {
             await this.#checkDomElements(messageId);
             if (!isCurrent()) return;
             const currentTime = new Date();
+            // A plugin may have saved an earlier chunk while the stream continued.
+            unconfirmedChat = unsavedReply;
             chat[messageId].mes = processedText;
             chat[messageId].gen_started = this.timeStarted;
             chat[messageId].gen_finished = currentTime;
@@ -8517,8 +8523,9 @@ export async function saveReply({ type, getMessage, fromStreaming = false, title
 
     // Extensions can commit during MESSAGE_RECEIVED, before the final checkpoint.
     // Mark even the interim version, and clear it only on successful completion.
-    const keepLocal = !selected_group && (fromStreaming || incomplete);
-    if (keepLocal && ['swipe', 'append', 'appendFinal', 'continue'].includes(type)) lastMessage.extra.veridis_incomplete = true;
+    const markIncomplete = !selected_group && (fromStreaming || incomplete);
+    if (fromStreaming || incomplete) unconfirmedChat = unsavedReply;
+    if (markIncomplete && ['swipe', 'append', 'appendFinal', 'continue'].includes(type)) lastMessage.extra.veridis_incomplete = true;
     else if (!selected_group && type === 'swipe') delete lastMessage.extra.veridis_incomplete;
 
     let oldMessage = '';
@@ -8630,7 +8637,7 @@ export async function saveReply({ type, getMessage, fromStreaming = false, title
                 ...(promptCache ? { prompt_cache: promptCache } : {}),
                 ...(native !== null && native !== undefined ? { native } : {}),
                 ...(replayMetadata ? { provider_replay: replayMetadata } : {}),
-                ...(keepLocal ? { veridis_incomplete: true } : {}),
+                ...(markIncomplete ? { veridis_incomplete: true } : {}),
             },
         };
 
@@ -9888,10 +9895,14 @@ function reloadLoop() {
     }
 }
 
-async function applySettingsSnapshot(data, initLoaderHandle = null) {
+function parseSettingsSnapshot(data) {
+    return data.result != 'file not find' && data.settings ? JSON.parse(data.settings) : null;
+}
+
+async function applySettingsSnapshot(data, initLoaderHandle = null, snapshot = parseSettingsSnapshot(data)) {
     const adjustments = [];
-    if (data.result != 'file not find' && data.settings) {
-        settings = JSON.parse(data.settings);
+    if (snapshot) {
+        settings = snapshot;
         captureSettingsSaveState(settings, data.tauritavern_settings_revision);
         if (settings.username !== undefined && settings.username !== '') {
             name1 = settings.username;

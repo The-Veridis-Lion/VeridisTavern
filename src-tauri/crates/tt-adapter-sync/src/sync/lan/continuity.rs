@@ -18,8 +18,8 @@ use files::Files;
 use plan::{Index, Link, Links, Pull};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
-    path::PathBuf,
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -457,13 +457,48 @@ impl Continuity {
             policy.selection.characters &= request.characters;
             policy.selection.worlds &= worlds;
         }
-        let mut incoming = remote
+        let incoming = remote
             .selected_manifest(reciprocal, &policy.selection)
             .await?;
         incoming.check()?;
+        let mut confirmed = incoming.confirmed == Some(true);
         // A manifest request can itself trigger the partner's pull. Never take
         // the apply lock before that request, or block serving files with it.
         let _apply = self.0.applying.lock().await;
+        if let Some(rejected) = self
+            .apply(&remote, &policy, incoming, peer, &p, epoch)
+            .await?
+        {
+            // A simultaneous pull can change a published revision after the
+            // peer sends its manifest. Replan once against the current files
+            // and links, without starting another reciprocal pull.
+            self.state().check(epoch)?;
+            let current = remote.selected_manifest(false, &policy.selection).await?;
+            current.check()?;
+            confirmed &= current.confirmed == Some(true);
+            if current.files.get(&rejected.source) == Some(&rejected.hash)
+                || self
+                    .apply(&remote, &policy, current, peer, &p, epoch)
+                    .await?
+                    .is_some()
+            {
+                return Err(super::transport::changed());
+            }
+        }
+        self.state().check(epoch)?;
+        Ok(confirmed)
+    }
+
+    // Returns the rejected source revision if a peer refuses a file with 409.
+    async fn apply(
+        &self,
+        remote: &Remote,
+        policy: &policy::Policy,
+        mut incoming: Manifest,
+        peer: &DeviceId,
+        p: &Path,
+        epoch: u64,
+    ) -> Result<Option<Pull>> {
         self.state().check(epoch)?;
         incoming.files.retain(|path, _| policy.allows(path));
         incoming.links.retain(|path, _| policy.allows(path));
@@ -489,8 +524,8 @@ impl Continuity {
                     Ok((local, bindings))
                 })
                 .await?;
-            let docs = self.add_preferences(&policy, &mut local).await?;
-            let mut book = Book::load(&p, &local).await?;
+            let docs = self.add_preferences(policy, &mut local).await?;
+            let mut book = Book::load(p, &local).await?;
             let before = book.links.clone();
             let mut transfers = plan::plan(&local, &mut book.links, &incoming, label)?;
             let mut updated = false;
@@ -536,8 +571,27 @@ impl Continuity {
                     .collect::<BTreeMap<_, _>>(),
             );
             if aliases.keys().any(|p| p.starts_with("group chats/")) {
+                let planned: BTreeSet<_> = transfers
+                    .iter()
+                    .filter(|item| item.source.starts_with("groups/"))
+                    .map(|item| item.source.clone())
+                    .collect();
                 for (path, hash) in &local {
-                    if !path.starts_with("groups/") || incoming.files.get(path) != Some(hash) {
+                    if !path.starts_with("groups/") || planned.contains(path) {
+                        continue;
+                    }
+                    let Some(remote_hash) = incoming.files.get(path) else {
+                        continue;
+                    };
+                    // The peer can acknowledge the group index before our
+                    // copy has attached the transferred history to it.
+                    if hash != remote_hash
+                        && !book.links.get(path).is_some_and(|link| {
+                            link.other == *path
+                                && link.local_hash == *hash
+                                && link.other_hash == *remote_hash
+                        })
+                    {
                         continue;
                     }
                     let (name, expected, map) = (path.clone(), hash.clone(), aliases.clone());
@@ -549,7 +603,7 @@ impl Continuity {
                             source: path.clone(),
                             dest: path.clone(),
                             expected: Some(hash.clone()),
-                            hash: hash.clone(),
+                            hash: remote_hash.clone(),
                             fork: false,
                         });
                     }
@@ -579,7 +633,7 @@ impl Continuity {
             }
             if updated || before != book.links {
                 self.state().check(epoch)?;
-                write_json_file(&p, &book).await?;
+                write_json_file(p, &book).await?;
             }
             let group_bases: Index = local
                 .into_iter()
@@ -601,15 +655,18 @@ impl Continuity {
             for mut item in transfers {
                 self.state().check(epoch)?;
                 let group_base = group_bases.get(&item.source);
-                let (data, mut link) = self
+                let Some((data, mut link)) = self
                     .fetch(
-                        &remote,
+                        remote,
                         &mut item,
                         names.clone(),
                         aliases.clone(),
                         group_base,
                     )
-                    .await?;
+                    .await?
+                else {
+                    return Ok(Some(item));
+                };
                 let _permit = self
                     .0
                     .gate
@@ -646,7 +703,7 @@ impl Continuity {
                         serde_json::from_slice(&applied.baseline).map_err(|_| paused())?,
                     );
                     book.links.insert(item.dest, link);
-                    write_json_file(&p, &book).await?;
+                    write_json_file(p, &book).await?;
                     continue;
                 }
                 let _store_guard = if item.dest.starts_with("extension-store/") {
@@ -656,7 +713,7 @@ impl Continuity {
                 };
                 if item.fork {
                     book.pending = Some((item.dest.clone(), link.clone()));
-                    write_json_file(&p, &book).await?;
+                    write_json_file(p, &book).await?;
                 }
                 let dest = item.dest.clone();
                 let hash = link.local_hash.clone();
@@ -671,18 +728,16 @@ impl Continuity {
                 changed.push(item.dest.clone());
                 book.pending = None;
                 plan::bind(&mut book.links, item.dest, link);
-                write_json_file(&p, &book).await?;
+                write_json_file(p, &book).await?;
             }
-            Ok(())
+            Ok(None)
         }
         .await;
         // Reconcile completed writes even if the link dropped midway through a batch.
         if !changed.is_empty() {
             self.0.events.changed(changed).await?;
         }
-        result?;
-        self.state().check(epoch)?;
-        Ok(incoming.confirmed == Some(true))
+        result
     }
 
     async fn fetch(
@@ -692,7 +747,7 @@ impl Continuity {
         names: Arc<BTreeMap<String, String>>,
         aliases: Arc<BTreeMap<String, String>>,
         group_base: Option<&String>,
-    ) -> Result<(Vec<u8>, Link)> {
+    ) -> Result<Option<(Vec<u8>, Link)>> {
         let group_history = item.source.starts_with("group chats/");
         let group = item.source.starts_with("groups/");
         let chat = item.source.starts_with("chats/") || group_history;
@@ -714,7 +769,10 @@ impl Continuity {
                 })
                 .await?;
         }
-        let raw = remote.file(req.clone()).await?;
+        let raw = match remote.file(req.clone()).await {
+            Err(DomainError::Conflict(_)) => return Ok(None),
+            result => result?,
+        };
         if group
             && item.fork
             && let Some(hash) = group_base
@@ -765,7 +823,7 @@ impl Continuity {
                 local_hash: delta::digest(&data),
                 other_hash: req.hash,
             };
-            Ok((data, link))
+            Ok(Some((data, link)))
         })
         .await
         .map_err(|e| DomainError::InternalError(e.to_string()))?

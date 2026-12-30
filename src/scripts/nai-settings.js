@@ -1,4 +1,4 @@
-import { restoreNumericInput, showNumericAdjustments } from './dom-handlers.js';
+import { onSettingInput, restoreNumericInput, showNumericAdjustments } from './dom-handlers.js';
 import { initSortableList } from './sortable-list.js';
 import { t } from './i18n.js';
 import { toUserFacingErrorText } from './util/user-facing-error.js';
@@ -801,14 +801,12 @@ export async function getStatusNovel() {
 }
 
 export function initNovelAISettings() {
-    sliders.forEach(slider => {
-        $(document).on('input', slider.sliderId, function () {
-            const value = $(this).val();
-            const formattedValue = slider.format(value);
-            nai_settings[slider.name] = this.type === 'range' ? Number(value) : value;
-            $(slider.counterId).val(formattedValue);
-            saveSettingsDebounced();
-        });
+    onSettingInput(sliders.map(slider => [slider.sliderId.slice(1), slider]), function (slider) {
+        const value = $(this).val();
+        const formattedValue = slider.format(value);
+        nai_settings[slider.name] = this.type === 'range' ? Number(value) : value;
+        $(slider.counterId).val(formattedValue);
+        saveSettingsDebounced();
     });
 
     $('#api_button_novel').on('click', async function (e) {

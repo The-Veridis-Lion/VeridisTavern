@@ -1,9 +1,11 @@
 import { getWindowSnapshot, subscribeWindowSnapshot } from './util/window-layout.js';
+import { hostPlatform } from './util/host-identity.js';
 
 let invoke = null;
 let scheduled = false;
 let lastWallpaper = null;
 let lastColor = null;
+let iosColorSample = null;
 
 /** First-party background writers use this entry, including chat locks and generated images. */
 export function applyWindowBackdrop({ image, fitting, veridisDefault = false } = {}) {
@@ -27,21 +29,53 @@ export function applyWindowBackdrop({ image, fitting, veridisDefault = false } =
 
 export function installWindowBackdrop(context) {
     invoke = context.safeInvoke;
+    if (hostPlatform() === 'ios') {
+        // Resolve the system canvas color without changing the WebView's controls or theme.
+        iosColorSample = document.createElement('canvas');
+        iosColorSample.hidden = true;
+        iosColorSample.style.setProperty('display', 'none', 'important');
+        iosColorSample.style.setProperty('color-scheme', 'light dark', 'important');
+        iosColorSample.style.setProperty('color', 'Canvas', 'important');
+        document.body.append(iosColorSample);
+
+        const sync = () => applyWindowBackdrop();
+        // Themes and extensions can also change the page colors through root attributes.
+        const observer = new MutationObserver(sync);
+        const options = { attributeFilter: ['class', 'style'] };
+        observer.observe(document.documentElement, options);
+        observer.observe(document.body, options);
+        matchMedia('(prefers-color-scheme: dark)').addEventListener('change', sync);
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) sync();
+        });
+        document.addEventListener('transitionend', event => {
+            if (event.propertyName === 'background-color' &&
+                (event.target === document.body || event.target === document.documentElement)) sync();
+        });
+    }
     subscribeWindowSnapshot(() => applyWindowBackdrop());
+}
+
+function readBackdropColor() {
+    const canvas = iosColorSample ?? document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const paint = canvas.getContext('2d');
+    paint.fillStyle = iosColorSample ? getComputedStyle(iosColorSample).color : 'white';
+    paint.fillRect(0, 0, 1, 1);
+    if (iosColorSample) {
+        paint.fillStyle = getComputedStyle(document.documentElement).backgroundColor;
+        paint.fillRect(0, 0, 1, 1);
+    }
+    paint.fillStyle = getComputedStyle(document.body).backgroundColor;
+    paint.fillRect(0, 0, 1, 1);
+    return Array.from(paint.getImageData(0, 0, 1, 1).data).slice(0, 3);
 }
 
 async function publishBackdrop() {
     const windowSnapshot = getWindowSnapshot();
     const background = document.getElementById('bg1');
     const style = getComputedStyle(background);
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 1;
-    const paint = canvas.getContext('2d');
-    paint.fillStyle = 'white';
-    paint.fillRect(0, 0, 1, 1);
-    paint.fillStyle = getComputedStyle(document.body).backgroundColor;
-    paint.fillRect(0, 0, 1, 1);
-    const color = Array.from(paint.getImageData(0, 0, 1, 1).data).slice(0, 3);
+    const color = readBackdropColor();
     const visible = style.display !== 'none' && style.visibility === 'visible';
     let resourcePath = null;
     if (visible && style.backgroundImage !== 'none') {

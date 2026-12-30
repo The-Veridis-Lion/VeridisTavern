@@ -39,6 +39,8 @@ export function createStartupStatusOverlay() {
     return {
         setText(text) {
             element.textContent = String(text ?? '');
+            const message = document.querySelector('#preloader .splash-message');
+            if (message) message.textContent = element.textContent;
         },
         remove() {
             element.remove();
@@ -51,6 +53,8 @@ export function createStartupStatusOverlay() {
  * @param {unknown} error
  */
 export function showStartupFailure(error) {
+    // An import failure can happen before firstLoadInit's cleanup runs.
+    document.getElementById('preloader')?.remove();
     const stage = globalThis.__TAURITAVERN_STARTUP_STAGE__;
     const details = [extractErrorText(error), stage && `Stage: ${stage}`, /** @type {any} */ (error)?.stack]
         .filter(Boolean).join('\n');

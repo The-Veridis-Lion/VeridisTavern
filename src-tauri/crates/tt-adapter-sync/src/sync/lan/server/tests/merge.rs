@@ -144,7 +144,13 @@ async fn two_native_peers_merge_and_recover() {
         fs::read_to_string(pc.join("worlds/new.json")).unwrap(),
         book("another")
     );
-    put(&phone, story, &chat("", "route P"));
+    // A persisted interruption is a real branch, including the active swipe and its marker.
+    let interrupted = r#"{"mes":"route P","swipes":["route P","other"],"swipe_id":0,"extra":{"veridis_incomplete":true}}"#;
+    put(
+        &phone,
+        story,
+        &format!("{}\n{interrupted}", chat("", "pc continued")),
+    );
     put(&pc, story, &chat("", "route C"));
     put(&phone, "worlds/new.json", &book("P1"));
     put(&pc, "worlds/new.json", &book("C1"));
@@ -158,7 +164,7 @@ async fn two_native_peers_merge_and_recover() {
             assert_eq!(routes.len(), 4, "{routes:?}");
             assert!(
                 routes.iter().any(|r| r.contains("route C"))
-                    && routes.iter().any(|r| r.contains("route P"))
+                    && routes.iter().any(|r| r.lines().last() == Some(interrupted))
             );
             let worlds = contents(&root.join("worlds"));
             assert_eq!(worlds.len(), 5, "{worlds:?}");
@@ -193,6 +199,11 @@ async fn two_native_peers_merge_and_recover() {
     for root in [&phone, &pc] {
         assert_eq!(contents(&root.join("worlds")).len(), 7);
         assert_eq!(contents(&root.join("chats/Hero")).len(), 5);
+        assert!(
+            contents(&root.join("chats/Hero"))
+                .iter()
+                .any(|r| r.lines().last() == Some(interrupted))
+        );
         assert!(
             root.join("worlds/offline.json").exists()
                 && root.join("chats/Hero/offline.jsonl").exists()

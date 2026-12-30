@@ -1,5 +1,5 @@
 //! Narrow, blocking filesystem boundary for paired-device continuity.
-//! Only complete, published character cards, single-character chats and lorebooks cross it.
+//! Only published files cross it. Interrupted replies are part of a saved chat.
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{File, Metadata};
 use std::io::{self, Cursor, Read, Write};
@@ -185,16 +185,6 @@ pub(super) fn validate_chat(data: &[u8]) -> Result<Option<String>, DomainError> 
             continue;
         }
         if !line.starts_with('{') || serde_json::from_str::<&RawValue>(line).is_err() {
-            return Err(invalid());
-        }
-        // The UI may persist the interrupted text locally. A restart must
-        // not turn that draft into a completed turn on another device.
-        if line.contains("veridis_incomplete")
-            && serde_json::from_str::<Value>(line)
-                .map_err(|_| invalid())?
-                .pointer("/extra/veridis_incomplete")
-                == Some(&Value::Bool(true))
-        {
             return Err(invalid());
         }
     }
@@ -1019,18 +1009,19 @@ mod tests {
     }
 
     #[test]
-    fn incomplete_generations_stay_local_after_restart() {
+    fn an_interrupted_reply_is_valid_but_a_truncated_record_is_not() {
         assert!(
             validate_chat(
                 br#"{"chat_metadata":{}}
-{"mes":"draft","extra":{"veridis_incomplete":true}}"#
+{"mes":"draft","extra":{"veridis_incomplete":true}"#
             )
             .is_err()
         );
         assert!(
             validate_chat(
                 br#"{"chat_metadata":{}}
-{"mes":"veridis_incomplete","extra":{}}"#
+{"mes":"draft","extra":{"veridis_incomplete":true}}
+{"mes":"next"}"#
             )
             .is_ok()
         );

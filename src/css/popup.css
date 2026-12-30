@@ -337,3 +337,106 @@ body.no-blur .popup[open]::backdrop {
     resize: none;
     overflow: auto;
 }
+
+.popup.vt-retry-popup {
+    width: 620px;
+    height: 560px;
+    min-height: 0;
+    padding: 12px clamp(6px, 2vw, 18px);
+}
+
+body .popup.vt-retry-popup .popup-body {
+    height: 100%;
+    min-height: 0;
+}
+
+.vt-retry-popup .popup-content {
+    flex: 1 1 0;
+}
+
+.vt-retry-layout {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    gap: 10px;
+    --retry-divider: color-mix(in srgb, currentColor 15%, transparent);
+}
+
+.vt-retry-layout > :not(ul) {
+    flex-shrink: 0;
+    margin: 0;
+}
+
+.vt-retry-fields {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: end;
+    gap: 10px;
+}
+
+.vt-retry-fields input {
+    display: block;
+    min-width: 0;
+    margin: 6px 0 0;
+    background-color: color-mix(in srgb, currentColor 7%, transparent);
+}
+
+.vt-retry-layout p,
+.vt-retry-fields {
+    font-size: 0.9em;
+    line-height: 1.5;
+}
+
+.vt-retry-layout p {
+    opacity: 0.85;
+}
+
+.vt-retry-layout h4 {
+    padding-top: 10px;
+    border-top: 1px solid var(--retry-divider);
+}
+
+.vt-retry-layout ul {
+    flex: 1;
+    min-height: 5em;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.875em;
+    line-height: 1.35;
+    font-variant-numeric: tabular-nums;
+}
+
+.vt-retry-layout li {
+    display: flex;
+    gap: 10px;
+    padding: 2px 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.vt-retry-layout li + li {
+    border-top: 1px solid var(--retry-divider);
+}
+
+.vt-retry-layout time {
+    flex: none;
+    opacity: 0.72;
+}
+
+.vt-retry-layout [data-state="complete"] { --event-color: #12ac78; }
+.vt-retry-layout [data-state^="retrying"] { --event-color: #398ae6; }
+.vt-retry-layout :is([data-state="failed"], [data-state="interrupted"], [data-state="unreachable"]) { --event-color: #ec4853; }
+.vt-retry-layout :is([data-state="limit"], [data-state="filtered"], [data-state="uncertain"], [data-state="save-unconfirmed"], [data-state="retained"]) { --event-color: #d99519; }
+
+.vt-retry-layout li span {
+    color: color-mix(in srgb, currentColor 38%, var(--event-color, currentColor));
+}
+
+.vt-retry-popup .popup-controls .popup-button-ok {
+    min-width: 5em;
+    min-height: 2em;
+    background-color: color-mix(in srgb, currentColor 10%, transparent);
+}

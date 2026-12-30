@@ -1109,15 +1109,18 @@ function applyThemeColor(type, colors) {
 function paintTheme() {
     const colors = lanternPresentation(power_user, getStringHash) ?? power_user;
     for (const type of THEME_COLOR_TYPES) applyThemeColor(type, colors);
+    setThemeStylesheet(colors.custom_css || '');
+    applyWindowBackdrop();
+}
+
+export function setThemeStylesheet(css) {
     let style = document.getElementById('custom-style');
     if (!style) {
         style = document.createElement('style');
         style.id = 'custom-style';
         document.head.appendChild(style);
     }
-    const css = colors.custom_css || '';
     if (style.textContent !== css) style.textContent = css;
-    applyWindowBackdrop();
 }
 
 function applyCustomCSS() {

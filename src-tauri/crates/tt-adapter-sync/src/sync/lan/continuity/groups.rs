@@ -167,15 +167,7 @@ pub(super) fn validate(path: &str, data: &[u8]) -> Result<()> {
             if line.is_empty() {
                 continue;
             }
-            let row = object(line)?;
-            if let Some(extra) = row.get("extra")
-                && extra.get().starts_with('{')
-                && object(extra.get())?
-                    .get("veridis_incomplete")
-                    .is_some_and(|value| value.get() == "true")
-            {
-                return Err(invalid());
-            }
+            object(line)?;
         }
         return Ok(());
     }
@@ -525,7 +517,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_native_and_legacy_group_chats_while_excluding_interrupted_messages() {
+    fn accepts_native_and_legacy_group_chats_with_saved_interruptions() {
         let path = "group chats/start.jsonl";
         let legacy = b"{\"name\":\"Character\",\"mes\":\"old export\"}\n";
         let modern = b"{\"user_name\":\"unused\",\"character_name\":\"unused\",\"chat_metadata\":{\"integrity\":\"group-1\",\"world_info\":\"BIMBO\"}}\n{\"name\":\"Character\",\"mes\":\"BIMBO\"}\n";
@@ -545,13 +537,14 @@ mod tests {
             Some("BIMBO paired")
         );
         assert!(renamed.ends_with(b"{\"name\":\"Character\",\"mes\":\"BIMBO\"}\n"));
+        let interrupted = br#"{"mes":"draft","extra":{"veridis_incomplete":true}}"#;
+        validate(path, interrupted).unwrap();
         assert!(
-            validate(
-                path,
-                b"{\"mes\":\"draft\",\"extra\":{\"veridis_incomplete\":true}}"
-            )
-            .is_err()
+            remap(path, path, interrupted.to_vec(), &names())
+                .unwrap()
+                .ends_with(interrupted)
         );
+        assert!(validate(path, br#"{"mes":"cut""#).is_err());
         assert!(validate("groups/wrong-id.json", INCOMING).is_err());
         assert!(
             validate(

@@ -2034,6 +2034,49 @@ async fn chat_directory_dates_survive_unavailable_previews_and_cache_reuse() {
 }
 
 #[tokio::test]
+async fn chat_summary_skips_standalone_null_records_without_changing_file() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let repository = setup_repository(temp.path()).await;
+    let chat_dir = temp.path().join("chats/alice");
+    fs::create_dir_all(&chat_dir).await.unwrap();
+    let path = chat_dir.join("null-tail.jsonl");
+    let text = "last valid message containing null";
+    let date = "2026-01-03T00:00:00.000Z";
+    let contents = format!(
+        "{{}}\r\nnull\r\n{{\"mes\":\"{text}\",\"send_date\":\"{date}\"}}\r\n  null\r\nnull{}",
+        " ".repeat(64 * 1024 - 2)
+    );
+    fs::write(&path, &contents).await.unwrap();
+
+    assert_eq!(
+        repository
+            .calculate_character_chat_stats("alice")
+            .await
+            .unwrap()
+            .1,
+        timestamp_millis(date),
+    );
+    for _ in 0..2 {
+        let summaries = repository
+            .list_chat_summaries_with_full_text("alice")
+            .await
+            .unwrap();
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(summaries[0].0.message_count, 4);
+        assert_eq!(summaries[0].0.date, timestamp_millis(date));
+        assert_eq!(summaries[0].1.as_deref(), Some(text));
+    }
+    let results = repository
+        .search_chats("last valid", Some("alice"))
+        .await
+        .unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].message_count, 4);
+    assert_eq!(results[0].preview, text);
+    assert_eq!(fs::read(&path).await.unwrap(), contents.as_bytes());
+}
+
+#[tokio::test]
 async fn damaged_directory_queries_refresh_after_repair() {
     let temp = tempfile::tempdir().expect("create temp dir");
     let root = temp.path();

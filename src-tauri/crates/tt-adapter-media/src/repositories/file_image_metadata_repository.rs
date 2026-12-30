@@ -1,13 +1,13 @@
 use async_trait::async_trait;
 use mime_guess::from_path;
 use std::collections::{HashMap, HashSet};
-use std::io::ErrorKind;
+use std::io::{BufRead, BufReader, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::fs;
 use tokio::sync::Mutex;
 
-use crate::persistence::thumbnail_cache::is_animated_image;
+use crate::persistence::thumbnail_cache::is_animated_image_header;
 use crate::thumbnails::{BACKGROUND_THUMBNAIL_HEIGHT, BACKGROUND_THUMBNAIL_WIDTH};
 use tt_adapter_storage_core::file_system::write_json_file;
 use tt_domain::errors::DomainError;
@@ -24,12 +24,14 @@ const THUMBNAIL_RESOLUTION: u32 = BACKGROUND_THUMBNAIL_WIDTH * BACKGROUND_THUMBN
 pub struct FileImageMetadataRepository {
     user_root: PathBuf,
     backgrounds_dir: PathBuf,
-    lock: Mutex<()>,
+    // The index lock also guards revisions that could not be decoded in this session.
+    lock: Mutex<HashMap<String, (SystemTime, u64)>>,
 }
 
 #[derive(Debug)]
 enum BackgroundMetadataBuildError {
     Skippable(String),
+    InvalidImage(String),
     Fatal(DomainError),
 }
 
@@ -64,24 +66,24 @@ impl BackgroundMetadataBuildError {
 
     fn from_dimension_error(path: &Path, error: image::ImageError) -> Self {
         match error {
-            image::ImageError::IoError(error) => match error.kind() {
-                ErrorKind::NotFound => Self::skippable(format!(
-                    "Background disappeared before dimension refresh '{}': {}",
-                    path.display(),
-                    error
-                )),
-                ErrorKind::InvalidData | ErrorKind::UnexpectedEof => Self::skippable(format!(
-                    "Invalid background image '{}': {}",
-                    path.display(),
-                    error
-                )),
-                _ => Self::Fatal(DomainError::InternalError(format!(
-                    "Failed to read background dimensions '{}': {}",
-                    path.display(),
-                    error
-                ))),
-            },
-            _ => Self::skippable(format!(
+            image::ImageError::IoError(error) => {
+                match error.kind() {
+                    ErrorKind::NotFound => Self::skippable(format!(
+                        "Background disappeared before dimension refresh '{}': {}",
+                        path.display(),
+                        error
+                    )),
+                    ErrorKind::InvalidData | ErrorKind::UnexpectedEof => Self::InvalidImage(
+                        format!("Invalid background image '{}': {}", path.display(), error),
+                    ),
+                    _ => Self::Fatal(DomainError::InternalError(format!(
+                        "Failed to read background dimensions '{}': {}",
+                        path.display(),
+                        error
+                    ))),
+                }
+            }
+            _ => Self::InvalidImage(format!(
                 "Failed to read background dimensions '{}': {}",
                 path.display(),
                 error
@@ -90,19 +92,10 @@ impl BackgroundMetadataBuildError {
     }
 
     fn invalid_dimensions(path: &Path) -> Self {
-        Self::skippable(format!(
+        Self::InvalidImage(format!(
             "Invalid background dimensions '{}'",
             path.display()
         ))
-    }
-
-    fn from_animation_error(error: DomainError) -> Self {
-        match error {
-            DomainError::NotFound(message) | DomainError::InvalidData(message) => {
-                Self::skippable(message)
-            }
-            error => Self::Fatal(error),
-        }
     }
 }
 
@@ -111,7 +104,7 @@ impl FileImageMetadataRepository {
         Self {
             user_root,
             backgrounds_dir,
-            lock: Mutex::new(()),
+            lock: Mutex::new(HashMap::new()),
         }
     }
 
@@ -364,12 +357,9 @@ impl FileImageMetadataRepository {
 
     async fn build_background_metadata(
         path: &Path,
+        file_metadata: &std::fs::Metadata,
         cached: Option<&ImageMetadata>,
     ) -> Result<ImageMetadata, BackgroundMetadataBuildError> {
-        let file_metadata = fs::metadata(path)
-            .await
-            .map_err(|error| BackgroundMetadataBuildError::from_metadata_error(path, error))?;
-
         let mtime = file_metadata
             .modified()
             .ok()
@@ -383,8 +373,8 @@ impl FileImageMetadataRepository {
         }
 
         let dimensions_path = path.to_path_buf();
-        let (width, height) =
-            tokio::task::spawn_blocking(move || image::image_dimensions(&dimensions_path))
+        let ((width, height), is_animated) =
+            tokio::task::spawn_blocking(move || Self::read_background_image_info(&dimensions_path))
                 .await
                 .map_err(|error| {
                     BackgroundMetadataBuildError::from_dimension_reader_join(path, error)
@@ -394,9 +384,6 @@ impl FileImageMetadataRepository {
             return Err(BackgroundMetadataBuildError::invalid_dimensions(path));
         }
 
-        let is_animated = is_animated_image(path)
-            .await
-            .map_err(BackgroundMetadataBuildError::from_animation_error)?;
         let same_file = cached
             .and_then(|metadata| metadata.mtime)
             .is_some_and(|cached_mtime| (cached_mtime - mtime).abs() < 0.5);
@@ -423,11 +410,25 @@ impl FileImageMetadataRepository {
                 None
             },
             folder_ids,
-            added_timestamp: Some(Self::file_added_timestamp_millis(&file_metadata)),
+            added_timestamp: Some(Self::file_added_timestamp_millis(file_metadata)),
             thumbnail_resolution: Some(THUMBNAIL_RESOLUTION),
             mtime: Some(mtime),
             extra,
         })
+    }
+
+    fn read_background_image_info(path: &Path) -> image::ImageResult<((u32, u32), bool)> {
+        let mut file = BufReader::new(std::fs::File::open(path)?);
+        let header = file.fill_buf()?;
+        let format =
+            image::guess_format(header).or_else(|_| image::ImageFormat::from_path(path))?;
+        let is_animated = is_animated_image_header(&header[..header.len().min(512)], format)
+            || (format == image::ImageFormat::Png
+                && path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("apng")));
+        let dimensions = image::ImageReader::with_format(file, format).into_dimensions()?;
+        Ok((dimensions, is_animated))
     }
 
     async fn background_file_exists(&self, relative_path: &str) -> Result<bool, DomainError> {
@@ -539,6 +540,7 @@ impl FileImageMetadataRepository {
     async fn refresh_backgrounds_in_index(
         &self,
         index: &mut ImageMetadataIndex,
+        invalid_images: &mut HashMap<String, (SystemTime, u64)>,
     ) -> Result<(Vec<String>, bool), DomainError> {
         let files = self.list_background_files().await?;
         let existing_paths = files
@@ -547,29 +549,60 @@ impl FileImageMetadataRepository {
             .collect::<HashSet<_>>();
 
         let mut modified = Self::cleanup_missing_backgrounds(index, &existing_paths);
+        invalid_images.retain(|path, _| existing_paths.contains(path));
         let mut relative_paths = Vec::with_capacity(files.len());
 
         for (relative_path, path) in files {
-            let metadata_result = {
-                let cached = index.images.get(&relative_path);
-                Self::build_background_metadata(&path, cached).await
+            let (metadata_result, revision) = match fs::metadata(&path).await {
+                Ok(file_metadata) => {
+                    let revision = file_metadata
+                        .modified()
+                        .ok()
+                        .map(|time| (time, file_metadata.len()));
+                    if revision.as_ref().is_some_and(|revision| {
+                        invalid_images.get(&relative_path) == Some(revision)
+                    }) {
+                        relative_paths.push(relative_path);
+                        continue;
+                    }
+                    let cached = index.images.get(&relative_path);
+                    (
+                        Self::build_background_metadata(&path, &file_metadata, cached).await,
+                        revision,
+                    )
+                }
+                Err(error) => (
+                    Err(BackgroundMetadataBuildError::from_metadata_error(
+                        &path, error,
+                    )),
+                    None,
+                ),
             };
 
-            match metadata_result {
+            invalid_images.remove(&relative_path);
+            let warning = match metadata_result {
                 Ok(metadata) => {
                     if index.images.get(&relative_path) != Some(&metadata) {
                         index.images.insert(relative_path.clone(), metadata);
                         modified = true;
                     }
+                    None
                 }
-                Err(BackgroundMetadataBuildError::Skippable(message)) => {
-                    tracing::warn!(
-                        "[ImageMetadata] Failed to refresh background metadata '{}': {}",
-                        path.display(),
-                        message
-                    );
+                Err(BackgroundMetadataBuildError::InvalidImage(message)) => {
+                    if let Some(revision) = revision {
+                        invalid_images.insert(relative_path.clone(), revision);
+                    }
+                    Some(message)
                 }
+                Err(BackgroundMetadataBuildError::Skippable(message)) => Some(message),
                 Err(BackgroundMetadataBuildError::Fatal(error)) => return Err(error),
+            };
+            if let Some(message) = warning {
+                tracing::warn!(
+                    "[ImageMetadata] Failed to refresh background metadata '{}': {}",
+                    path.display(),
+                    message
+                );
             }
 
             relative_paths.push(relative_path);
@@ -593,9 +626,11 @@ impl ImageMetadataRepository for FileImageMetadataRepository {
     }
 
     async fn get_background_list_entries(&self) -> Result<Vec<BackgroundListEntry>, DomainError> {
-        let _guard = self.lock.lock().await;
+        let mut invalid_images = self.lock.lock().await;
         let mut index = self.read_index().await?;
-        let (relative_paths, modified) = self.refresh_backgrounds_in_index(&mut index).await?;
+        let (relative_paths, modified) = self
+            .refresh_backgrounds_in_index(&mut index, &mut invalid_images)
+            .await?;
 
         if modified {
             self.write_index(&index).await?;
@@ -816,7 +851,8 @@ impl ImageMetadataRepository for FileImageMetadataRepository {
         let relative_path = Self::strict_background_relative_path(filename)?;
         let removed_filename = Self::filename_from_background_relative_path(&relative_path);
 
-        let _guard = self.lock.lock().await;
+        let mut invalid_images = self.lock.lock().await;
+        invalid_images.remove(&relative_path);
         let mut index = self.read_index().await?;
         let removed = index.images.remove(&relative_path).is_some();
         let cleared_thumbnail =
@@ -839,7 +875,9 @@ impl ImageMetadataRepository for FileImageMetadataRepository {
         let old_basename = Self::filename_from_background_relative_path(&old_relative_path);
         let new_basename = Self::filename_from_background_relative_path(&new_relative_path);
 
-        let _guard = self.lock.lock().await;
+        let mut invalid_images = self.lock.lock().await;
+        invalid_images.remove(&old_relative_path);
+        invalid_images.remove(&new_relative_path);
         let mut index = self.read_index().await?;
         let mut modified = false;
         if let Some(metadata) = index.images.remove(&old_relative_path) {
@@ -874,7 +912,6 @@ mod tests {
     use base64::Engine;
     use serde_json::json;
 
-    use tt_domain::errors::DomainError;
     use tt_domain::models::image_metadata::{ImageMetadata, ImageMetadataIndex};
     use tt_ports::repositories::image_metadata_repository::ImageMetadataRepository;
 
@@ -928,7 +965,7 @@ mod tests {
     }
 
     #[test]
-    fn metadata_dimension_decode_errors_are_skippable() {
+    fn metadata_dimension_decode_errors_are_cacheable() {
         let error =
             image::ImageError::IoError(std::io::Error::from(std::io::ErrorKind::UnexpectedEof));
         let classified =
@@ -936,15 +973,15 @@ mod tests {
 
         assert!(matches!(
             classified,
-            BackgroundMetadataBuildError::Skippable(_)
+            BackgroundMetadataBuildError::InvalidImage(_)
         ));
     }
 
     #[test]
-    fn metadata_animation_not_found_errors_are_skippable() {
-        let classified = BackgroundMetadataBuildError::from_animation_error(DomainError::NotFound(
-            "Source image not found: missing.png".to_string(),
-        ));
+    fn metadata_dimension_not_found_errors_are_skippable() {
+        let error = image::ImageError::IoError(std::io::Error::from(std::io::ErrorKind::NotFound));
+        let classified =
+            BackgroundMetadataBuildError::from_dimension_error(Path::new("missing.png"), error);
 
         assert!(matches!(
             classified,
@@ -1031,7 +1068,8 @@ mod tests {
     async fn background_list_keeps_scanning_when_one_image_has_bad_metadata() {
         let temp = tempfile::tempdir().expect("create temp dir");
         let repository = repository_with_background(temp.path()).await;
-        tokio::fs::write(repository.backgrounds_dir.join("broken.png"), b"not a png")
+        let broken_path = repository.backgrounds_dir.join("broken.png");
+        tokio::fs::write(&broken_path, b"not a png")
             .await
             .expect("write broken background");
 
@@ -1053,6 +1091,59 @@ mod tests {
             .expect("read metadata");
         assert!(index.images.contains_key("backgrounds/a.png"));
         assert!(!index.images.contains_key("backgrounds/broken.png"));
+
+        repository
+            .get_background_list_entries()
+            .await
+            .expect("refresh with unchanged broken image");
+        tokio::fs::write(&broken_path, tiny_png())
+            .await
+            .expect("replace broken image");
+        repository
+            .get_background_list_entries()
+            .await
+            .expect("refresh repaired image");
+        let index = repository
+            .read_metadata_index(Some("backgrounds/"))
+            .await
+            .expect("read metadata");
+        assert_eq!(
+            index.images["backgrounds/broken.png"].aspect_ratio,
+            Some(1.0)
+        );
+    }
+
+    #[tokio::test]
+    async fn background_metadata_reads_actual_format_despite_png_suffix() {
+        let temp = tempfile::tempdir().expect("create temp dir");
+        let repository = repository_with_background(temp.path()).await;
+        let path = repository.backgrounds_dir.join("renamed.png");
+        image::RgbImage::new(3, 2)
+            .save_with_format(&path, image::ImageFormat::Jpeg)
+            .expect("write jpeg with png suffix");
+        let gif_path = repository.backgrounds_dir.join("motion.png");
+        image::RgbaImage::new(2, 3)
+            .save_with_format(&gif_path, image::ImageFormat::Gif)
+            .expect("write gif with png suffix");
+
+        let entries = repository
+            .get_background_list_entries()
+            .await
+            .expect("refresh metadata");
+        assert!(entries.iter().any(|entry| entry.filename == "renamed.png"));
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.filename == "motion.png" && entry.is_animated)
+        );
+        let index = repository
+            .read_metadata_index(Some("backgrounds/"))
+            .await
+            .expect("read metadata");
+        assert_eq!(
+            index.images["backgrounds/renamed.png"].aspect_ratio,
+            Some(1.5)
+        );
     }
 
     #[tokio::test]

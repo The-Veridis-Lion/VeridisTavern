@@ -1,4 +1,4 @@
-import { restoreNumericInput, showNumericAdjustments } from './dom-handlers.js';
+import { onSettingInput, restoreNumericInput, showNumericAdjustments } from './dom-handlers.js';
 import { initSortableList } from './sortable-list.js';
 import { toUserFacingErrorText } from './util/user-facing-error.js';
 import {
@@ -989,32 +989,32 @@ export function initTextGenSettings() {
 
     for (const i of setting_names) {
         $(`#${i}_textgenerationwebui`).attr('x-setting-id', i);
-        $(document).on('input', `#${i}_textgenerationwebui`, function () {
-            const isCheckbox = $(this).attr('type') == 'checkbox';
-            const isText = $(this).attr('type') == 'text' || $(this).is('textarea');
-            const id = $(this).attr('x-setting-id');
-
-            if (isCheckbox) {
-                const value = $(this).prop('checked');
-                textgenerationwebui_settings[id] = value;
-            }
-            else if (isText) {
-                const value = $(this).val();
-                textgenerationwebui_settings[id] = value;
-            }
-            else {
-                const value = Number($(this).val());
-                $(`#${id}_counter_textgenerationwebui`).val(value);
-                textgenerationwebui_settings[id] = value;
-                //special handling for vLLM/Aphrodite using -1 as disabled instead of 0
-                if ($(this).attr('id') === 'top_k_textgenerationwebui' && [INFERMATICAI, APHRODITE, VLLM].includes(textgenerationwebui_settings.type) && value === 0) {
-                    textgenerationwebui_settings[id] = -1;
-                    $(this).val(-1);
-                }
-            }
-            saveSettingsDebounced();
-        });
     }
+
+    onSettingInput(setting_names.map(key => [key + '_textgenerationwebui', key]), function (id) {
+        const isCheckbox = $(this).attr('type') == 'checkbox';
+        const isText = $(this).attr('type') == 'text' || $(this).is('textarea');
+
+        if (isCheckbox) {
+            const value = $(this).prop('checked');
+            textgenerationwebui_settings[id] = value;
+        }
+        else if (isText) {
+            const value = $(this).val();
+            textgenerationwebui_settings[id] = value;
+        }
+        else {
+            const value = Number($(this).val());
+            $(`#${id}_counter_textgenerationwebui`).val(value);
+            textgenerationwebui_settings[id] = value;
+            //special handling for vLLM/Aphrodite using -1 as disabled instead of 0
+            if ($(this).attr('id') === 'top_k_textgenerationwebui' && [INFERMATICAI, APHRODITE, VLLM].includes(textgenerationwebui_settings.type) && value === 0) {
+                textgenerationwebui_settings[id] = -1;
+                $(this).val(-1);
+            }
+        }
+        saveSettingsDebounced();
+    });
 
     $('#textgen_logit_bias_new_entry').on('click', () => createNewLogitBiasEntry(textgenerationwebui_settings.logit_bias, BIAS_KEY));
 

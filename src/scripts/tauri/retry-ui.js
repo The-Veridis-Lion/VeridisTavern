@@ -26,10 +26,11 @@ function retryStateLabel(state) {
 
 async function showRetrySettings() {
     const content = document.createElement('div');
+    content.className = 'vt-retry-layout';
     const title = document.createElement('h3');
     title.textContent = t`Auto retry settings`;
     const fields = document.createElement('div');
-    fields.className = 'flex-container';
+    fields.className = 'vt-retry-fields';
     const fieldOptions = /** @type {const} */ ([
         ['threshold', 'vt_retry_threshold', t`Short reply (characters)`],
         ['attempts', 'vt_retry_attempts', t`Extra attempts`],
@@ -37,7 +38,6 @@ async function showRetrySettings() {
     ]);
     const inputs = fieldOptions.map(([key, setting, caption]) => {
         const label = document.createElement('label');
-        label.className = 'flex-container flexFlowColumn justifyContentFlexEnd flexGrow flexBasis25p';
         label.textContent = caption;
         const input = document.createElement('input');
         const { min, max, step } = retryLimits[key];
@@ -61,16 +61,19 @@ async function showRetrySettings() {
     const help = document.createElement('p');
     help.textContent = t`Short interrupted replies at or below the character limit can be retried. Set the limit to 0 to turn this off. Each retry sends another API request that may incur charges.`;
 
-    const details = document.createElement('details');
-    const summary = document.createElement('summary');
+    const summary = document.createElement('h4');
     summary.textContent = t`Retry log`;
     const log = document.createElement('ul');
     log.dataset.vtRetry = 'log';
-    details.append(summary, log);
+    log.setAttribute('aria-label', summary.textContent);
+    log.tabIndex = 0;
+    const clock = new Intl.DateTimeFormat(undefined, {
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    });
 
     const conflict = document.createElement('p');
     conflict.textContent = t`Auto retry is unavailable while another retry script is active.`;
-    content.append(title, conflict, fields, help, details);
+    content.append(title, conflict, fields, help, summary, log);
 
     const update = () => {
         conflict.hidden = !hasLegacyRetry();
@@ -79,11 +82,14 @@ async function showRetrySettings() {
         }
         const entries = getRetryLog().map(({ time, state }) => {
             const entry = document.createElement('li');
+            entry.dataset.state = state;
             const timestamp = document.createElement('time');
             const date = new Date(time);
             timestamp.dateTime = date.toISOString();
-            timestamp.textContent = date.toLocaleTimeString();
-            entry.append(timestamp, ' · ', retryStateLabel(state));
+            timestamp.textContent = clock.format(date);
+            const message = document.createElement('span');
+            message.textContent = retryStateLabel(state);
+            entry.append(timestamp, message);
             return entry;
         });
         if (entries.length === 0) {
@@ -99,6 +105,7 @@ async function showRetrySettings() {
         allowVerticalScrolling: true,
         leftAlign: true,
     });
+    popup.dlg.classList.add('vt-retry-popup');
     retryUpdates.addEventListener('change', update);
     try {
         await popup.show();

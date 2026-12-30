@@ -528,6 +528,7 @@ function isOverlayDisplayed() {
  * @param {HTMLElement|string|null} [customContent] - Custom content for the overlay
  */
 function showOverlay(customContent = null) {
+    document.querySelector('#preloader > #loader')?.remove();
     // Two loaders don't make sense. Don't await, we can overlay the old loader while it closes
     if (loaderPopup) loaderPopup.complete(POPUP_RESULT.CANCELLED);
 

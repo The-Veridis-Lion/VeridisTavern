@@ -136,6 +136,35 @@ struct SpanScan {
     last: Option<RecordSpan>,
 }
 
+// Track only whether a line is blank or exactly JSON null, without buffering
+// a record. The reverse tail reader uses the same states with reversed bytes.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum RecordContent {
+    #[default]
+    Blank,
+    NullPrefix(usize),
+    Null,
+    Other,
+}
+
+impl RecordContent {
+    fn push(&mut self, byte: u8, null: &[u8; 4]) {
+        *self = match *self {
+            Self::Blank if is_whitespace(byte) => Self::Blank,
+            Self::Blank if byte == null[0] => Self::NullPrefix(1),
+            Self::NullPrefix(index) if byte == null[index] => {
+                if index + 1 == null.len() {
+                    Self::Null
+                } else {
+                    Self::NullPrefix(index + 1)
+                }
+            }
+            Self::Null if is_whitespace(byte) => Self::Null,
+            _ => Self::Other,
+        };
+    }
+}
+
 impl<'de> Deserialize<'de> for MessageText {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Ok(match Value::deserialize(deserializer)? {
@@ -199,7 +228,7 @@ fn open_last_raw_record(path: &Path) -> Result<Option<io::Take<File>>, DomainErr
     if header_start == size {
         return Ok(None);
     }
-    let Some(span) = find_last_record_span(&mut file, path, size)? else {
+    let Some(span) = find_last_record_span(&mut file, path, size, header_start)? else {
         return Ok(None);
     };
     let header_only = span.start <= header_start;
@@ -247,6 +276,7 @@ fn find_last_record_span(
     file: &mut File,
     path: &Path,
     file_size: u64,
+    header_start: u64,
 ) -> Result<Option<RecordSpan>, DomainError> {
     if file_size == 0 {
         return Ok(None);
@@ -254,7 +284,7 @@ fn find_last_record_span(
 
     let mut position = file_size;
     let mut record_end = file_size;
-    let mut has_content = false;
+    let mut content = RecordContent::Blank;
     let mut buffer = vec![0; BUFFER_BYTES];
 
     while position > 0 {
@@ -268,21 +298,24 @@ fn find_last_record_span(
         for (index, &byte) in buffer[..read_len].iter().enumerate().rev() {
             let offset = position + index as u64;
             if byte == b'\n' {
-                if has_content {
+                let start = offset + 1;
+                if content != RecordContent::Blank
+                    && (content != RecordContent::Null || start <= header_start)
+                {
                     return Ok(Some(RecordSpan {
-                        start: offset + 1,
+                        start,
                         end: record_end,
                     }));
                 }
                 record_end = offset;
-                has_content = false;
-            } else if !is_whitespace(byte) {
-                has_content = true;
+                content = RecordContent::Blank;
+            } else {
+                content.push(byte, b"llun");
             }
         }
     }
 
-    Ok(has_content.then_some(RecordSpan {
+    Ok((content != RecordContent::Blank).then_some(RecordSpan {
         start: 0,
         end: record_end,
     }))
@@ -349,7 +382,7 @@ fn scan_record_spans(
     let mut buffer = vec![0; BUFFER_BYTES];
     let mut offset = preamble_len;
     let mut record_start = preamble_len;
-    let mut has_content = false;
+    let mut content = RecordContent::Blank;
 
     loop {
         let bytes_read = reader
@@ -360,28 +393,31 @@ fn scan_record_spans(
         }
         for &byte in &buffer[..bytes_read] {
             if byte == b'\n' {
-                record_finished(&mut scan, record_start, offset, has_content);
+                record_finished(&mut scan, record_start, offset, content);
                 record_start = offset + 1;
-                has_content = false;
-            } else if !is_whitespace(byte) {
-                has_content = true;
+                content = RecordContent::Blank;
+            } else {
+                content.push(byte, b"null");
             }
             offset += 1;
         }
     }
 
-    record_finished(&mut scan, record_start, offset, has_content);
+    record_finished(&mut scan, record_start, offset, content);
     Ok(scan)
 }
 
-fn record_finished(scan: &mut SpanScan, start: u64, end: u64, has_content: bool) {
-    if !has_content {
+fn record_finished(scan: &mut SpanScan, start: u64, end: u64, content: RecordContent) {
+    if content == RecordContent::Blank {
         return;
     }
     let span = RecordSpan { start, end };
+    // Keep the physical record count used by the backup catalog.
     scan.line_count += 1;
+    if scan.first.is_none() || content != RecordContent::Null {
+        scan.last = Some(span);
+    }
     scan.first.get_or_insert(span);
-    scan.last = Some(span);
 }
 
 fn raw_record<'a>(

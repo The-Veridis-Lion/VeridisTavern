@@ -15,6 +15,7 @@ export function removePreloader() {
 }
 
 export function showLoader() {
+    document.querySelector('#preloader > #loader')?.remove();
     // Two loaders don't make sense. Don't await, we can overlay the old loader while it closes
     if (loaderPopup) loaderPopup.complete(POPUP_RESULT.CANCELLED);
 

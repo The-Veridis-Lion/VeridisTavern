@@ -251,16 +251,17 @@ pub(super) async fn scan_with_fingerprint(
             continue;
         }
         let record = &line.as_bytes()[record];
-        if header.is_none() {
-            header = Some(projection::parse_header(record, path)?);
-        }
         line_count += 1;
         fingerprint.add_text(&line);
-        last_line.clear();
-        last_line.extend_from_slice(record);
+        if header.is_none() {
+            header = Some(projection::parse_header(record, path)?);
+        } else if record != b"null" {
+            last_line.clear();
+            last_line.extend_from_slice(record);
+        }
     }
 
-    let tail = if line_count <= 1 {
+    let tail = if last_line.is_empty() {
         TailProjection::default()
     } else {
         projection::parse_tail(&last_line, path)?

@@ -4,6 +4,20 @@ import { escapeHtml, throttle, uuidv4 } from './utils.js';
 const COUNTERS = '.range-block-counter input[type="number"][data-for], input.neo-range-input[type="number"][data-for]';
 const validationMessages = new WeakMap();
 
+/**
+ * Keep delegation for replaced controls, without testing a selector per setting
+ * on every input event (including chat typing and startup restoration).
+ * @template T
+ * @param {Iterable<[string, T]>} entries
+ * @param {(this: HTMLElement, setting: T) => void} handler
+ */
+export function onSettingInput(entries, handler) {
+    const settings = new Map(entries);
+    $(document).on('input', '[id]', function () {
+        if (settings.has(this.id)) handler.call(this, settings.get(this.id));
+    });
+}
+
 /** The same explicit label is used by the field and its surrounding UI. */
 export function getControlLabel(control) {
     return control.ownerDocument.getElementById(control.getAttribute('aria-labelledby')?.split(/\s+/)[0] ?? '')

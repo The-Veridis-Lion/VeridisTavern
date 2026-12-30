@@ -66,7 +66,7 @@
     height: 100%;
 }
 
-#loader.splash-screen #load-spinner {
+:where(#loader.splash-screen) #load-spinner {
     position: static;
     top: unset;
     left: unset;
@@ -85,4 +85,50 @@
     font-weight: 500;
     opacity: 0.9;
     letter-spacing: 0.02em;
+}
+
+/* The startup cover follows the existing first-theme reveal, not an animation timer. */
+:where(#preloader) #loader.splash-screen {
+    display: grid;
+    grid-template-rows: 1fr 3rem 1fr;
+    justify-items: center;
+    grid-template-columns: 100%;
+    gap: 1.75rem;
+    color: #f5ede1;
+}
+
+:where(#preloader) .splash-logo {
+    grid-row: 1;
+    align-self: end;
+    width: auto;
+    font: 500 clamp(26px, 6vw, 36px) Georgia, serif;
+}
+
+:where(#preloader) #load-spinner::before {
+    content: '';
+    width: 100%;
+    height: 100%;
+    border: 2px solid #ffffff32;
+    border-top-color: currentColor;
+    border-radius: 50%;
+    box-sizing: border-box;
+}
+
+:where(#preloader) .splash-message {
+    grid-row: 3;
+    align-self: start;
+    max-width: 88%;
+    text-align: center;
+    font: 14px/1.5 system-ui, sans-serif;
+}
+
+#preloader:has(> .splash-screen) ~ #tt-startup-status-overlay {
+    display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #preloader #load-spinner {
+        animation: none;
+        transition: none;
+    }
 }

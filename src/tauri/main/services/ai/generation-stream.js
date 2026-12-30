@@ -281,7 +281,8 @@ export async function serveGenerationStream({
 
         await closeSession();
 
-        const isSuccessfulCompletion = sawDone && (!reply || outcome === 'complete') && !cancelUpstream && !errorPayload && !streamError;
+        const isSuccessfulCompletion = sawDone && (outcome === 'complete' || (!outcome && !reply))
+            && !cancelUpstream && !errorPayload && !streamError;
         const shouldNotifyFailure = !isSuccessfulCompletion
             && !cancelUpstream
             && Boolean(failureMessage || errorPayload || streamError);
@@ -336,12 +337,13 @@ export async function serveGenerationStream({
                 }
 
                 received = true;
+                // Every caller needs terminal evidence. Only a retry turn can replay a failure.
                 // Keep reading usage and native replay metadata after a finish reason.
-                if (reply && !outcome && /"finish_reason"|"finishReason"|"message_stop"|"stop_reason"|"error"\s*:/.test(event.data)) {
+                if (!outcome && /"finish_reason"|"finishReason"|"message_stop"|"stop_reason"|"error"\s*:/.test(event.data)) {
                     try {
                         const frame = JSON.parse(event.data);
-                        outcome = providerOutcome(frame);
-                        transient = transientModelError(frame);
+                        outcome = frame?.error ? 'failed' : providerOutcome(frame);
+                        transient = !!reply && transientModelError(frame);
                         if (transient && frame.error) {
                             // A provider error frame is metadata, never assistant text.
                             pendingFrames.pop();

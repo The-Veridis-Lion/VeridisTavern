@@ -828,6 +828,9 @@ export function initRossMods() {
 
     //save state of Left nav being open or closed
     $('#leftNavDrawerIcon').on('click', function () {
+        // Only desktop restores pinned drawers. A mobile tap must not save
+        // all settings or change the desktop's remembered open state.
+        if (isMobile()) return;
         if (!$('#leftNavDrawerIcon').hasClass('openIcon')) {
             accountStorage.setItem('LNavOpened', 'true');
         } else { accountStorage.setItem('LNavOpened', 'false'); }

@@ -8,6 +8,15 @@
     min-height: 300px;
 }
 
+/* Keep every prompt in the sortable list. Skip offscreen row contents when
+   reopening a large preset, retaining the last measured height on scroll. */
+@supports (content-visibility: auto) and (contain-intrinsic-block-size: auto 1.25em) {
+    #completion_prompt_manager_list > li.completion_prompt_manager_prompt {
+        content-visibility: auto;
+        contain-intrinsic-block-size: auto 1.25em;
+    }
+}
+
 #completion_prompt_manager .completion_prompt_manager_list_separator hr {
     grid-column-start: 1;
     grid-column-end: 4;

@@ -1,5 +1,5 @@
 import { initSortableList, setSortableListEnabled } from './sortable-list.js';
-import { restoreNumericInput, showNumericAdjustments } from './dom-handlers.js';
+import { onSettingInput, restoreNumericInput, showNumericAdjustments } from './dom-handlers.js';
 import {
     getRequestHeaders,
     saveSettingsDebounced,
@@ -454,14 +454,12 @@ export async function getStatusKobold() {
 }
 
 export function initKoboldSettings() {
-    sliders.forEach(slider => {
-        $(document).on('input', slider.sliderId, function () {
-            const value = $(this).val();
-            const formattedValue = slider.format(value);
-            slider.setValue(value);
-            $(slider.counterId).val(formattedValue);
-            saveSettingsDebounced();
-        });
+    onSettingInput(sliders.map(slider => [slider.sliderId.slice(1), slider]), function (slider) {
+        const value = $(this).val();
+        const formattedValue = slider.format(value);
+        slider.setValue(value);
+        $(slider.counterId).val(formattedValue);
+        saveSettingsDebounced();
     });
 
     $('#api_button').on('click', function () {

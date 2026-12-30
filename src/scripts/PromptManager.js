@@ -2089,21 +2089,23 @@ class PromptManager {
 
         const totalActiveTokens = this.#previewPending ? '-' : this.tokenUsage;
 
-        const headerHtml = await renderTemplateAsync('promptManagerHeader', { error: this.error, errorDiv, prefix, totalActiveTokens });
-        if (generation !== this.#renderGeneration) return;
-        const listHeaderHtml = this.listElement ? '' : await renderTemplateAsync('promptManagerListHeader', { prefix });
-        if (generation !== this.#renderGeneration) return;
-
-        let prompts = [];
-        let footerHtml = '';
+        // These templates are independent. Avoid three sequential WebView round trips on first open.
+        let prompts;
+        let footerData = null;
         if (null !== this.activeCharacter) {
             prompts = [...this.serviceSettings.prompts]
                 .filter(prompt => prompt && !prompt?.system_prompt)
                 .sort((promptA, promptB) => promptA.name.localeCompare(promptB.name));
             const promptsHtml = prompts.reduce((acc, prompt) => acc + `<option value="${prompt.identifier}">${escapeHtml(prompt.name)}</option>`, '');
-            footerHtml = await renderTemplateAsync('promptManagerFooter', { promptsHtml, prefix });
-            if (generation !== this.#renderGeneration) return;
+            footerData = { promptsHtml, prefix };
         }
+
+        const [headerHtml, listHeaderHtml, footerHtml] = await Promise.all([
+            renderTemplateAsync('promptManagerHeader', { error: this.error, errorDiv, prefix, totalActiveTokens }),
+            this.listElement ? '' : renderTemplateAsync('promptManagerListHeader', { prefix }),
+            footerData ? renderTemplateAsync('promptManagerFooter', footerData) : '',
+        ]);
+        if (generation !== this.#renderGeneration) return;
 
         const partSelector = part => `:scope > .${prefix}prompt_manager_${part}`;
         let rangeBlockDiv = this.listElement?.parentElement;
