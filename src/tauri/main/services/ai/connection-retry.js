@@ -91,7 +91,7 @@ function retryBudget(signal) {
         };
     }
     return {
-        current, watch,
+        current, watch, singleChat: !initial.groupId,
         /** @param {string | undefined} [body] */
         async wait(body) {
             const short = body !== undefined;
@@ -179,8 +179,42 @@ function failureState(error) {
 }
 
 
-/** @param {AbortSignal | null | undefined} signal */
-export function beginReply(signal) {
+/** A typed throttle can arrive as a command rejection before a HTTP response,
+ * or as the first terminal Rust stream event. Never parse provider prose.
+ * @param {unknown} error
+ * @param {number} [depth]
+ * @returns {boolean}
+ */
+export function rateLimitedBeforeReply(error, depth = 0) {
+    if (!error || typeof error !== 'object' || depth > 3) return false;
+    if (error instanceof Error) return rateLimitedBeforeReply(error.cause, depth + 1);
+    const data = /** @type {Record<string, unknown>} */ (error);
+    return (Object.keys(data).length === 1 && typeof data.TooManyRequests === 'string')
+        || (data.type === 'error' && data.seq === 1 && data.rate_limited === true);
+}
+
+/** Only ordinary direct chat prompts may be replayed for provider throttling.
+ * Tool continuations, agent/tool calls, images outputs, web search and native
+ * provider replay metadata are intentionally excluded, even before first text.
+ * @param {Record<string, unknown>} payload
+ */
+export function rateLimitSafePayload(payload) {
+    if (payload.type !== 'normal' || typeof payload.chat_completion_source !== 'string'
+        || !Array.isArray(payload.messages) || !payload.messages.length || payload.enable_web_search === true
+        || payload.request_images === true || Number(payload.n ?? 1) !== 1) return false;
+    const hasTools = (/** @type {unknown} */ value) => value !== undefined && value !== null
+        && value !== false && value !== '' && (!Array.isArray(value) || value.length > 0);
+    if (['tools','functions','function_call','tool_calls','mcp_tools','server_tools','custom_include_body']
+        .some(key => hasTools(payload[key]))
+        || (hasTools(payload.tool_choice) && payload.tool_choice !== 'none' && payload.tool_choice !== 'auto')) return false;
+    return payload.messages.every(row => row && ['user','assistant','system','developer'].includes(row.role)
+        && !['tool_calls','function_call','tool_call_id','native','provider_replay'].some(key => hasTools(row[key]))
+        && (typeof row.content === 'string' || (Array.isArray(row.content) && row.content.every(part =>
+            part && ['text','image_url'].includes(part.type)))));
+}
+
+/** @param {AbortSignal | null | undefined} signal @param {boolean} [allowRateLimit] */
+export function beginReply(signal, allowRateLimit = false) {
     const prior = signal && turns.get(signal);
     const budget = prior?.replay ? prior.budget : retryBudget(signal);
     const turn = { state: '', budget, replay: false, eligible: false };
@@ -197,9 +231,12 @@ export function beginReply(signal) {
             turn.eligible = received && reason?.code === 'network.body_interrupted';
             settle(turn, received ? 'interrupted' : failureState(error));
         },
-        /** @param {unknown} error */
-        async retry(error) {
-            if (!budget || turn.state || failureState(error) !== 'unreachable') return false;
+        /** @param {unknown} error @param {boolean} [noOriginalReply] */
+        async retry(error, noOriginalReply = true) {
+            if (!budget || turn.state) return false;
+            const earlyThrottle = allowRateLimit && noOriginalReply && !prior?.replay && budget.singleChat
+                && rateLimitedBeforeReply(error);
+            if (!earlyThrottle && failureState(error) !== 'unreachable') return false;
             return budget.wait();
         },
         /** @param {string} text */

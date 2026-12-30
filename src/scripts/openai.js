@@ -56,6 +56,7 @@ import { PromptEntryError, TOOL_DEFINITION_ROLE, toolDefinitionFromEntry } from 
 import { forceCharacterEditorTokenize, getCustomStoppingStrings, persona_description_positions, power_user } from './power-user.js';
 import { parsePrefillReasoning } from './reasoning.js';
 import { readSecretState, resolveSecretKey, SECRET_KEYS, secret_state, writeSecret } from './secrets.js';
+import { guardPairedConnection } from './util/lan-key-policy.js';
 
 import { getEventSourceStream } from './sse-stream.js';
 import { getCustomEndpointPreview } from './tauritavern/custom-endpoint.js';
@@ -8181,6 +8182,7 @@ function onReverseProxyInput() {
 async function onConnectButtonClick(e) {
     e.stopPropagation();
     if (isConnectionValidationSuspended()) return;
+    if (guardPairedConnection(e?.originalEvent?.isTrusted ? message => toastr.info(message) : undefined)) return;
 
     try {
         await readSecretState();
@@ -8240,7 +8242,8 @@ async function onConnectButtonClick(e) {
         // Other generic configs
         const config = apiSourceConfig[oai_settings.chat_completion_source];
         if (config) {
-            const apiKey = String($(config.selector).val()).trim();
+            const raw = $(config.selector).val();
+            const apiKey = typeof raw === 'string' ? raw.trim() : '';
             if (apiKey.length) {
                 await writeSecret(config.key, apiKey);
             }

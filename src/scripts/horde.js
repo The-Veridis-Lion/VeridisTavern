@@ -10,6 +10,7 @@ import {
     setOnlineStatus,
 } from '../script.js';
 import { SECRET_KEYS, readSecretState, secret_state, writeSecret } from './secrets.js';
+import { guardPairedConnection } from './util/lan-key-policy.js';
 import { isMobile } from './RossAscends-mods.js';
 import { autoSelectInstructPreset } from './instruct-mode.js';
 import { t } from './i18n.js';
@@ -409,10 +410,12 @@ export function initHorde() {
         saveSettingsDebounced();
     });
 
-    $('#horde_api_key_button').on('click', async function () {
+    $('#horde_api_key_button').on('click', async function (e) {
+        if (guardPairedConnection(e?.originalEvent?.isTrusted ? message => toastr.info(message) : undefined)) return;
         try {
             await readSecretState();
-            const key = String($('#horde_api_key').val()).trim();
+            const raw = $('#horde_api_key').val();
+            const key = typeof raw === 'string' ? raw.trim() : '';
             if (!key && !secret_state[SECRET_KEYS.HORDE]) {
                 toastr.warning(t`Please enter your Horde API key`);
                 return;

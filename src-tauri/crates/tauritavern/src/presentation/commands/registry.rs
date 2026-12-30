@@ -173,6 +173,8 @@ fn registered_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Se
         super::settings_commands::finish_settings_commit,
         super::settings_commands::abort_settings_commit,
         super::settings_commands::get_sillytavern_settings,
+        super::settings_commands::get_world_info_names,
+        super::settings_commands::open_sillytavern_settings_json,
         super::settings_commands::create_settings_snapshot,
         super::settings_commands::get_settings_snapshots,
         super::settings_commands::load_settings_snapshot,

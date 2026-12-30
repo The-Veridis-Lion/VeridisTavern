@@ -119,6 +119,8 @@ export {};
  *   | 'get_openrouter_model_providers'
  *   | 'get_settings_snapshots'
  *   | 'get_sillytavern_settings'
+ *   | 'get_world_info_names'
+ *   | 'open_sillytavern_settings_json'
  *   | 'get_siliconflow_embedding_models'
  *   | 'get_tauritavern_settings'
  *   | 'get_text_completions_props'

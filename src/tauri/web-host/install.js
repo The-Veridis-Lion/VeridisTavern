@@ -1,6 +1,7 @@
 // @ts-check
 
 import { createSettings } from './settings.js';
+import { isPairedLanBrowser, lanKeyGuidance } from '../../scripts/util/lan-key-policy.js';
 import { createReadCommands } from './commands/read.js';
 import { createChatCommands } from './commands/chat.js';
 import { createResources } from './protocols/resources.js';
@@ -99,7 +100,14 @@ export function installWebHost({ identity, backend, store }) {
         },
     };
     /** @param {string} name @returns {never} */
-    const unsupported = (name) => { throw { Unsupported: `Web Host does not support ${name}` }; };
+    const unsupported = (name) => {
+        // Direct legacy plug-in calls still cannot mutate a paired secret.
+        // Give them the same safe instructions instead of a raw IPC error.
+        if (isPairedLanBrowser() && ['write_secret','delete_secret','rotate_secret','rename_secret','write-secret'].includes(name)) {
+            throw { Unsupported: lanKeyGuidance() };
+        }
+        throw { Unsupported: `Web Host does not support ${name}` };
+    };
     let listenerId = 0;
     /** @type {Map<number, { name: string, callback: (event: any) => unknown }>} */
     const listeners = new Map();

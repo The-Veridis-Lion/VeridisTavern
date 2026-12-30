@@ -80,9 +80,14 @@ pub async fn chat_history_generation_started(
     app_state
         .services
         .chat_history_coordinator
-        .generation_started(locator)
+        .generation_started(locator.clone())
         .await
-        .map_err(Into::into)
+        .map_err(CommandError::from)?;
+    app_state
+        .services
+        .generation_runtime
+        .frontend_generation_started(locator);
+    Ok(())
 }
 
 #[tauri::command]
@@ -93,9 +98,14 @@ pub async fn chat_history_generation_finished(
     app_state
         .services
         .chat_history_coordinator
-        .generation_finished(locator)
+        .generation_finished(locator.clone())
         .await
-        .map_err(Into::into)
+        .map_err(CommandError::from)?;
+    app_state
+        .services
+        .generation_runtime
+        .frontend_generation_finished(&locator);
+    Ok(())
 }
 
 #[tauri::command]

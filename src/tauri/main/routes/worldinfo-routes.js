@@ -20,7 +20,8 @@ export function registerWorldInfoRoutes(router, context, { jsonResponse }) {
             return jsonResponse({ error: 'World file must have a name' }, 400);
         }
 
-        const bytes = await context.safeInvoke('get_world_info', { dto: { name } });
+        const cache_revision = typeof body?.cache_revision === 'string' ? body.cache_revision : undefined;
+        const bytes = await context.safeInvoke('get_world_info', { dto: { name, ...(cache_revision === undefined ? {} : { cache_revision }) } });
         return jsonBytes(bytes);
     });
 

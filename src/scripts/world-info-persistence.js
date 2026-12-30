@@ -1,4 +1,5 @@
 import { getRequestHeaders } from '../script.js';
+import { sha256 } from '../lib.js';
 import { eventSource, event_types } from './events.js';
 import { debounce_timeout } from './constants.js';
 import { debounce, cancelDebounce } from './utils.js';
@@ -6,8 +7,29 @@ import { StructuredCloneMap } from './util/StructuredCloneMap.js';
 import { migrateCharacterFilter } from './world-info-character-filter.js';
 import { registerLifecycleFlushHandler } from '../tauri/main/services/lifecycle/lifecycle-flush-service.js';
 
-/** Working documents, including edits awaiting persistence. API reads still read disk. */
-export const worldInfoCache = new StructuredCloneMap({ cloneOnGet: true, cloneOnSet: false });
+/** Working documents and their original server revision. A stamp is shared
+ * by copies of the same local edit lineage, never by a newer remote read. */
+const stamps = new Map();
+const documents = new WeakMap();
+class WorldDocumentCache extends StructuredCloneMap {
+    get(name) {
+        const data = super.get(name);
+        const stamp = stamps.get(name);
+        if (data && stamp) {
+            // A clone is an independent editing snapshot, not authority to
+            // borrow another object's later successful revision. A clone of
+            // a pending draft may advance only if that exact base was saved.
+            const fork = {name, revision: stamp.revision};
+            if (dirty.has(name)) {
+                fork.parent = stamp;
+                fork.baseRevision = sha256(JSON.stringify(data));
+            }
+            documents.set(data, fork);
+        }
+        return data;
+    }
+}
+export const worldInfoCache = new WorldDocumentCache({ cloneOnGet: true, cloneOnSet: false });
 export const worldInfoActivity = new EventTarget();
 const reads = new Map();
 const dirty = new Map();
@@ -48,21 +70,45 @@ function normalizeCharacterFilters(data) {
 export async function loadWorldInfo(name) {
     name = String(name ?? '');
     if (name === '') return;
-    if (worldInfoCache.has(name)) return worldInfoCache.get(name);
-    if (reads.has(name)) return reads.get(name);
-
+    // Pending edits are user data: no refresh or remote result may replace them.
+    if (dirty.has(name)) return worldInfoCache.get(name);
+    if (reads.has(name)) {
+        await reads.get(name);
+        return worldInfoCache.get(name);
+    }
+    const cached = worldInfoCache.has(name) ? stamps.get(name) : undefined;
     const pending = (async () => {
         const response = await fetch('/api/worldinfo/get', {
             method: 'POST',
             headers: getRequestHeaders(),
-            body: JSON.stringify({ name }),
+            body: JSON.stringify({ name, cache_revision: cached?.revision ?? '' }),
             cache: 'no-cache',
         });
         await requireSuccess(response, name, 'read');
-        const data = await response.json();
+        const result = await response.json();
+        if (!result || typeof result.unchanged !== 'boolean' ||
+            typeof result.revision !== 'string' ||
+            !/^(?:missing|[a-f0-9]{64})$/.test(result.revision)) {
+            throw new Error('World info server did not return a document revision');
+        }
+        // A completion that lost its read slot must never replace a newer edit
+        // or reinstall an invalidated document.
+        if (dirty.has(name)) return worldInfoCache.get(name);
+        if (reads.get(name) !== pending) return loadWorldInfo(name);
+        if (result.unchanged) {
+            if (!cached || result.revision !== cached.revision || !worldInfoCache.has(name))
+                throw new Error('World info cache revision mismatch');
+            return worldInfoCache.get(name);
+        }
+        if (!result.data || typeof result.data !== 'object')
+            throw new Error('World info server did not return a document');
+        const data = result.data;
         normalizeCharacterFilters(data);
-        if (reads.get(name) === pending) worldInfoCache.set(name, data);
-        return data;
+        const stamp = {name, revision: result.revision};
+        stamps.set(name, stamp);
+        documents.set(data, stamp);
+        worldInfoCache.set(name, data);
+        return worldInfoCache.get(name);
     })();
     reads.set(name, pending);
     try {
@@ -72,23 +118,38 @@ export async function loadWorldInfo(name) {
     }
 }
 
-/** Preload one book at a time. */
+/** Revalidate cached books by short revision; unchanged books do not transfer
+ * their body. The host computes the revision from its actual stored bytes. */
 export async function prefetchWorldInfos(names) {
     for (const name of names) {
-        if (name !== '' && !worldInfoCache.has(name)) await loadWorldInfo(name);
+        if (name !== '') await loadWorldInfo(name);
     }
 }
 
 async function persist(name, entry) {
-    // Capture once, when this operation starts, before transport can yield.
-    const body = JSON.stringify({ name, data: entry.data });
+    // Capture an immutable UTF-8 representation before transport can yield.
+    // The raw data substring is exactly what the native publisher stores.
+    const dataJson = JSON.stringify(entry.data);
+    const expected = entry.stamp.revision;
+    const body = '{"name":' + JSON.stringify(name) + ',"expected_revision":' +
+        JSON.stringify(expected) + ',"data":' + dataJson + '}';
+    const nextRevision = sha256(dataJson);
     const response = await fetch('/api/worldinfo/edit', {
         method: 'POST',
         headers: getRequestHeaders(),
         body,
     });
     await requireSuccess(response, name, 'save');
-    if (dirty.get(name)?.revision === entry.revision) dirty.delete(name);
+    // Confirmed edits in this same lineage can continue from the saved bytes.
+    // A lost acknowledgement leaves the old stamp in place and cannot silently
+    // overwrite a remote revision on retry.
+    entry.stamp.revision = nextRevision;
+    if (dirty.get(name)?.revision === entry.revision) {
+        dirty.delete(name);
+        // Detach the clean cache from the caller's still-editable object;
+        // the immutable captured bytes, not late mutations, were published.
+        worldInfoCache.set(name, JSON.parse(dataJson));
+    }
     return entry.data;
 }
 
@@ -128,8 +189,32 @@ export async function saveWorldInfo(name, data, immediately = false) {
     if (name === '' || !data) return;
     normalizeCharacterFilters(data);
     reads.delete(name);
+    // A data object from another book (duplicate/rename) or a newly created
+    // document may only create a new name. It must not inherit a newer remote
+    // revision simply because another reader refreshed the cache.
+    const known = documents.get(data);
+    const stamp = known?.name === name ? known : {name, revision: 'missing'};
+    // Never replace an independently edited queued draft before its CAS can
+    // settle. Preserve it on failure; on success the second stale draft must
+    // use its original revision and will conflict safely instead of overwriting.
+    const queued = dirty.get(name);
+    if (queued && queued.stamp !== stamp) {
+        await flushWorldInfoSaves('worldinfo_independent_draft', [name]);
+        if (dirty.has(name) && dirty.get(name).stamp !== stamp) {
+            throw new Error('Another world info draft is still awaiting persistence');
+        }
+    }
+    if (stamp.parent) {
+        // Only an exact snapshot of the bytes that really committed may
+        // follow its parent. A stale clean clone never acquires that revision.
+        if (stamp.baseRevision === stamp.parent.revision) stamp.revision = stamp.baseRevision;
+        delete stamp.parent;
+        delete stamp.baseRevision;
+    }
+    documents.set(data, stamp);
+    stamps.set(name, stamp);
     worldInfoCache.set(name, data);
-    dirty.set(name, { data, revision: ++revision });
+    dirty.set(name, { data, stamp, revision: ++revision });
     worldInfoActivity.dispatchEvent(new Event('change'));
     if (immediately) {
         try {
@@ -148,6 +233,7 @@ export function discardWorldInfoDocument(name) {
     dirty.delete(name);
     reads.delete(name);
     worldInfoCache.delete(name);
+    stamps.delete(name);
 }
 
 /** Drop only the cached read after a sync commit. Keep a newer working edit. */

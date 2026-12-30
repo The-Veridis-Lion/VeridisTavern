@@ -49,6 +49,14 @@ pub(super) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
     #[cfg(desktop)]
     super::observability::emit_pending_runtime_migration_error(&runtime_paths);
 
+    // Page reloads do not re-enter native setup. Keep a normal-release
+    // breadcrumb to distinguish a new host process from renderer recovery.
+    #[cfg(target_os = "ios")]
+    tracing::info!(
+        host_pid = std::process::id(),
+        "iOS native host cold start"
+    );
+    #[cfg(not(target_os = "ios"))]
     tracing::debug!("Starting VeridisTavern application");
 
     // Before anything reads user data, which this launch may reset.

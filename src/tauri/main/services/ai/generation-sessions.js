@@ -21,7 +21,7 @@ import {
 } from './generation-notifications.js';
 import { createGenerationStatusBridge } from './generation-status-bridge.js';
 import { createErrorStreamResponse, serveGenerationStream } from './generation-stream.js';
-import { beginReply, bodyLength, providerOutcome, transientModelError } from './connection-retry.js';
+import { beginReply, bodyLength, providerOutcome, transientModelError, rateLimitSafePayload } from './connection-retry.js';
 
 /**
  * @typedef {import('../../context/types.js').TauriInvokeCommand} TauriInvokeCommand
@@ -161,7 +161,7 @@ export function createGenerationSessions(context) {
     }) {
         const nonStreamForm = payload.stream ? undefined : nonStream;
         const quiet = isQuietRequest(payload);
-        const reply = payload.type === 'normal' ? beginReply(signal) : undefined;
+        const reply = payload.type === 'normal' ? beginReply(signal, rateLimitSafePayload(payload)) : undefined;
         const lifecycle = lifecycles.createLifecycle({ quiet, chunkText });
         lifecycle.begin();
 
@@ -186,7 +186,7 @@ export function createGenerationSessions(context) {
                     completion = await nonStreamForm.run();
                 } catch (error) {
                     if (signal?.aborted || isRequestCancelled(error)) throw error;
-                    if (await reply?.retry(error)) continue;
+                    if (await reply?.retry(error, !original)) continue;
                     if (!original) throw error;
                 }
                 const outcome = providerOutcome(completion);

@@ -1,8 +1,47 @@
+use crate::dto::chat_history_dto::ChatHistoryLocator;
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::watch;
+use tokio::time::{Instant, sleep_until, timeout_at};
 
 use tt_ports::generation_background::{GenerationBackgroundOutcome, GenerationBackgroundRuntime};
 
 const PROGRESS_REPORT_STEP_BYTES: u64 = 4 * 1024;
+// Keep the *existing* foreground/background task during the interval between
+// upstream EOF and the page's awaited message/render listeners. A short tail
+// covers detached GENERATION_ENDED callbacks; a native deadline bounds both.
+const MAX_POSTPROCESS_HANDOFF: Duration = Duration::from_secs(30);
+const POSTPROCESS_TAIL: Duration = Duration::from_secs(5);
+
+pub(super) type FrontendTurn = Option<Arc<ChatHistoryLocator>>;
+pub(super) struct FrontendHandoff {
+    receiver: watch::Receiver<FrontendTurn>,
+    ticket: Arc<ChatHistoryLocator>,
+}
+impl FrontendHandoff {
+    pub(super) fn capture(sender: &watch::Sender<FrontendTurn>) -> Option<Self> {
+        let receiver = sender.subscribe();
+        let ticket = receiver.borrow().clone()?;
+        Some(Self { receiver, ticket })
+    }
+    async fn wait(mut self, deadline: Instant, tail: Duration) {
+        // The Arc is a turn epoch, not merely a filename; a new generation
+        // of the same chat must never renew the previous handoff.
+        let released = timeout_at(
+            deadline,
+            self.receiver.wait_for(|current| {
+                current
+                    .as_ref()
+                    .is_none_or(|active| !Arc::ptr_eq(active, &self.ticket))
+            }),
+        )
+        .await
+        .is_ok();
+        if released {
+            sleep_until(deadline.min(Instant::now() + tail)).await;
+        }
+    }
+}
 
 pub(super) struct GenerationBackgroundLease {
     runtime: Option<Arc<dyn GenerationBackgroundRuntime>>,
@@ -59,6 +98,46 @@ impl GenerationBackgroundLease {
         notify_completion: bool,
     ) {
         self.finish(outcome, notify_completion);
+    }
+
+    pub(super) fn complete_with_handoff(
+        self,
+        outcome: GenerationBackgroundOutcome,
+        notify_completion: bool,
+        handoff: Option<FrontendHandoff>,
+    ) {
+        self.complete_with_handoff_for(
+            outcome,
+            notify_completion,
+            handoff,
+            MAX_POSTPROCESS_HANDOFF,
+            POSTPROCESS_TAIL,
+        );
+    }
+
+    fn complete_with_handoff_for(
+        self,
+        outcome: GenerationBackgroundOutcome,
+        notify_completion: bool,
+        handoff: Option<FrontendHandoff>,
+        maximum: Duration,
+        tail: Duration,
+    ) {
+        if self.runtime.is_some()
+            && notify_completion
+            && matches!(outcome, GenerationBackgroundOutcome::Succeeded)
+            && let Some(handoff) = handoff
+        {
+            let deadline = Instant::now() + maximum;
+            tokio::spawn(async move {
+                handoff.wait(deadline, tail).await;
+                self.complete(outcome, notify_completion);
+            });
+            return;
+        }
+        // Quiet generations, failures, cancellations, detached calls and
+        // desktops must retain the normal prompt release semantics.
+        self.complete(outcome, notify_completion);
     }
 
     fn finish(&mut self, outcome: GenerationBackgroundOutcome, notify_completion: bool) {
@@ -145,5 +224,130 @@ mod tests {
                 "finish:request-1:Succeeded:true",
             ]
         );
+    }
+    fn fixture_turn() -> Arc<ChatHistoryLocator> {
+        Arc::new(ChatHistoryLocator::Group {
+            chat_id: "synthetic".to_string(),
+        })
+    }
+
+    async fn wait_for_finish(recording: &RecordingRuntime, task: &str) {
+        tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                if recording
+                    .events
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|event| event.starts_with(&format!("finish:{task}:")))
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn visible_completion_holds_native_lease_through_followup_and_releases_on_turn_finish() {
+        let recording = Arc::new(RecordingRuntime::default());
+        let runtime: Arc<dyn GenerationBackgroundRuntime> = recording.clone();
+        let (turn, _) = watch::channel(Some(fixture_turn()));
+        let main = GenerationBackgroundLease::start(Some(&runtime), "main", true);
+        main.complete_with_handoff_for(
+            GenerationBackgroundOutcome::Succeeded,
+            true,
+            FrontendHandoff::capture(&turn),
+            Duration::from_secs(1),
+            Duration::from_millis(10),
+        );
+        tokio::task::yield_now().await;
+        let quiet = GenerationBackgroundLease::start(Some(&runtime), "quiet", false);
+        assert_eq!(
+            *recording.events.lock().unwrap(),
+            ["start:main", "start:quiet"]
+        );
+        quiet.complete_with_handoff_for(
+            GenerationBackgroundOutcome::Succeeded,
+            false,
+            FrontendHandoff::capture(&turn),
+            Duration::from_secs(1),
+            Duration::from_millis(10),
+        );
+        assert_eq!(
+            *recording.events.lock().unwrap(),
+            ["start:main", "start:quiet", "finish:quiet:Succeeded:false"]
+        );
+        turn.send_replace(None);
+        wait_for_finish(&recording, "main").await;
+        assert_eq!(
+            *recording.events.lock().unwrap(),
+            [
+                "start:main",
+                "start:quiet",
+                "finish:quiet:Succeeded:false",
+                "finish:main:Succeeded:true"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn handoff_deadline_is_native_and_failed_cancelled_or_detached_requests_do_not_wait() {
+        let recording = Arc::new(RecordingRuntime::default());
+        let runtime: Arc<dyn GenerationBackgroundRuntime> = recording.clone();
+        let (turn, _) = watch::channel(Some(fixture_turn()));
+        let expired = GenerationBackgroundLease::start(Some(&runtime), "expired", true);
+        expired.complete_with_handoff_for(
+            GenerationBackgroundOutcome::Succeeded,
+            true,
+            FrontendHandoff::capture(&turn),
+            Duration::from_millis(30),
+            Duration::from_secs(1),
+        );
+        for (id, outcome) in [
+            (
+                "failed",
+                GenerationBackgroundOutcome::Failed {
+                    status_code: Some(429),
+                },
+            ),
+            ("cancelled", GenerationBackgroundOutcome::Cancelled),
+        ] {
+            GenerationBackgroundLease::start(Some(&runtime), id, true).complete_with_handoff_for(
+                outcome,
+                true,
+                FrontendHandoff::capture(&turn),
+                Duration::from_secs(1),
+                Duration::from_secs(1),
+            );
+            assert!(
+                recording
+                    .events
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|event| event.starts_with(&format!("finish:{id}:")))
+            );
+        }
+        GenerationBackgroundLease::start(Some(&runtime), "detached", true)
+            .complete_with_handoff_for(
+                GenerationBackgroundOutcome::Succeeded,
+                true,
+                None,
+                Duration::from_secs(1),
+                Duration::from_secs(1),
+            );
+        assert!(
+            recording
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|event| event.starts_with("finish:detached:"))
+        );
+        wait_for_finish(&recording, "expired").await;
+        assert!(turn.borrow().is_some()); // no page finish or JS timer needed
     }
 }

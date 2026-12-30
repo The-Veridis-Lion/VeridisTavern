@@ -21,6 +21,8 @@ class AiGenerationForegroundService : Service() {
   private var startedAtMs: Long = 0L
   private var outputTokens: Long = 0L
   private val activeTaskIds = mutableSetOf<String>()
+  private data class CompletionReceipt(val success: Boolean, val statusCode: Int)
+  private var pendingCompletion: CompletionReceipt? = null
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -42,6 +44,7 @@ class AiGenerationForegroundService : Service() {
 
   override fun onDestroy() {
     activeTaskIds.clear()
+    pendingCompletion = null
     stopForeground(STOP_FOREGROUND_REMOVE)
     super.onDestroy()
   }
@@ -49,6 +52,7 @@ class AiGenerationForegroundService : Service() {
   override fun onTimeout(startId: Int, fgsType: Int) {
     Log.w(LOG_TAG, "AI generation foreground service reached the Android time limit")
     activeTaskIds.clear()
+    pendingCompletion = null
     stopForegroundAndSelf(startId)
   }
 
@@ -61,6 +65,7 @@ class AiGenerationForegroundService : Service() {
     if (activeTaskIds.isEmpty()) {
       startedAtMs = System.currentTimeMillis()
       outputTokens = 0L
+      pendingCompletion = null
     }
     activeTaskIds.add(taskId)
 
@@ -105,14 +110,20 @@ class AiGenerationForegroundService : Service() {
 
     if (!activeTaskIds.remove(taskId)) {
       Log.w(LOG_TAG, "Ignoring completion for unknown AI generation task: $taskId")
+      if (activeTaskIds.isEmpty()) stopForegroundAndSelf(startId)
+      return
+    }
+    // A visible reply can finish before a quiet post-processing request.
+    // Keep its one completion receipt until the last active task releases.
+    if (showCompletionNotification && outcome != OUTCOME_CANCELLED) {
+      pendingCompletion = CompletionReceipt(outcome == OUTCOME_SUCCEEDED, statusCode)
     }
     if (activeTaskIds.isNotEmpty()) {
       return
     }
 
-    if (showCompletionNotification && outcome != OUTCOME_CANCELLED) {
-      notifyCompletionNotification(outcome == OUTCOME_SUCCEEDED, statusCode)
-    }
+    pendingCompletion?.let { notifyCompletionNotification(it.success, it.statusCode) }
+    pendingCompletion = null
 
     startedAtMs = 0L
     outputTokens = 0L

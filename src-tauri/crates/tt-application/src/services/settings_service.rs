@@ -442,6 +442,11 @@ impl SettingsService {
         errors
     }
 
+    /// Names only: no preset aggregation or world-book document reads.
+    pub async fn get_world_info_names(&self) -> Result<Vec<String>, ApplicationError> {
+        Ok(self.settings_repository.get_world_names().await?)
+    }
+
     pub async fn get_sillytavern_settings(&self) -> Result<SettingsJsonDto, ApplicationError> {
         tracing::info!("Getting SillyTavern settings");
 

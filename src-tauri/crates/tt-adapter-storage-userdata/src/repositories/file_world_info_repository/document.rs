@@ -28,7 +28,7 @@ impl<'a> Document<'a> {
     }
 }
 
-pub(super) fn replacement(bytes: &[u8]) -> Result<(String, Document<'_>), DomainError> {
+pub(super) fn replacement(bytes: &[u8]) -> Result<(String, Document<'_>, Option<String>), DomainError> {
     // JSON object semantics: the last occurrence of each field wins, even if an
     // earlier name or data value had the wrong type. Opaque values stay borrowed.
     let fields: HashMap<String, &RawValue> = serde_json::from_slice(bytes).map_err(json_error)?;
@@ -38,7 +38,12 @@ pub(super) fn replacement(bytes: &[u8]) -> Result<(String, Document<'_>), Domain
         .filter(|name| !name.is_empty())
         .ok_or_else(|| DomainError::InvalidData("World file must have a name".into()))?;
     let data = fields.get("data").ok_or_else(invalid_document)?;
-    Ok((name, Document::parse(data.get().as_bytes())?))
+    let expected = fields.get("expected_revision").map(|value| {
+        serde_json::from_str::<String>(value.get()).ok().filter(|token|
+            token == "missing" || token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(|| DomainError::InvalidData("Invalid world revision".into()))
+    }).transpose()?;
+    Ok((name, Document::parse(data.get().as_bytes())?, expected))
 }
 
 pub(super) fn list_item(file_id: &str, bytes: &[u8]) -> WorldInfoListItem {

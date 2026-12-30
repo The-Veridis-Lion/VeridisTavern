@@ -1,5 +1,7 @@
 import { commitBytes } from '../services/files/byte-commit.js';
 import { textFragmentsToByteChunks } from '../kernel/utf8.js';
+import { createByteStreamService } from '../services/files/byte-stream-service.js';
+import { streamResponse } from '../http-utils.js';
 
 const PROVIDER_METADATA_SECRET_KEYS = new Set([
     'api_key_openrouter',
@@ -27,7 +29,27 @@ function invalidateSecretBackedProviderMetadata(context, key) {
 }
 
 export function registerSettingsRoutes(router, context, { jsonResponse }) {
-    router.post('/api/settings/get', async () => {
+    const { createByteStream } = createByteStreamService({
+        invoke: (...args) => context.invokeTransport(...args),
+    });
+    router.post('/api/settings/world-names', async () => {
+        if (globalThis.__TAURITAVERN_HOST__?.platform !== 'ios' || globalThis.__VT_LAN_BROWSER__) {
+            return jsonResponse({ error: 'Native iOS world names only' }, 403);
+        }
+        return jsonResponse(await context.safeInvoke('get_world_info_names'));
+    });
+    router.post('/api/settings/get', async ({ input, init } = {}) => {
+        const nativeIos = globalThis.__TAURITAVERN_HOST__?.platform === 'ios'
+            && !globalThis.__VT_LAN_BROWSER__;
+        if (nativeIos) {
+            const signal = init?.signal ?? input?.signal;
+            signal?.throwIfAborted?.();
+            const rid = await context.invokeTransport('open_sillytavern_settings_json');
+            // Same JSON/HTTP contract for built-ins and unmodified plugins.
+            // No read-ahead; existing stream service closes at EOF, failure
+            // and cancellation, and the native idle timeout covers renderer loss.
+            return streamResponse(createByteStream(rid), { headers: { 'Content-Type': 'application/json' } }, signal);
+        }
         const bytes = await context.safeInvoke('get_sillytavern_settings');
         return new Response(bytes, { headers: { 'Content-Type': 'application/json' } });
     });

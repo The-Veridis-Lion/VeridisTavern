@@ -1317,7 +1317,12 @@ pub(crate) async fn capability_with_state(
             Err(e) => return document_error(e),
         },
         Capability::WorldRead(v) => {
-            match services.world_info_service.get_world_info_by_file_id(&v.name).await {
+            let service = &services.world_info_service;
+            let response = match v.cache_revision {
+                Some(known) => service.get_cached_world_info(&v.name, &known, true).await,
+                None => service.get_world_info_by_file_id(&v.name).await,
+            };
+            match response {
                 Ok(payload) => match serde_json::from_slice(&payload.bytes) {
                     Ok(world) => Some(world),
                     Err(_) => return failure(500),

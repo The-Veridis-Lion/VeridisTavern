@@ -8,7 +8,7 @@ use tokio::fs;
 
 use crate::png_card_metadata::read_text_chunks_from_png;
 use tt_adapter_storage_core::commit_stage::{CommitSessions, PageGeneration};
-use tt_adapter_storage_core::file_system::{delete_file, list_files_with_extension};
+use tt_adapter_storage_core::file_system::list_files_with_extension;
 use tt_adapter_storage_core::sillytavern_sorting::{
     sort_paths_by_file_name_sillytavern_name, sort_strings_sillytavern_name,
 };
@@ -244,9 +244,9 @@ impl WorldInfoRepository for FileWorldInfoRepository {
                 tokio::task::spawn_blocking(move || {
                     let bytes = std::fs::read(&source)
                         .map_err(|error| commit::io_error(&source, "read", error))?;
-                    let (name, document) = document::replacement(&bytes)?;
+                    let (name, document, expected) = document::replacement(&bytes)?;
                     let target = worlds.join(world_file_name(&name)?);
-                    commit::publish(&publish_path, &target, document)
+                    commit::publish(&publish_path, &target, document, expected.as_deref())
                 })
                 .await
                 .map_err(commit::task_error)?
@@ -262,14 +262,10 @@ impl WorldInfoRepository for FileWorldInfoRepository {
         let file_name = world_file_name(name)?;
         let world_path = self.get_world_path(&file_name);
 
-        if !world_path.exists() {
-            return Err(DomainError::NotFound(format!(
-                "World info file {} doesn't exist",
-                file_name
-            )));
-        }
+        tokio::task::spawn_blocking(move || commit::delete(&world_path))
+            .await
+            .map_err(commit::task_error)?
 
-        delete_file(&world_path).await
     }
 
     async fn import_world_info(

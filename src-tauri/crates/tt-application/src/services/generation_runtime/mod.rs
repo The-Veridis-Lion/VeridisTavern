@@ -8,6 +8,7 @@ use tt_domain::errors::DomainError;
 use tt_ports::generation_background::{GenerationBackgroundOutcome, GenerationBackgroundRuntime};
 use tt_ports::generation_stream::{GenerationCancelReceiver, GenerationStreamSender};
 
+use crate::dto::chat_history_dto::ChatHistoryLocator;
 use crate::dto::generation_stream_dto::GenerationStreamReadResultDto;
 use crate::errors::ApplicationError;
 use crate::services::request_cancellation::CancellationRegistry;
@@ -16,7 +17,7 @@ pub use crate::services::request_cancellation::RegisteredRequest;
 mod background;
 mod stream_session;
 
-use self::background::GenerationBackgroundLease;
+use self::background::{FrontendHandoff, FrontendTurn, GenerationBackgroundLease};
 use self::stream_session::{StreamAppendOutcome, StreamSessionRegistry};
 
 /// Runs once after the page cancels a generation, before the generation reports its end. A backend
@@ -30,6 +31,7 @@ pub struct GenerationRuntime {
     background: Option<Arc<dyn GenerationBackgroundRuntime>>,
     streams: StreamSessionRegistry,
     requests: CancellationRegistry,
+    frontend_turn: watch::Sender<FrontendTurn>,
 }
 
 impl GenerationRuntime {
@@ -38,7 +40,31 @@ impl GenerationRuntime {
             background,
             streams: StreamSessionRegistry::default(),
             requests: CancellationRegistry::default(),
+            frontend_turn: watch::channel(None).0,
         }
+    }
+
+    /// Existing outer page-generation lifecycle, not an ability to start a
+    /// background task. Only a successfully completed visible request can
+    /// hand its already acquired platform lease off to this phase.
+    pub fn frontend_generation_started(&self, locator: ChatHistoryLocator) {
+        if self.background.is_some() {
+            self.frontend_turn.send_replace(Some(Arc::new(locator)));
+        }
+    }
+
+    pub fn frontend_generation_finished(&self, locator: &ChatHistoryLocator) {
+        self.frontend_turn.send_if_modified(|current| {
+            if current
+                .as_ref()
+                .is_some_and(|active| active.as_ref() == locator)
+            {
+                *current = None;
+                true
+            } else {
+                false
+            }
+        });
     }
 
     /// Register a request before the command waits on anything, such as endpoint consent.
@@ -62,6 +88,9 @@ impl GenerationRuntime {
             return Err(DomainError::generation_cancelled_by_user().into());
         }
 
+        let handoff = notify_completion
+            .then(|| FrontendHandoff::capture(&self.frontend_turn))
+            .flatten();
         let background = GenerationBackgroundLease::start(
             self.background.as_ref(),
             request.id(),
@@ -70,7 +99,7 @@ impl GenerationRuntime {
         let result = until_cancelled(generation, request.receiver()).await;
         drop(request);
         clean_up_if_interrupted(&result, on_interrupt).await;
-        background.complete(background_outcome(&result), notify_completion);
+        background.complete_with_handoff(background_outcome(&result), notify_completion, handoff);
         result
     }
 
@@ -91,6 +120,9 @@ impl GenerationRuntime {
         Fut: Future<Output = Result<(), ApplicationError>> + Send + 'static,
     {
         let cancel = self.streams.register(&stream_id).await?;
+        let handoff = notify_completion
+            .then(|| FrontendHandoff::capture(&self.frontend_turn))
+            .flatten();
         let background = GenerationBackgroundLease::start(
             self.background.as_ref(),
             &stream_id,
@@ -106,6 +138,7 @@ impl GenerationRuntime {
                     background,
                     notify_completion,
                     on_interrupt,
+                    handoff,
                 )
                 .await;
         });
@@ -132,6 +165,7 @@ impl GenerationRuntime {
         mut background: GenerationBackgroundLease,
         notify_completion: bool,
         on_interrupt: Option<InterruptCleanup>,
+        handoff: Option<FrontendHandoff>,
     ) where
         F: FnOnce(GenerationStreamSender, GenerationCancelReceiver) -> Fut,
         Fut: Future<Output = Result<(), ApplicationError>> + Send + 'static,
@@ -188,7 +222,7 @@ impl GenerationRuntime {
             Ok(()) => self.streams.finish(&stream_id).await,
             Err(error) => self.streams.fail(&stream_id, error).await,
         }
-        background.complete(outcome, notify_completion);
+        background.complete_with_handoff(outcome, notify_completion, handoff);
     }
 }
 
@@ -428,5 +462,94 @@ mod tests {
         assert!(runtime.close_stream("stream-cancelled").await);
         interrupt_done_rx.await.unwrap();
         assert_eq!(cleanups.load(Ordering::SeqCst), 2);
+    }
+    #[tokio::test]
+    async fn actual_frontend_turn_native_request_and_stream_leases_survive_handoff() {
+        use std::sync::Mutex;
+        #[derive(Default)]
+        struct Recording(Mutex<Vec<String>>);
+        impl GenerationBackgroundRuntime for Recording {
+            fn start(&self, id: &str, _: bool) -> Result<(), DomainError> {
+                self.0.lock().unwrap().push(format!("start:{id}"));
+                Ok(())
+            }
+            fn finish(
+                &self,
+                id: &str,
+                outcome: GenerationBackgroundOutcome,
+                notify: bool,
+            ) -> Result<(), DomainError> {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push(format!("finish:{id}:{outcome:?}:{notify}"));
+                Ok(())
+            }
+        }
+        let recording = Arc::new(Recording::default());
+        let host: Arc<dyn GenerationBackgroundRuntime> = recording.clone();
+        let runtime = Arc::new(GenerationRuntime::new(Some(host)));
+        let locator = ChatHistoryLocator::Group {
+            chat_id: "synthetic-turn".to_string(),
+        };
+        runtime.frontend_generation_started(locator.clone());
+        let request = runtime.register_request("main-json").unwrap();
+        runtime
+            .run_request(request, true, None, async { Ok::<_, ApplicationError>(()) })
+            .await
+            .unwrap();
+        runtime
+            .start_stream(
+                "main-stream".into(),
+                true,
+                None,
+                |sender, mut cancel| async move {
+                    let _ = sender.send("[DONE]".to_string());
+                    let _ = cancel.changed().await;
+                    Ok(())
+                },
+            )
+            .await
+            .unwrap();
+        runtime.read_stream("main-stream", 0).await.unwrap();
+        let quiet = runtime.register_request("quiet-extension").unwrap();
+        runtime
+            .run_request(quiet, false, None, async { Ok::<_, ApplicationError>(()) })
+            .await
+            .unwrap();
+        let events = recording.0.lock().unwrap().clone();
+        for id in ["main-json", "main-stream"] {
+            assert!(events.iter().any(|ev| ev == &format!("start:{id}")));
+            assert!(
+                !events
+                    .iter()
+                    .any(|ev| ev.starts_with(&format!("finish:{id}")))
+            );
+        }
+        assert!(
+            events
+                .iter()
+                .any(|ev| ev == "finish:quiet-extension:Succeeded:false")
+        );
+        runtime.frontend_generation_finished(&locator);
+        tokio::time::timeout(std::time::Duration::from_secs(7), async {
+            loop {
+                let all = {
+                    let events = recording.0.lock().unwrap();
+                    ["main-json", "main-stream"].iter().all(|id| {
+                        events
+                            .iter()
+                            .any(|ev| ev == &format!("finish:{id}:Succeeded:true"))
+                    })
+                };
+                if all {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(runtime.close_stream("main-stream").await);
     }
 }

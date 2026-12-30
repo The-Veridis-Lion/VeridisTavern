@@ -2348,8 +2348,18 @@ class PromptManager {
             this.#renderedMarkup.set(element, html);
         });
 
+        // Built-in Veridis group headers are direct siblings of prompt rows.
+        // A token-only preview must not remove them (the grouping observer
+        // would rebuild them next frame, interrupting scroll/anchor position).
+        const stableNativeGroups = !hasGroupedRows
+            && previous?.list === promptManagerList && previous.preset === preset
+            && newRows.length === 0 && presentRows.length === identifiers.length
+            && previous.identifiers.length === identifiers.length
+            && identifiers.every((id, index) => previous.identifiers[index] === id
+                && presentRows[index].dataset.pmIdentifier === id)
+            && promptManagerList.querySelector(':scope > .vp-fold');
         this.#renderedRowOrder = { list: promptManagerList, preset, identifiers };
-        if (preserveLayout) return;
+        if (preserveLayout || stableNativeGroups) return;
 
         // Rows already in place are not moved.
         const kept = new Set(rows);

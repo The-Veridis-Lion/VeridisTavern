@@ -86,7 +86,8 @@ impl StreamSessionRegistry {
             ApplicationError::UpstreamFailure(failure) => Some(failure.clone()),
             _ => None,
         };
-        session.fail(error.to_string(), details).await;
+        let rate_limited = matches!(&error, ApplicationError::RateLimited(_)).then_some(true);
+        session.fail(error.to_string(), details, rate_limited).await;
     }
 
     pub(super) async fn close(&self, stream_id: &str) -> bool {
@@ -178,7 +179,7 @@ impl StreamSession {
         self.wake_reader();
     }
 
-    async fn fail(&self, message: String, details: Option<UpstreamFailure>) {
+    async fn fail(&self, message: String, details: Option<UpstreamFailure>, rate_limited: Option<bool>) {
         let mut state = self.state.lock().await;
         if state.status != GenerationStreamStatusDto::Running {
             return;
@@ -190,6 +191,7 @@ impl StreamSession {
             seq,
             message,
             details,
+            rate_limited,
         });
         state.status = GenerationStreamStatusDto::Error;
         drop(state);
@@ -353,6 +355,31 @@ mod tests {
             ] if data == PROVIDER_DONE_SENTINEL
         ));
         assert_eq!(terminal.status, GenerationStreamStatusDto::Done);
+    }
+
+    #[tokio::test]
+    async fn rate_limit_stream_failure_preserves_typed_status_without_guessing_the_message() {
+        let registry = StreamSessionRegistry::default();
+        registry.register("early").await.unwrap();
+        registry.fail("early", ApplicationError::RateLimited("synthetic throttle".into())).await;
+        let first = registry.read("early", 0).await.unwrap();
+        assert!(matches!(first.events.as_slice(), [GenerationStreamEventDto::Error {
+            seq: 1, rate_limited: Some(true), ..
+        }]));
+        let wire = serde_json::to_value(first).unwrap();
+        assert_eq!(wire["events"][0]["rate_limited"], true);
+
+        registry.register("other").await.unwrap();
+        registry.fail("other", ApplicationError::ValidationError("text contains 429".into())).await;
+        let wire = serde_json::to_value(registry.read("other", 0).await.unwrap()).unwrap();
+        assert!(wire["events"][0].get("rate_limited").is_none());
+
+        registry.register("late").await.unwrap();
+        registry.append("late", "partial".into()).await.unwrap();
+        registry.fail("late", ApplicationError::RateLimited("synthetic throttle".into())).await;
+        let wire = serde_json::to_value(registry.read("late", 0).await.unwrap()).unwrap();
+        assert_eq!(wire["events"][1]["seq"], 2);
+        assert_eq!(wire["events"][1]["rate_limited"], true);
     }
 
     #[tokio::test]

@@ -16,6 +16,8 @@ pub enum GenerationStreamEventDto {
         message: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         details: Option<UpstreamFailure>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rate_limited: Option<bool>,
     },
 }
 

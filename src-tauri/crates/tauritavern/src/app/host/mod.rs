@@ -50,11 +50,15 @@ pub(crate) fn run() {
             "WKWebView content process terminated"
         );
         // Tauri installs its default reload only when no custom hook is present.
-        if webview.reload().is_err() {
-            tracing::warn!(
+        match webview.reload() {
+            Ok(()) => tracing::info!(
+                host_pid = std::process::id(),
+                "WKWebView recovery reload requested"
+            ),
+            Err(_) => tracing::warn!(
                 host_pid = std::process::id(),
                 "Could not request WKWebView reload after content process termination"
-            );
+            ),
         }
     });
 

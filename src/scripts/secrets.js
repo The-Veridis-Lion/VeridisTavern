@@ -13,6 +13,7 @@ import { SlashCommandScope } from './slash-commands/SlashCommandScope.js';
 import { renderTemplateAsync } from './templates.js';
 import { textgen_types } from './textgen-settings.js';
 import { hostPlatform } from './util/host-identity.js';
+import { lanKeyGuidance } from './util/lan-key-policy.js';
 import { copyText, isTrueBoolean } from './utils.js';
 import { toUserFacingErrorText } from './util/user-facing-error.js';
 
@@ -401,7 +402,7 @@ export async function readSecretState() {
 /** The secrets API shares one request/error boundary; each UI or script entry owns notification. */
 async function requestSecret(action, body, message) {
     if (Reflect.get(globalThis, '__VT_LAN_BROWSER__') && action !== 'read') {
-        throw new Error(t`Open Manage API keys from the connection panel.`);
+        throw new Error(lanKeyGuidance({ apiKey: typeof body?.key !== 'string' || body.key.startsWith('api_key_') }));
     }
     try {
         const response = await fetch(`/api/secrets/${action}`, {
@@ -1104,7 +1105,7 @@ export async function initSecrets() {
     const lan = Reflect.get(globalThis, '__VT_LAN_BROWSER__');
     $(Object.values(INPUT_MAP).concat('input[type="password"], .masked-secret').join(',')).attr('data-tt-sensitive', '');
     if (lan) {
-        $(inputs).val('').prop('readOnly', true);
+        $(inputs).val('').prop('readOnly', true).attr('aria-description', lanKeyGuidance());
         $('#viewSecrets, .openrouter_authorize').hide();
     }
     $('#viewSecrets').on('click', viewSecrets);
@@ -1117,7 +1118,7 @@ export async function initSecrets() {
         if (lan) {
             if (!event.originalEvent?.isTrusted) return;
             if (location.protocol !== 'https:' || !key.startsWith('api_key_')) {
-                toastr.info(t`Use the computer to manage this key, or open the complete page over HTTPS.`);
+                toastr.info(lanKeyGuidance({ apiKey: key.startsWith('api_key_') }));
                 return;
             }
             window.open('/key-manager#' + encodeURIComponent(key), '_blank', 'noopener,noreferrer');
@@ -1127,6 +1128,7 @@ export async function initSecrets() {
         await openKeyManagerDialog(key);
     });
     $(document).on('input', inputs, async function () {
+        if (lan) { $(this).val('').prop('readOnly', true); return; }
         const id = $(this).attr('id');
         const value = $(this).val();
 

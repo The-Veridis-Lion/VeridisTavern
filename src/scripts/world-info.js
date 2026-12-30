@@ -1117,7 +1117,10 @@ export function reloadEditor(file, loadIfNotSelected = false) {
 
 /** Refresh the working document and editor after a backend write. */
 export async function refreshWorldInfoAfterExternalWrite(name, { created = false } = {}) {
-    discardWorldInfoDocument(name);
+    if (!invalidateSyncedWorldInfo(name)) {
+        toastr.warning('世界书已在外部更新，本地仍有未保存草稿。请先导出草稿副本，再重新打开核对；不会自动覆盖。');
+        return false;
+    }
     const data = await loadWorldInfo(name);
     await eventSource.emit(event_types.WORLDINFO_UPDATED, name, data);
     if (created) await updateWorldInfoList();
@@ -2209,7 +2212,10 @@ export async function showWorldEditor(name) {
 }
 
 export async function updateWorldInfoList() {
-    const result = await fetch('/api/settings/get', {
+    // Names already have a lightweight repository enumeration. Do not load
+    // every OpenAI preset (or read every world-book document just for its name).
+    const nativeIos = globalThis.__TAURITAVERN_HOST__?.platform === 'ios' && !globalThis.__VT_LAN_BROWSER__;
+    const result = await fetch(nativeIos ? '/api/settings/world-names' : '/api/settings/get', {
         method: 'POST',
         headers: getRequestHeaders(),
         body: JSON.stringify({}),
@@ -2217,7 +2223,8 @@ export async function updateWorldInfoList() {
 
     if (result.ok) {
         const data = await result.json();
-        replaceWorldInfoOptions(data.world_names ?? []);
+        const names = nativeIos ? data : data.world_names ?? [];
+        if (Array.isArray(names) && names.every(name => typeof name === 'string')) replaceWorldInfoOptions(names);
     }
 }
 

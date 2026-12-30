@@ -48,7 +48,7 @@
             render(keys);
             form.hidden = true;
             action = null;
-            status.textContent = change.action === 'list' ? '' : text('已保存', 'Saved');
+            status.textContent = change.action === 'list' ? '' : text('已保存到电脑。返回酒馆并取回电脑控制，确认模型连接后再接管。', 'Saved on the computer. Return control, confirm the desktop model connection and reconnect.');
         } catch {
             status.textContent = text('无法连接电脑。', 'Could not connect to the computer.');
         } finally {

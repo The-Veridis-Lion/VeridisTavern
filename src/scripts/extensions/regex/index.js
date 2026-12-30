@@ -1842,13 +1842,10 @@ export async function init() {
     const settingsHtml = $(await renderExtensionTemplateAsync('regex', 'dropdown'));
     $('#regex_container').append(settingsHtml);
 
-    const drawer = settingsHtml.find('.inline-drawer').first();
-    drawer.on('inline-drawer-toggle', () => {
-        const drawerContent = drawer.find('>.inline-drawer-content');
-        if (drawerContent.is(':visible')) {
-            void flushRegexChatNow();
-        }
-    });
+    // Opening or closing this drawer (including nested folders added by
+    // extensions) only changes presentation. Script mutations and explicit
+    // consent/refresh actions already schedule or flush the chat refresh.
+    // Do not cancel a pending mutation refresh on an unrelated drawer event.
     $('#open_regex_editor').on('click', function () {
         onRegexEditorOpenClick(false, SCRIPT_TYPES.GLOBAL);
     });

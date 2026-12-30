@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GetWorldInfoDto {
     pub name: String,
+    #[serde(default)]
+    pub cache_revision: Option<String>,
 }
 
 pub struct WorldInfoJsonDto {

@@ -10,7 +10,7 @@ import { formatAssistantErrorText, getUserFacingErrorMessage } from './ai-error-
  *
  * @typedef {{ type: 'chunk'; seq: number; data: string }
  *   | { type: 'done'; seq: number }
- *   | { type: 'error'; seq: number; message: string; details?: unknown }} GenerationStreamEvent
+ *   | { type: 'error'; seq: number; message: string; details?: unknown; rate_limited?: boolean }} GenerationStreamEvent
  *
  * @typedef {'running' | 'done' | 'error' | 'cancelled'} GenerationStreamStatus
  *

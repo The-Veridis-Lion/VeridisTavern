@@ -1,3 +1,4 @@
+import { startupGenerationInterceptors } from './util/startup-generation-extensions.js';
 import { Popper, getHljs } from '../lib.js';
 import { notifyChatActivity } from './chat-activity.js';
 
@@ -53,6 +54,19 @@ const activeExtensions = new Set();
  * @type {Set<string>}
  */
 const extensionLoadErrors = new Set();
+// A declared generation interceptor that actually failed activation must not
+// silently send an unprocessed prompt. Keep this state across UI refreshes;
+// a successful retry, disabled extension or removed declaration clears the block.
+const failedGenerationInterceptors = new Set();
+
+function declaresGenerationInterceptor(manifest) {
+    return typeof manifest?.generate_interceptor === 'string'
+        && manifest.generate_interceptor.trim().length > 0;
+}
+
+function safeInterceptorName(name) {
+    return String(name).replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 120);
+}
 const thirdPartyStylesheetResolver = createThirdPartyStylesheetResolver();
 const extensionAssetLoader = createExtensionAssetLoader({
     sanitizeSelector,
@@ -98,6 +112,71 @@ export const isOfficialExtension = (url) => {
 
 let requiresReload = false;
 let stateChanged = false;
+let managerOpening = false;
+let managerClosing = false;
+let managerUpdating = false;
+let managerUpdateApplied = false;
+let managerReloading = false;
+const managerToggles = new Set();
+
+function currentExtensionManager() {
+    return Popup.util.popups.find(popup => popup.content.querySelector('.extensions_info'));
+}
+
+function reloadExtensionsOnce() {
+    if (!requiresReload || stateChanged || managerUpdating || managerReloading) return;
+    managerReloading = true;
+    location.reload();
+}
+
+async function saveManagerChanges() {
+    if (!stateChanged) return true;
+    const toast = toastr.info(t`The page will be reloaded shortly...`, t`Extensions state changed`);
+    try {
+        if (await saveSettings() !== true) throw new Error('Extension settings save was not confirmed');
+        stateChanged = false;
+        requiresReload = true;
+        return true;
+    } catch (error) {
+        console.error('Could not save extension changes:', error);
+        toastr.error(t`Could not save extension settings. Please try again before reloading.`);
+        return false;
+    } finally {
+        toastr.clear(toast);
+    }
+}
+
+// A successful update must finish its hook before the manager closes. Never
+// construct a second modal from inside an in-flight popup close.
+async function runManagerUpdate(action) {
+    if (managerUpdateApplied) {
+        toastr.info(t`An extension update is ready. Close the manager to save and reload.`);
+        return;
+    }
+    if (managerUpdating || managerClosing || managerReloading || managerToggles.size) return;
+    managerUpdating = true;
+    try {
+        const outcome = await action();
+        if (outcome === 'updated') {
+            managerUpdateApplied = true;
+            requiresReload = true;
+            // A plugin update hook may have modified settings.
+            stateChanged = true;
+            const popup = currentExtensionManager();
+            if (popup) await popup.complete(POPUP_RESULT.AFFIRMATIVE);
+            else await saveManagerChanges();
+        }
+        return outcome;
+    } catch (error) {
+        console.error('Extension manager update failed:', error);
+        toastr.error(t`Extension update failed. See browser console for details.`);
+    } finally {
+        managerUpdating = false;
+        // A close during the update is allowed. Reload only after its native
+        // response/hook/save, never while a manager modal is still open.
+        if (!currentExtensionManager()) reloadExtensionsOnce();
+    }
+}
 let pendingMetadataSave = null;
 
 export function hasPendingMetadataSave() {
@@ -421,15 +500,34 @@ async function prepareOfflineExtensionsActivation({
     return offlineExtensionsPreparationPromise;
 }
 
-function onDisableExtensionClick() {
-    const name = $(this).data('name');
-    disableExtension(name, false);
+function toggleFromManager(input, enable) {
+    const name = $(input).data('name');
+    const reflect = () => {
+        const disabled = extension_settings.disabledExtensions.includes(name);
+        $(input).prop('checked', !disabled)
+            .toggleClass('toggle_enable', disabled)
+            .toggleClass('toggle_disable', !disabled)
+            .toggleClass('checkbox_disabled', disabled);
+    };
+    if (managerUpdating || managerClosing || managerReloading || managerToggles.size) {
+        reflect();
+        return;
+    }
+    input.disabled = true;
+    const task = Promise.resolve().then(() => (enable ? enableExtension : disableExtension)(name, false))
+        .catch(error => {
+            console.error(`Could not toggle extension ${name}:`, error);
+            toastr.error(t`Could not toggle extension ${name}. See console for details.`);
+        }).finally(() => {
+            managerToggles.delete(task);
+            reflect();
+            input.disabled = false;
+        });
+    managerToggles.add(task);
 }
 
-function onEnableExtensionClick() {
-    const name = $(this).data('name');
-    enableExtension(name, false);
-}
+function onDisableExtensionClick() { toggleFromManager(this, false); }
+function onEnableExtensionClick() { toggleFromManager(this, true); }
 
 /**
  * Handles toggling all extensions on or off.
@@ -583,8 +681,9 @@ export async function enableExtension(name, reload = true) {
     await callExtensionHook(name, 'enable');
     extension_settings.disabledExtensions = extension_settings.disabledExtensions.filter(x => x !== name);
     stateChanged = true;
-    await saveSettings();
+    if (await saveSettings() !== true) throw new Error('Extension settings save was not confirmed');
     if (reload) {
+        stateChanged = false;
         location.reload();
     } else {
         requiresReload = true;
@@ -598,10 +697,11 @@ export async function enableExtension(name, reload = true) {
  */
 export async function disableExtension(name, reload = true) {
     await callExtensionHook(name, 'disable');
-    extension_settings.disabledExtensions.push(name);
+    if (!extension_settings.disabledExtensions.includes(name)) extension_settings.disabledExtensions.push(name);
     stateChanged = true;
-    await saveSettings();
+    if (await saveSettings() !== true) throw new Error('Extension settings save was not confirmed');
     if (reload) {
+        stateChanged = false;
         location.reload();
     } else {
         requiresReload = true;
@@ -813,9 +913,17 @@ async function activateExtensions({ parallelism = 1, includeExtension = () => tr
             await Promise.all([addExtensionScript(name, manifest), addExtensionStyle(name, manifest)]);
             await callExtensionHook(name, 'activate');
             activeExtensions.add(name);
+            failedGenerationInterceptors.delete(name);
         } catch (err) {
-            console.log('Could not activate extension', name, err);
-            extensionLoadErrors.add(t`Extension "${displayName}" failed to load: ${err}`);
+            if (declaresGenerationInterceptor(manifest)) {
+                failedGenerationInterceptors.add(name);
+                const safeName = safeInterceptorName(name);
+                console.warn('Declared generation interceptor failed activation', safeName);
+                extensionLoadErrors.add(t`Extension "${escapeHtml(safeName)}" failed to load. Generation interceptor unavailable.`);
+            } else {
+                console.log('Could not activate extension', name, err);
+                extensionLoadErrors.add(t`Extension "${displayName}" failed to load: ${err}`);
+            }
             if (throwOnError) {
                 throw err;
             }
@@ -1272,15 +1380,20 @@ function getExtensionLoadErrors() {
  * Generates the HTML strings for all extensions and displays them in a popup.
  */
 async function showExtensionsDetails() {
+    if (managerOpening || managerReloading || managerUpdating) return;
+    managerOpening = true;
     const abortController = new AbortController();
     let popupPromise;
     try {
         // If we are updating an extension, the "old" popup is still active. We should close that.
         let initialScrollTop = 0;
-        const oldPopup = Popup.util.popups.find(popup => popup.content.querySelector('.extensions_info'));
+        const oldPopup = currentExtensionManager();
         if (oldPopup) {
             initialScrollTop = oldPopup.content.scrollTop;
             await oldPopup.completeCancelled();
+            // completeCancelled may be vetoed or already completing. An
+            // existing popup or scheduled reload must not be stacked upon.
+            if (oldPopup.dlg.isConnected || managerReloading || requiresReload) return;
         }
         const errors = getExtensionLoadErrors();
 
@@ -1332,11 +1445,7 @@ async function showExtensionsDetails() {
             .append(getModuleInformation());
 
         {
-            const updateAction = async (force) => {
-                requiresReload = true;
-                await autoUpdateExtensions(force);
-                await popup.complete(POPUP_RESULT.AFFIRMATIVE);
-            };
+            const updateAction = async (force) => runManagerUpdate(async () => await autoUpdateExtensions(force) ? 'updated' : 'unchanged');
 
             const toolbar = document.createElement('div');
             toolbar.classList.add('extensions_toolbar');
@@ -1365,6 +1474,7 @@ async function showExtensionsDetails() {
             restoreBulkToggledExtensionsButton.title = t`Restore toggled extensions.\n\nIt does not restore extensions toggled individually.`;
 
             toggleAllExtensionsButton.addEventListener('click', () => {
+                if (managerUpdating || managerClosing || managerToggles.size) return;
                 extensionsToToggle = onToggleAllExtensions(extensionsToToggle, $(externalContainer));
 
                 for (const extension of extensionsToToggle) {
@@ -1384,6 +1494,7 @@ async function showExtensionsDetails() {
             });
 
             restoreBulkToggledExtensionsButton.addEventListener('click', () => {
+                if (managerUpdating || managerClosing || managerToggles.size) return;
                 for (const extension of extensionsToToggle) {
                     const { name } = extension;
                     const isDisabled = extension_settings.disabledExtensions.includes(name);
@@ -1407,6 +1518,7 @@ async function showExtensionsDetails() {
             sortOrderButton.classList.add('menu_button', 'menu_button_icon');
             sortOrderButton.textContent = sortByName ? t`Sort: Display Name` : t`Sort: Loading Order`;
             sortOrderButton.addEventListener('click', async () => {
+                if (managerUpdating || managerClosing || managerToggles.size) return;
                 abortController.abort();
                 accountStorage.setItem(sortOrderKey, sortByName ? 'false' : 'true');
                 await showExtensionsDetails();
@@ -1426,52 +1538,48 @@ async function showExtensionsDetails() {
             customButtons: [],
             allowVerticalScrolling: true,
             onClosing: async () => {
-                if (waitingForSave) {
-                    return false;
-                }
-
-                for (const extension of extensionsToToggle) {
-                    const { name, toggleHandler, enable } = extension;
-                    const isDisabled = extension_settings.disabledExtensions.includes(name);
-
-                    try {
-                        if (isDisabled && !enable) continue;
-                        if (!isDisabled && enable) continue;
-
-                        requiresReload = true;
-
-                        await toggleHandler(name, false);
-                    } catch (error) {
-                        console.error(`Could not toggle extension ${name}:`, error);
-                        toastr.error(t`Could not toggle extension ${name}. See console for details.`);
+                if (waitingForSave) return false;
+                waitingForSave = true;
+                managerClosing = true;
+                try {
+                    // A user may close immediately after tapping a switch.
+                    // Finish that hook/save before deciding whether to reload.
+                    await Promise.allSettled([...managerToggles]);
+                    for (const extension of extensionsToToggle) {
+                        const { name, toggleHandler, enable } = extension;
+                        const isDisabled = extension_settings.disabledExtensions.includes(name);
+                        if (isDisabled === !enable) continue;
+                        try {
+                            await toggleHandler(name, false);
+                        } catch (error) {
+                            console.error(`Could not toggle extension ${name}:`, error);
+                            toastr.error(t`Could not toggle extension ${name}. See console for details.`);
+                        }
                     }
-                }
-
-                if (stateChanged) {
-                    waitingForSave = true;
-                    const toast = toastr.info(t`The page will be reloaded shortly...`, t`Extensions state changed`);
-                    await saveSettings();
-                    toastr.clear(toast);
+                    // A native save may return false, not merely throw. Keep
+                    // the view and dirty state, release the close guard, let
+                    // the user retry; never reload unsaved settings.
+                    return await saveManagerChanges();
+                } finally {
                     waitingForSave = false;
-                    requiresReload = true;
+                    managerClosing = false;
                 }
 
-                return true;
             },
         });
         popupPromise = popup.show();
         popup.content.scrollTop = initialScrollTop;
-        checkForUpdatesManual(sortFn, abortController).finally(() => loadingEl.remove());
+        checkForUpdatesManual(sortFn, abortController, externalContainer).finally(() => loadingEl.remove());
     } catch (error) {
         toastr.error(t`Error loading extensions. See browser console for details.`);
         console.error(error);
+    } finally {
+        managerOpening = false;
     }
     if (popupPromise) {
-        await popupPromise;
-        abortController.abort();
-    }
-    if (requiresReload) {
-        location.reload();
+        try { await popupPromise; }
+        finally { abortController.abort(); }
+        reloadExtensionsOnce();
     }
 }
 
@@ -1491,10 +1599,14 @@ async function onUpdateClick() {
     }
 
     const icon = $(this).find('i');
+    if (managerUpdating || managerClosing || managerReloading || managerToggles.size) return;
     icon.addClass('fa-spin');
-    await updateExtension(extensionName, false);
-    // updateExtension eats the error, but we can at least stop the spinner
-    icon.removeClass('fa-spin');
+    try {
+        const outcome = await runManagerUpdate(() => updateExtension(extensionName, false));
+        if (outcome === 'unchanged') $(this).addClass('displayNone');
+    } finally {
+        icon.removeClass('fa-spin');
+    }
 }
 
 /**
@@ -1519,26 +1631,34 @@ async function updateExtension(extensionName, quiet) {
             const message = toUserFacingErrorText(normalized) || normalized || response.statusText;
             toastr.error(message, t`Extension update failed`, { timeOut: 5000 });
             console.error('Extension update failed', response.status, response.statusText, text);
-            return;
+            return 'failed';
         }
 
         const data = await response.json();
-
-        if (!quiet) {
-            void showExtensionsDetails();
-        }
+        if (typeof data?.isUpToDate !== 'boolean') throw new Error('Extension update receipt is invalid');
 
         if (data.isUpToDate) {
             if (!quiet) {
                 toastr.success('Extension is already up to date');
             }
+            return 'unchanged';
         } else {
             const fullExtensionName = extensionName.startsWith('third-party') ? extensionName : `third-party${extensionName}`;
-            await callExtensionHook(fullExtensionName, 'update');
+            try {
+                await callExtensionHook(fullExtensionName, 'update');
+            } catch (error) {
+                // Native publication already succeeded. The hook failure is
+                // real, but must not prevent reloading the updated package.
+                console.error('Extension update hook failed:', error);
+                toastr.error(t`Extension update hook failed. See browser console for details.`);
+            }
             toastr.success(t`Extension ${extensionName} updated to ${data.shortCommitHash}`, t`Reload the page to apply updates`);
+            return 'updated';
         }
     } catch (error) {
         console.error('Extension update error:', error);
+        toastr.error(t`Extension update failed. See browser console for details.`);
+        return 'failed';
     }
 }
 
@@ -1988,14 +2108,19 @@ export async function activateStartupSystemExtensions({
         });
     }
 
-    // Panels, chat scripts, and prompt templates need the first chat events,
-    // even when the helper's panel renderer is disabled or absent.
-    const chatExtensions = ['JS-Slash-Runner', 'ST-Prompt-Template']
+    // Panels, chat scripts, prompt templates and declared generation
+    // interceptors must receive the first chat/generation events, even
+    // when a panel renderer is disabled or absent. Pure UI stays deferred.
+    const chatExtensions = new Set(['JS-Slash-Runner', 'ST-Prompt-Template']
         .map(findExtension)
-        .filter(extension => extension?.enabled);
-    if (chatExtensions.length > 0) {
+        .filter(extension => extension?.enabled)
+        .map(extension => extension.name));
+    for (const name of startupGenerationInterceptors(extensionNames, manifests, extension_settings.disabledExtensions)) {
+        chatExtensions.add(name);
+    }
+    if (chatExtensions.size > 0) {
         await activateExtensions({
-            includeExtension: name => chatExtensions.some(extension => extension.name === name),
+            includeExtension: name => chatExtensions.has(name),
             resetErrors: false,
         });
     }
@@ -2134,18 +2259,16 @@ function processVersionCheckQueue() {
  * @param {AbortController} abortController Abort controller for the operation
  * @returns {Promise<any[]>}
  */
-async function checkForUpdatesManual(sortFn, abortController) {
+async function checkForUpdatesManual(sortFn, abortController, container) {
     const promises = [];
     for (const id of Object.keys(manifests).filter(x => x.startsWith('third-party')).sort((a, b) => sortFn(manifests[a], manifests[b]))) {
         const externalId = id.replace('third-party', '');
         const promise = enqueueVersionCheck(async () => {
             try {
                 const data = await getExtensionVersion(externalId, abortController);
-                if (!data) {
-                    return;
-                }
+                if (!data || abortController.signal.aborted || !container.isConnected) return;
                 const selector = getNameSelector(externalId, { prefix: '' });
-                const extensionBlock = document.querySelector(`.extension_block[data-name="${selector}"]`);
+                const extensionBlock = container.querySelector(`.extension_block[data-name="${selector}"]`);
                 if (extensionBlock) {
                     if (data.isUpToDate === false) {
                         const buttonElement = extensionBlock.querySelector('.btn_update');
@@ -2270,9 +2393,10 @@ async function checkForExtensionUpdates(force) {
  * @returns {Promise<void>}
  */
 async function autoUpdateExtensions(forceAll) {
-    if (!Object.values(manifests).some(x => x.auto_update)) {
-        return;
+    if (!forceAll && !Object.values(manifests).some(x => x.auto_update)) {
+        return false;
     }
+    let changed = false;
 
     const banner = toastr.info(t`Auto-updating extensions. This may take several minutes.`, t`Please wait...`, { timeOut: 10000, extendedTimeOut: 10000 });
     const isCurrentUserAdmin = isAdmin();
@@ -2290,12 +2414,13 @@ async function autoUpdateExtensions(forceAll) {
             }
             if ((forceAll || manifest.auto_update) && id.startsWith('third-party')) {
                 console.debug(`Auto-updating 3rd-party extension: ${manifest.display_name} (${id})`);
-                await updateExtension(id.replace('third-party', ''), true);
+                if (await updateExtension(id.replace('third-party', ''), true) === 'updated') changed = true;
             }
         }
     } finally {
         toastr.clear(banner);
     }
+    return changed;
 }
 
 /**
@@ -2306,6 +2431,20 @@ async function autoUpdateExtensions(forceAll) {
  * @returns {Promise<boolean>} True if generation should be aborted
  */
 export async function runGenerationInterceptors(chat, contextSize, type) {
+    // Only explicit enabled declarations and known activation outcomes count.
+    // An optional extension deliberately skipped for unavailable requirements
+    // is not treated as an activation failure. Preflight before running any
+    // interceptor, since it may itself alter the prompt or start other work.
+    const unavailable = startupGenerationInterceptors(Object.keys(manifests), manifests, extension_settings.disabledExtensions)
+        .find(name => failedGenerationInterceptors.has(name)
+            || (activeExtensions.has(name) && typeof globalThis[manifests[name].generate_interceptor] !== 'function'));
+    if (unavailable) {
+        const safeName = safeInterceptorName(unavailable);
+        console.warn('Generation blocked: declared extension interceptor unavailable', safeName);
+        toastr.error(t`Generation paused: the generation interceptor for "${escapeHtml(safeName)}" is unavailable. Reload the app or check the extension in Extension Manager before trying again.`);
+        return true;
+    }
+
     let aborted = false;
     let exitImmediately = false;
 
@@ -2314,7 +2453,9 @@ export async function runGenerationInterceptors(chat, contextSize, type) {
         exitImmediately = immediately;
     };
 
-    for (const manifest of Object.values(manifests).filter(x => x.generate_interceptor).sort((a, b) => sortManifestsByOrder(a, b))) {
+    for (const [, manifest] of Object.entries(manifests)
+        .filter(([name, item]) => item.generate_interceptor && !extension_settings.disabledExtensions.includes(name))
+        .sort((a, b) => sortManifestsByOrder(a[1], b[1]))) {
         const interceptorKey = manifest.generate_interceptor;
         if (typeof globalThis[interceptorKey] === 'function') {
             try {

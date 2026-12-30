@@ -104,6 +104,24 @@ export async function pairRemote({ fetcher = fetch.bind(window), tab, onExpired,
         }
     }
     let browserSettings = null;
+    let worldCatalogueDirty = false, worldCatalogueEpoch = 0;
+    async function refreshWorldCatalogue() {
+        if (!browserSettings || !worldCatalogueDirty) return;
+        const epoch = worldCatalogueEpoch;
+        try {
+            const list = await rpc('worldList', {});
+            if (list.status !== 200) throw Error('World catalogue unavailable');
+            const rows = JSON.parse(list.body);
+            if (!Array.isArray(rows) || rows.some(entry => typeof entry?.file_id !== 'string')) throw Error('Invalid world catalogue');
+            if (epoch !== worldCatalogueEpoch) return;
+            browserSettings.world_names = rows.map(entry => entry.file_id);
+            worldCatalogueDirty = false;
+        } catch {
+            // The publication receipt remains valid. Keep the existing list
+            // and retry a read only; never repeat a document write.
+            console.warn('World info saved; catalogue refresh will be retried.');
+        }
+    }
     let editable, ready = false;
     function local(body) { return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }; }
     async function rpc(operation, payload) {
@@ -320,9 +338,9 @@ export async function pairRemote({ fetcher = fetch.bind(window), tab, onExpired,
                 // ST repopulates the world editor from /settings/get after create.
                 // Refresh only that catalogue, preserving the live settings revision.
                 if (browserSettings && !browserSettings.world_names?.includes(JSON.parse(body).name)) {
-                    const list = await rpc('worldList', {});
-                    if (list.status !== 200) return list;
-                    browserSettings.world_names = JSON.parse(list.body).map(entry => entry.file_id);
+                    worldCatalogueDirty = true;
+                    worldCatalogueEpoch++;
+                    await refreshWorldCatalogue();
                 }
                 return saved;
             }
@@ -366,6 +384,7 @@ export async function pairRemote({ fetcher = fetch.bind(window), tab, onExpired,
                     }
                     browserSettings.settings = JSON.stringify(settings);
                 }
+                await refreshWorldCatalogue();
                 return local(browserSettings);
             }
             if (operation === 'settingsWrite' && browserSettings) {

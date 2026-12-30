@@ -55,7 +55,7 @@ pub enum Capability {
     WriteChunk(WriteChunk),
     WriteFinish(WriteFinish),
     WriteAbort(WriteAbort),
-    WorldRead(WorldRef),
+    WorldRead(WorldReadRequest),
     WorldList(Empty),
     WorldName(WorldName),
     WorldWriteBegin(WorldWriteBegin),
@@ -322,6 +322,14 @@ pub struct PreviewCreate {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct WorldReadRequest {
+    pub name: String,
+    #[serde(default)]
+    pub cache_revision: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorldRef {
     pub name: String,
 }
@@ -523,7 +531,10 @@ impl Capability {
             Self::RecentGroupChats(v) => {
                 v.chat_ids.iter().all(|id| name(id)) && v.pinned.iter().all(|p| name(&p.chat_id))
             }
-            Self::WorldRead(v) | Self::CompletionPresetRead(v) => name(&v.name),
+            Self::WorldRead(v) => name(&v.name) && v.cache_revision.as_deref().is_none_or(|known|
+                known.is_empty() || known == "missing" ||
+                known.len() == 64 && known.bytes().all(|b| b.is_ascii_hexdigit())),
+            Self::CompletionPresetRead(v) => name(&v.name),
             Self::WorldName(v) => !v.name.is_empty() && v.name.len() <= 1024,
             Self::UserFileRead(v) | Self::UserFileDelete(v) => name(&v.name),
             Self::UserFileUpload(v) => {

@@ -48,6 +48,35 @@ impl WorldInfoService {
         Ok(WorldInfoJsonDto { bytes })
     }
 
+    /// Conditional document read for the app's in-memory cache. Hash the
+    /// exact stored bytes, send the body only for a changed or first read.
+    pub async fn get_cached_world_info(
+        &self, name: &str, known: &str, exact_file_id: bool,
+    ) -> Result<WorldInfoJsonDto, ApplicationError> {
+        use sha2::{Digest, Sha256};
+        if !(known.is_empty() || known == "missing" ||
+            known.len() == 64 && known.bytes().all(|b| b.is_ascii_hexdigit())) {
+            return Err(ApplicationError::ValidationError("Invalid world cache revision".into()));
+        }
+        let source = if exact_file_id {
+            self.world_info_repository.read_world_info_by_file_id(name).await?
+        } else {
+            self.world_info_repository.read_world_info_json(name).await?
+        };
+        let revision = source.as_ref().map(|bytes| super::hashing::hex_lower(&Sha256::digest(bytes)))
+            .unwrap_or_else(|| "missing".to_owned());
+        let mut bytes = if revision == known {
+            format!(r#"{{"revision":"{revision}","unchanged":true}}"#).into_bytes()
+        } else {
+            format!(r#"{{"revision":"{revision}","unchanged":false,"data":"#).into_bytes()
+        };
+        if revision != known {
+            bytes.extend_from_slice(source.as_deref().unwrap_or(br#"{"entries":{}}"#));
+            bytes.push(b'}');
+        }
+        Ok(WorldInfoJsonDto { bytes })
+    }
+
     pub fn normalize_world_info_name(
         &self,
         name: &str,

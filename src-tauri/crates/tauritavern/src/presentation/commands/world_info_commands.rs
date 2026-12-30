@@ -32,12 +32,11 @@ pub async fn get_world_info(
 ) -> Result<tauri::ipc::Response, CommandError> {
     log_command(format!("get_world_info, name: {}", dto.name));
 
-    let result = app_state
-        .services
-        .world_info_service
-        .get_world_info(&dto.name)
-        .await
-        .map_err(map_command_error("Failed to get world info"))?;
+    let service = &app_state.services.world_info_service;
+    let result = match dto.cache_revision {
+        Some(known) => service.get_cached_world_info(&dto.name, &known, false).await,
+        None => service.get_world_info(&dto.name).await,
+    }.map_err(map_command_error("Failed to get world info"))?;
     Ok(tauri::ipc::Response::new(result.bytes))
 }
 

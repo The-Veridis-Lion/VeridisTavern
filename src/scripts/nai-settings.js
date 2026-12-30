@@ -24,6 +24,7 @@ import {
 } from './utils.js';
 import { BIAS_CACHE, createNewLogitBiasEntry, displayLogitBias, getLogitBiasListResult } from './logit-bias.js';
 import { SECRET_KEYS, readSecretState, secret_state, writeSecret } from './secrets.js';
+import { guardPairedConnection } from './util/lan-key-policy.js';
 
 const default_preamble = '[ Style: chat, complex, sensory, visceral ]';
 const default_order = [1, 5, 0, 2, 3, 4];
@@ -812,10 +813,12 @@ export function initNovelAISettings() {
     $('#api_button_novel').on('click', async function (e) {
         e.stopPropagation();
         if (isConnectionValidationSuspended()) return;
+        if (guardPairedConnection(e?.originalEvent?.isTrusted ? message => toastr.info(message) : undefined)) return;
 
         try {
             await readSecretState();
-            const api_key_novel = String($('#api_key_novel').val()).trim();
+            const raw = $('#api_key_novel').val();
+            const api_key_novel = typeof raw === 'string' ? raw.trim() : '';
 
             if (api_key_novel.length) {
                 await writeSecret(SECRET_KEYS.NOVEL, api_key_novel);
