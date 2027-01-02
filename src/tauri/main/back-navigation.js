@@ -35,12 +35,14 @@ function handleBackNavigation() {
 }
 
 function closeTopmostDialogPopup() {
-    const dialogs = Array.from(document.querySelectorAll('dialog[open]:not([closing])'));
+    const dialogs = Array.from(document.querySelectorAll('dialog[open]'));
     if (dialogs.length === 0) {
         return false;
     }
 
     const dialog = dialogs[dialogs.length - 1];
+    if (dialog.hasAttribute('closing')) return true;
+
     const closeButton = dialog.querySelector('.popup-button-close');
     if (closeButton instanceof HTMLElement) {
         closeButton.click();

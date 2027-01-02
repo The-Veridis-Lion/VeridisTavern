@@ -10,6 +10,10 @@ export class DragAndDropHandler {
     /** @private @type {(files: File[], event:JQuery.DropEvent<HTMLElement, undefined, any, any>) => void} */ onDropCallback;
     /** @private @type {NodeJS.Timeout} Remark: Not actually NodeJS timeout, but it's close */ dragLeaveTimeout;
 
+    /** @private */ onDragOver = this.handleDragOver.bind(this);
+    /** @private */ onDragLeave = this.handleDragLeave.bind(this);
+    /** @private */ onDrop = this.handleDrop.bind(this);
+
     /** @private @type {boolean} */ noAnimation;
 
     /**
@@ -31,17 +35,18 @@ export class DragAndDropHandler {
      * Destroy the drag and drop functionality
      */
     destroy() {
+        clearTimeout(this.dragLeaveTimeout);
         if (this.selector === 'body') {
-            $(document.body).off('dragover', this.handleDragOver.bind(this));
-            $(document.body).off('dragleave', this.handleDragLeave.bind(this));
-            $(document.body).off('drop', this.handleDrop.bind(this));
+            $(document.body).off('dragover', this.onDragOver);
+            $(document.body).off('dragleave', this.onDragLeave);
+            $(document.body).off('drop', this.onDrop);
         } else {
-            $(document.body).off('dragover', this.selector, this.handleDragOver.bind(this));
-            $(document.body).off('dragleave', this.selector, this.handleDragLeave.bind(this));
-            $(document.body).off('drop', this.selector, this.handleDrop.bind(this));
+            $(document.body).off('dragover', this.selector, this.onDragOver);
+            $(document.body).off('dragleave', this.selector, this.onDragLeave);
+            $(document.body).off('drop', this.selector, this.onDrop);
         }
 
-        $(this.selector).remove('drop_target no_animation');
+        $(this.selector).removeClass('drop_target dragover no_animation');
     }
 
     /**
@@ -51,13 +56,13 @@ export class DragAndDropHandler {
      */
     init() {
         if (this.selector === 'body') {
-            $(document.body).on('dragover', this.handleDragOver.bind(this));
-            $(document.body).on('dragleave', this.handleDragLeave.bind(this));
-            $(document.body).on('drop', this.handleDrop.bind(this));
+            $(document.body).on('dragover', this.onDragOver);
+            $(document.body).on('dragleave', this.onDragLeave);
+            $(document.body).on('drop', this.onDrop);
         } else {
-            $(document.body).on('dragover', this.selector, this.handleDragOver.bind(this));
-            $(document.body).on('dragleave', this.selector, this.handleDragLeave.bind(this));
-            $(document.body).on('drop', this.selector, this.handleDrop.bind(this));
+            $(document.body).on('dragover', this.selector, this.onDragOver);
+            $(document.body).on('dragleave', this.selector, this.onDragLeave);
+            $(document.body).on('drop', this.selector, this.onDrop);
         }
 
         $(this.selector).addClass('drop_target');

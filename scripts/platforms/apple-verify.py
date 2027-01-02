@@ -28,6 +28,9 @@ def check_info(info, platform, version):
     require("VeridisTavern" in info.get("NSLocalNetworkUsageDescription", ""), "Missing LAN disclosure")
     if platform == "macOS":
         return
+    for key in ("NSCameraUsageDescription", "NSMicrophoneUsageDescription"):
+        description = info.get(key)
+        require(isinstance(description, str) and description.strip(), f"Missing iOS media disclosure: {key}")
     require("processing" in info.get("UIBackgroundModes", []), "Missing background processing mode")
     task = info["CFBundleIdentifier"] + ".ai-generation.*"
     require(task in info.get("BGTaskSchedulerPermittedIdentifiers", []), f"Missing {task}")

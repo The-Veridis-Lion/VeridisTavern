@@ -6,6 +6,7 @@ import {
     discardWorldInfoDocument,
     invalidateSyncedWorldInfo,
     loadWorldInfo,
+    rememberExtensionRead,
     prefetchWorldInfos,
     saveWorldInfo,
     worldInfoCache,
@@ -44,7 +45,8 @@ import { createWorldInfoEntryEditor } from './world-info-entry-editor.js';
 import { CHARACTER_FILTER_STATES, CHARACTER_FILTER_TYPES, evaluateCharacterFilter, isCharacterFilterItem, migrateCharacterFilter } from './world-info-character-filter.js';
 import { isMobileHost } from './util/host-identity.js';
 
-export { flushWorldInfoSaves, loadWorldInfo, saveWorldInfo, worldInfoCache };
+export { flushWorldInfoSaves, worldInfoCache };
+export { loadExtensionWorldInfo as loadWorldInfo, saveExtensionWorldInfo as saveWorldInfo } from './world-info-persistence.js';
 export { CHARACTER_FILTER_STATES, CHARACTER_FILTER_TYPES };
 
 const { CHARACTER, TAG, PERSONA } = CHARACTER_FILTER_TYPES;
@@ -4647,6 +4649,8 @@ export async function createNewWorldInfo(worldName, { interactive = false } = {}
         await hideWorldEditor();
     }
 
+    // Extensions may populate a newly created empty book without reading it again.
+    if (!interactive) rememberExtensionRead(worldInfoTemplate);
     return true;
 }
 

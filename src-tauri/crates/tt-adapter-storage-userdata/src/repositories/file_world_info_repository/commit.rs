@@ -64,6 +64,9 @@ pub(super) fn publish(
     let _guard = WORLD_PUBLICATION.lock().map_err(|_| DomainError::InternalError("World publication unavailable".into()))?;
     if let Some(expected) = expected {
         let actual = match std::fs::read(target) {
+            // A lost acknowledgement or a second identical edit is already durable.
+            // Compare under the publication lock and leave the target untouched.
+            Ok(bytes) if bytes == document.bytes() => return Ok(()),
             Ok(bytes) => hex_lower(&Sha256::digest(bytes)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => "missing".to_owned(),
             Err(error) => return Err(io_error(target, "read", error)),
@@ -109,6 +112,13 @@ mod revision_tests {
             document::Document::parse(original).unwrap(), Some("missing")).unwrap();
         publish(&temp.path().join("b.stage"), &target,
             document::Document::parse(remote).unwrap(), Some(&original_revision)).unwrap();
+        publish(&temp.path().join("retry.stage"), &target,
+            document::Document::parse(remote).unwrap(), Some(&original_revision)).unwrap();
+        assert!(matches!(
+            publish(&temp.path().join("new.stage"), &target,
+                document::Document::parse(stale).unwrap(), Some("missing")),
+            Err(DomainError::Conflict(_))
+        ));
         assert!(matches!(
             publish(&temp.path().join("c.stage"), &target,
                 document::Document::parse(stale).unwrap(), Some(&original_revision)),

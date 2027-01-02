@@ -11,6 +11,10 @@ import { registerLifecycleFlushHandler } from '../tauri/main/services/lifecycle/
  * by copies of the same local edit lineage, never by a newer remote read. */
 const stamps = new Map();
 const documents = new WeakMap();
+// Only reads through the ST extension API can authorize a rebuilt { entries }.
+// Internal prefetch, editor refresh and sync cannot lend their newer revision.
+const entrySnapshots = new WeakMap();
+const extensionReads = new Map();
 class WorldDocumentCache extends StructuredCloneMap {
     get(name) {
         const data = super.get(name);
@@ -126,6 +130,64 @@ export async function prefetchWorldInfos(names) {
     }
 }
 
+export function rememberExtensionRead(data) {
+    const stamp = documents.get(data);
+    if (!stamp || !data.entries || typeof data.entries !== 'object') return data;
+    // A clean cache entry is replaced, never edited in place. Share its
+    // metadata privately until a rebuilt document actually needs a copy.
+    // Drafts and reads overtaken by another revision still need isolation.
+    const cached = !stamp.parent && !dirty.has(stamp.name) && stamps.get(stamp.name)?.revision === stamp.revision
+        ? Map.prototype.get.call(worldInfoCache, stamp.name) : undefined;
+    const { entries, ...fields } = cached ?? data;
+    const snapshot = { stamp: { ...stamp }, fields: cached ? fields : structuredClone(fields) };
+    entrySnapshots.set(data.entries, snapshot);
+
+    // A plugin can rebuild every entry, losing even the entries object's identity.
+    // Offer one base only. Two different outstanding bases are ambiguous.
+    const previous = extensionReads.get(stamp.name);
+    const base = stamp.baseRevision ?? stamp.revision;
+    if (previous && !previous.rejected) {
+        previous.shared = true;
+        previous.conflict ||= previous.base !== base;
+    } else {
+        extensionReads.set(stamp.name, { base, snapshot, shared: false, conflict: false });
+    }
+    return data;
+}
+
+export async function loadExtensionWorldInfo(name) {
+    return rememberExtensionRead(await loadWorldInfo(name));
+}
+
+export async function saveExtensionWorldInfo(name, data, immediately = false) {
+    name = String(name ?? '');
+    if (!name || !data) return;
+    const read = extensionReads.get(name);
+    const retained = entrySnapshots.get(data.entries);
+    const snapshot = retained ?? read?.snapshot;
+    // Two callers may have read the same base. Do not let the first one's
+    // read-back arm the second one's still-running transformation.
+    if (read?.conflict && !retained && !documents.has(data)) {
+        // A retry is not a fresh read. In particular, it must not recreate
+        // a deleted document by falling through to the "missing" default.
+        extensionReads.set(name, { conflict: true, rejected: true });
+        throw new Error(`World info conflict for "${name}": multiple edit snapshots. Reopen the book before saving.`);
+    }
+    extensionReads.delete(name);
+    if (read?.shared && !read.conflict) extensionReads.set(name, { ...read, conflict: true });
+    if (!documents.has(data) && snapshot?.stamp.name === name) {
+        // Fork the original revision. Successful writes by another object
+        // must never advance this draft. Preserve opaque top-level fields.
+        documents.set(data, { ...snapshot.stamp });
+        for (const [key, value] of Object.entries(snapshot.fields)) {
+            if (!Object.hasOwn(data, key)) {
+                Object.defineProperty(data, key, { value: structuredClone(value), enumerable: true, configurable: true, writable: true });
+            }
+        }
+    }
+    return saveWorldInfo(name, data, immediately);
+}
+
 async function persist(name, entry) {
     // Capture an immutable UTF-8 representation before transport can yield.
     // The raw data substring is exactly what the native publisher stores.
@@ -144,6 +206,9 @@ async function persist(name, entry) {
     // A lost acknowledgement leaves the old stamp in place and cannot silently
     // overwrite a remote revision on retry.
     entry.stamp.revision = nextRevision;
+    // A read of staged bytes isn't a new anonymous transaction. Objects that
+    // still carry their identity keep their exact parent through documents.
+    if (extensionReads.get(name)?.snapshot?.stamp.parent === entry.stamp) extensionReads.delete(name);
     if (dirty.get(name)?.revision === entry.revision) {
         dirty.delete(name);
         // Detach the clean cache from the caller's still-editable object;
@@ -230,6 +295,9 @@ export async function saveWorldInfo(name, data, immediately = false) {
 
 /** Discard the working document and pending edits after an external write or deletion. */
 export function discardWorldInfoDocument(name) {
+    // A detached transform may still be running. It cannot create a deleted
+    // book or borrow the revision of its replacement, even under the same name.
+    if (extensionReads.has(name)) extensionReads.set(name, { conflict: true });
     dirty.delete(name);
     reads.delete(name);
     worldInfoCache.delete(name);

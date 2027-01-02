@@ -54,8 +54,8 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         CFBundleDisplayName: $(PRODUCT_NAME)
-        CFBundleShortVersionString: 1.1.2
-        CFBundleVersion: "1.1.2"
+        CFBundleShortVersionString: 1.1.3
+        CFBundleVersion: "1.1.3"
     entitlements:
       path: tauritavern_iOS/tauritavern_iOS.entitlements
       properties:

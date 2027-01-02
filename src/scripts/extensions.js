@@ -113,7 +113,8 @@ export const isOfficialExtension = (url) => {
 let requiresReload = false;
 let stateChanged = false;
 let managerOpening = false;
-let managerClosing = false;
+/** @type {Promise<boolean>|null} */
+let managerClosing = null;
 let managerUpdating = false;
 let managerUpdateApplied = false;
 let managerReloading = false;
@@ -146,8 +147,8 @@ async function saveManagerChanges() {
     }
 }
 
-// A successful update must finish its hook before the manager closes. Never
-// construct a second modal from inside an in-flight popup close.
+// Reload only after the update hook and a confirmed settings save, even if
+// the user closes the manager during the update.
 async function runManagerUpdate(action) {
     if (managerUpdateApplied) {
         toastr.info(t`An extension update is ready. Close the manager to save and reload.`);
@@ -160,11 +161,17 @@ async function runManagerUpdate(action) {
         if (outcome === 'updated') {
             managerUpdateApplied = true;
             requiresReload = true;
-            // A plugin update hook may have modified settings.
+            // A close already in progress may be saving a snapshot taken
+            // before the update hook ran. Commit its changes after that save.
+            const pendingClose = managerClosing;
+            const closeAccepted = pendingClose && await pendingClose;
             stateChanged = true;
             const popup = currentExtensionManager();
-            if (popup) await popup.complete(POPUP_RESULT.AFFIRMATIVE);
-            else await saveManagerChanges();
+            if (closeAccepted || !popup || popup.dlg.hasAttribute('closing')) {
+                await saveManagerChanges();
+            } else if (!pendingClose) {
+                await popup.complete(POPUP_RESULT.AFFIRMATIVE);
+            }
         }
         return outcome;
     } catch (error) {
@@ -1529,19 +1536,14 @@ async function showExtensionsDetails() {
             extensionsMenu.prepend(toolbar);
         }
 
-        let waitingForSave = false;
-
         const popup = new Popup(extensionsMenu, POPUP_TYPE.TEXT, '', {
             okButton: t`Close`,
             wide: true,
             large: true,
             customButtons: [],
             allowVerticalScrolling: true,
-            onClosing: async () => {
-                if (waitingForSave) return false;
-                waitingForSave = true;
-                managerClosing = true;
-                try {
+            onClosing: () => {
+                managerClosing = (async () => {
                     // A user may close immediately after tapping a switch.
                     // Finish that hook/save before deciding whether to reload.
                     await Promise.allSettled([...managerToggles]);
@@ -1559,12 +1561,11 @@ async function showExtensionsDetails() {
                     // A native save may return false, not merely throw. Keep
                     // the view and dirty state, release the close guard, let
                     // the user retry; never reload unsaved settings.
-                    return await saveManagerChanges();
-                } finally {
-                    waitingForSave = false;
-                    managerClosing = false;
-                }
-
+                    return saveManagerChanges();
+                })().finally(() => {
+                    managerClosing = null;
+                });
+                return managerClosing;
             },
         });
         popupPromise = popup.show();

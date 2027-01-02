@@ -33,7 +33,14 @@ prepare_apple_build() {
         ./ "$work/source/"
     cd "$work/source"
     chmod +x scripts/tauri-ios-xcode-script.sh scripts/macos/actool
-    export CARGO_TARGET_DIR="$work/source/src-tauri/target"
+    # A release runner may restore native dependencies outside the disposable copy.
+    # Xcode and Cargo must agree on the target directory even for relative lookups.
+    if [[ "${GITHUB_ACTIONS:-}" == true && "${CARGO_TARGET_DIR:-}" == "${GITHUB_WORKSPACE:-}/src-tauri/target" ]]; then
+        mkdir -p "$CARGO_TARGET_DIR"
+        ln -s "$CARGO_TARGET_DIR" "$work/source/src-tauri/target"
+    else
+        export CARGO_TARGET_DIR="$work/source/src-tauri/target"
+    fi
     xcodebuild -version
     rustup target add "$@"
     pnpm install --frozen-lockfile
